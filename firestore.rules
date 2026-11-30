@@ -110,6 +110,16 @@ service cloud.firestore {
 
     function can(permission) { return isAdmin() || staffCan(permission); }
 
+    // Light production metadata is shared live. All mutations remain server-only.
+    match /_workshopProductionOrders/{id} {
+      allow read: if can('production.view') || can('production.manage') || can('documents.generate');
+      allow write: if false;
+    }
+    match /_workshopProductionEvents/{id} {
+      allow read: if can('production.view') || can('production.manage') || can('documents.generate');
+      allow write: if false;
+    }
+
     function allowedProductFields() {
       return (staffCan('products.images') ? ['imagem', 'imagens', 'imagensPorCombinacao', 'modelosPdf'] : []).concat(
         staffCan('products.personalization') ? ['tipoInput', 'labelTexto', 'printProfile'] : []);

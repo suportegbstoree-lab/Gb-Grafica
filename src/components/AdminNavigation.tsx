@@ -17,6 +17,7 @@ const entries: Entry[] = [
   { id: 'operations', label: 'Operações', group: 'team', order: 1, Icon: Layout, organizedLabel: 'Produtividade' },
   { id: 'documents', label: 'Gerar PDF', group: 'pdf', order: 0, Icon: FileText, organizedLabel: 'Oficina de PDFs' },
   { id: 'imported-labels', label: 'Etiquetas importadas', group: 'pdf', order: 1, Icon: Tag },
+  { id: 'production', label: 'Painel de produção', group: 'pdf', order: 2, Icon: Layout },
   { id: 'products', label: 'Produtos', group: 'products', order: 0, Icon: Layout, organizedLabel: 'Catálogo' },
   { id: 'variation-types', label: 'Tipos de variação', group: 'products', order: 2, Icon: List },
   { id: 'bundles', label: 'Pacotes', group: 'products', order: 3, Icon: Package },

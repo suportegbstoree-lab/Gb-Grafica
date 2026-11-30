@@ -23,7 +23,7 @@ test('menu organizado abre áreas antigas e volta ao clássico sem sair da tela'
   await page.getByRole('button', { name: 'Voltar ao menu clássico' }).click();
   await expect(page).toHaveURL(/\/admin\/config$/);
   await expect(nav.getByRole('button', { name: 'Configurações', exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(nav.getByRole('button')).toHaveCount(16);
+  await expect(nav.getByRole('button')).toHaveCount(17);
   await expect(page.getByLabel('Razão social ou nome completo')).toHaveValue('Rascunho preservado');
   await page.getByRole('button', { name: 'Salvar Todas as Configurações' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Configurações salvas' })).toBeVisible();

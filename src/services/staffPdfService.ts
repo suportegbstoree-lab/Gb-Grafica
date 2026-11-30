@@ -8,6 +8,9 @@ import type { StaffBarcodeSize } from "../lib/staffPdfBarcode";
 import { ref, uploadBytesResumable } from "firebase/storage";
 import { auth, storage } from "../firebase";
 import { uploadStaffPdfBase } from "./staffPdfBaseUpload";
+import { excludeLabelPages } from "./staffLabelExclusion";
+import { workshopProductionApi } from './workshopProductionService';
+import type { WorkshopProductionApi } from '../lib/workshopProduction';
 import {
   STAFF_DOCUMENT_MAX_BYTES,
   staffDocumentPath,
@@ -36,6 +39,7 @@ export interface StaffPdfLibrary {
   compoundMarker?: StaffPdfCompoundMarker;
 }
 export interface StaffPdfApi {
+  production?: WorkshopProductionApi;
   labelCategories?: LabelCategoryApi;
   batches?: StaffPdfBatchApi;
   list(): Promise<StaffPdfLibrary>;
@@ -87,6 +91,7 @@ import { staffPdfRequest, readStaffPdf } from "./staffPdfRequest";
 
 export function labelCategoryClient(
   request: (path: string, body: unknown) => Promise<any>,
+  onExcluded?: () => Promise<void>,
 ): LabelCategoryApi {
   async function call(action: string, body: object) {
     const path = "/label-categories/archive/" + action;
@@ -99,8 +104,22 @@ export function labelCategoryClient(
     }
   }
   return {
+    retention: {
+      read:()=>request("/label-categories/retention/read",{}),
+      save:(retentionDays,expectedVersion)=>request("/label-categories/retention/save",{retentionDays,expectedVersion}),
+    },
+    async matchBarcodes(codes) {
+      const matches = {};
+      for(let start=0;start<codes.length;start+=30)
+        Object.assign(matches,await request("/label-categories/match-barcodes",{codes:codes.slice(start,start+30)}));
+      return matches;
+    },
     baseBindings: labelBaseBindingsClient(request),
     archive: {
+      lifecycle:(ref,expectedVersion,change)=>call("lifecycle",{...ref,expectedVersion,...change}),
+      history:()=>call("history",{}),
+      indexTracking: (ref,pages)=>call("tracking",{...ref,pages}),
+      completeTracking: ref=>call("tracking-complete",ref),
       async list() {
         const headers: LabelArchiveHeader[] = [];
         for (;;) {
@@ -126,9 +145,11 @@ export function labelCategoryClient(
       reparse: (ref, pages) => call("reparse", { ...ref, pages }),
       confirm: (ref) => call("confirm", ref),
       links: (ref, numbers) => call("links", { ...ref, numbers }),
-      async exclude(ref, numbers) {
-        for (let start = 0; start < numbers.length; start += 200)
-          await call("exclude", { ...ref, numbers: numbers.slice(start, start + 200) });
+      exclude: async (ref, numbers) => {
+        const result = await excludeLabelPages(body => request("/label-categories/archive/exclude", body), ref, numbers);
+        // The browser may finish this after releasing the UI. The durable receipt is retried by the live panel too.
+        if (onExcluded) void Promise.resolve().then(onExcluded).catch(() => undefined);
+        return result;
       },
       async export(ref, kind) {
         let version: number | undefined;
@@ -164,7 +185,8 @@ export function labelCategoryClient(
 }
 
 export const staffPdfApi: StaffPdfApi = {
-  labelCategories: labelCategoryClient(staffPdfRequest),
+  production: workshopProductionApi,
+  labelCategories: labelCategoryClient(staffPdfRequest, () => workshopProductionApi.reconcile()),
   saveCompoundMarker: (marker) => staffPdfRequest("/compound-marker", { marker }),
   batches: staffPdfBatchApi,
   list: () => staffPdfRequest(""),

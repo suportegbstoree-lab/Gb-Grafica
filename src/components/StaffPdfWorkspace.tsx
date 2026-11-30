@@ -24,6 +24,8 @@ import StaffPdfQueueProgress, {
 import { STAFF_PDF_MARKETPLACE_LABELS, type StaffPdfMarketplace } from "../lib/staffPdfMarketplace";
 import { STAFF_PDF_BATCH_NAME_MAX, staffPdfMarketplaceBatchName, type StaffPdfRecipe } from "../lib/staffPdfBatch";
 import { formatStaffPdfPersonName } from "../lib/staffPdfCsv";
+import { labelBarcode, validLabelOrderMatch, type LabelMatches } from "../lib/staffLabelTracking";
+import { validProductionUnit } from '../lib/workshopProduction';
 import { Barcode, Edit2, Search, Trash2 } from "lucide-react";
 import { PDFDocument } from "pdf-lib";
 import type { PersonalizationFont } from "../lib/textCustomization";
@@ -542,6 +544,8 @@ export default function StaffPdfWorkspace({
             (csvRow.textColumn !== undefined &&
               (!Number.isSafeInteger(csvRow.textColumn) ||
                 csvRow.textColumn < 0)) ||
+            (csvRow.labelMatch !== undefined && !validLabelOrderMatch(csvRow.labelMatch)) ||
+            (csvRow.production !== undefined && !validProductionUnit(csvRow.production)) ||
             (csvRow.textIsName !== undefined && typeof csvRow.textIsName !== "boolean") ||
             (csvRow.marketplacePending !== undefined && csvRow.marketplacePending !== true) ||
             (csvRow.observation !== undefined && (typeof csvRow.observation !== "string" || csvRow.observation.length > 2000)) ||
@@ -956,7 +960,7 @@ export default function StaffPdfWorkspace({
             if (!canStart()) break;
             attempts.current.push(Date.now());
             // Firestore assigns the final PDF order when each recipe is registered.
-            const recipe = await retryStaffPdfRateLimit(() => batches.save(batchId, job, item.requestId), canFinish);
+            const recipe = await retryStaffPdfRateLimit(() => batches.save(batchId, job, item.requestId, item.csvRow?.production), canFinish);
             if (!canFinish()) break;
             const task = renderAndSave(item, batchId, recipe)
               .catch((error) => markFailed(item, error))
@@ -1307,6 +1311,21 @@ export default function StaffPdfWorkspace({
         <div hidden={tab !== "csv" && tab !== "observations"}>
           <StaffPdfCsvImport
             ref={csvImport}
+            labels={api.labelCategories}
+            production={api.production}
+            queuedBarcodes={queue.filter(item=>item.csvRow).map(item=>item.job.barcode??"")}
+            onLabelMatches={async (matches:LabelMatches,checkedAt:number,incomplete:boolean)=>{
+              await setQueue(old=>{
+                let changed=false;
+                const next=old.map(item=>{
+                  const barcode=labelBarcode(item.job.barcode??""),labels=matches[barcode];
+                  if(!item.csvRow || !labels) return item;
+                  changed=true;
+                  return {...item,csvRow:{...item.csvRow,labelMatch:{barcode,labels,checkedAt,...(incomplete?{incomplete:true as const}:{})}}};
+                });
+                return changed?next:old;
+              });
+            }}
             data={data}
             fonts={fonts}
             busy={busy || !queueReady}

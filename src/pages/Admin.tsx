@@ -5,6 +5,7 @@ import { variationReferenceUrls, MAX_PRODUCT_SKU } from '../lib/productSales';
 import StaffDocuments from '../components/StaffDocuments';
 import StaffLabelCategories from '../components/StaffLabelCategories';
 import { staffPdfApi } from '../services/staffPdfService';
+import WorkshopProduction from '../components/WorkshopProduction';
 import StaffPdfQueueProgress, { type StaffPdfQueueProgressValue } from '../components/StaffPdfQueueProgress';
 import type { StaffPdfApi } from '../services/staffPdfService';
 import WorkdayBar from '../components/WorkdayBar';
@@ -1397,6 +1398,8 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
             <StaffLabelCategories owner={pdfStorageOwner} api={(pdfLibraryApi ?? staffPdfApi).labelCategories!} library={pdfLibraryApi ?? staffPdfApi} />
           </section>
         )}
+        {activeTab === 'production' && tabAllowed('production') && <WorkshopProduction
+          api={(pdfLibraryApi ?? staffPdfApi).production} canManage={fullAdmin || can('production.manage')} />}
         {activeTab === 'bundles' && tabAllowed('bundles') && <BundleManagement products={products} categories={categories} persistence={persistence} />}
         {activeTab === 'operations' && tabAllowed('operations') && <OperationsWorkbench client={operationsClient} workClient={workClient} fullAdmin={fullAdmin} />}
         {activeTab === 'variation-types' && tabAllowed('variation-types') && <VariationTypesPanel api={salesApi}

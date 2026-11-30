@@ -1,0 +1,101 @@
+import { labelBarcode, type LabelReference } from './staffLabelTracking.js';
+import { staffPdfDeadline } from './staffPdfCsv.js';
+import { staffPdfMarketplace, type StaffPdfMarketplace } from './staffPdfMarketplace.js';
+
+export const PRODUCTION_ORDERS = '_workshopProductionOrders';
+export const PRODUCTION_EVENTS = '_workshopProductionEvents';
+export interface ProductionUnit { barcode: string; unitKey: string }
+export interface ProductionImportOrder {
+  barcode: string; reference: string; marketplace?: StaffPdfMarketplace;
+  dueDay: string | null; units: string[];
+}
+export interface ProductionOrder {
+  id: string; barcode: string; reference: string; marketplace?: StaffPdfMarketplace;
+  dueDay: string | null; required: string[]; completed: Record<string, number>;
+  imported: boolean; productionComplete: boolean; producedAt: number | null;
+  packedDay: string | null; shippedDay: string | null;
+  cancelled: boolean; labels: LabelReference[]; excludedLabels: string[];
+  open: boolean; lastEventDay: string; version: number;
+}
+export type ProductionStage = 'packed' | 'shipped';
+export interface ProductionSnapshot { orders: ProductionOrder[]; pending: boolean; fromCache: boolean }
+export interface WorkshopProductionApi {
+  importOrders(orders: ProductionImportOrder[]): Promise<void>;
+  reconcile(): Promise<void>;
+  watch(day: string, next: (snapshot: ProductionSnapshot) => void, error: (error: Error) => void): () => void;
+  mark(id: string, version: number, stage: ProductionStage, day: string | null): Promise<void>;
+}
+const dayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
+export const productionDay = (now = Date.now()) => dayFormat.format(new Date(now));
+export function productionPeriod(day: string) {
+  const weekday = new Date(day + 'T12:00:00Z').getUTCDay();
+  const week = new Date(Date.parse(day + 'T00:00:00Z') - ((weekday + 6) % 7) * 86400000).toISOString().slice(0, 10);
+  const month = day.slice(0, 7) + '-01';
+  return { week, month, start: week < month ? week : month };
+}
+export function validProductionUnit(value: unknown): value is ProductionUnit {
+  const row = value as ProductionUnit;
+  return Boolean(row && typeof row.barcode === 'string' && row.barcode && labelBarcode(row.barcode) === row.barcode &&
+    typeof row.unitKey === 'string' && row.unitKey.length > 0 && row.unitKey.length <= 2200);
+}
+export function readProductionCsv(
+  rows: { index: number; row: string[] }[],
+  columns: { reference: number; template: number; marketplace: number; deadline: number },
+  barcode: (row: string[], index: number) => string,
+  previous: Record<number, ProductionUnit> = {},
+) {
+  const used = new Map<string, Set<string>>(), orders = new Map<string, ProductionImportOrder>();
+  for (const old of Object.values(previous)) if (validProductionUnit(old)) {
+    try {
+      const model = JSON.parse(old.unitKey)[0], group = JSON.stringify([old.barcode, model]);
+      const keys = used.get(group) ?? new Set<string>(); keys.add(old.unitKey); used.set(group, keys);
+    } catch { /* Invalid old keys are rebuilt below. */ }
+  }
+  const units: Record<number, ProductionUnit> = {}, assigned = new Set<string>();
+  let missingBarcode = 0, missingDeadline = 0;
+  for (const { row, index } of rows) {
+    const code = labelBarcode(barcode(row, index));
+    if (!code) { missingBarcode++; continue; }
+    const model = (row[columns.template] ?? '').normalize('NFKC').trim().toLocaleLowerCase('pt-BR').replace(/\s+/g, ' ')
+      .replace(/\.pdf$/i, '').replace(/_template(?:__?\d+p)?$/i, '');
+    const group = JSON.stringify([code, model]);
+    const keys = used.get(group) ?? new Set<string>();
+    let ordinal = 0;
+    while (keys.has(JSON.stringify([model, ordinal]))) ordinal++;
+    const old = previous[index];
+    let unitKey = JSON.stringify([model, ordinal]);
+    if (validProductionUnit(old) && old.barcode === code && !assigned.has(JSON.stringify([code, old.unitKey]))) {
+      try { if (JSON.parse(old.unitKey)[0] === model) unitKey = old.unitKey; } catch { /* Rebuild old invalid metadata. */ }
+    }
+    keys.add(unitKey); used.set(group, keys);
+    assigned.add(JSON.stringify([code, unitKey]));
+    units[index] = { barcode: code, unitKey };
+    const deadline = staffPdfDeadline(row[columns.deadline] ?? '');
+    const dueDay = deadline === undefined ? null : new Date(deadline).toISOString().slice(0, 10);
+    if (!dueDay) missingDeadline++;
+    const order = orders.get(code) ?? {
+      barcode: code, reference: (row[columns.reference] ?? '').trim().slice(0, 120) || code,
+      marketplace: staffPdfMarketplace(row[columns.marketplace] ?? ''), dueDay, units: [],
+    };
+    // Conflicting/missing dates must not silently place an order on the wrong day.
+    if (order.dueDay !== dueDay) order.dueDay = null;
+    order.units.push(unitKey);
+    orders.set(code, order);
+  }
+  return { orders: [...orders.values()], units, missingBarcode, missingDeadline };
+}
+export function productionMetrics(orders: ProductionOrder[], day: string) {
+  const { week, month } = productionPeriod(day);
+  const active = orders.filter(order => order.imported && !order.cancelled);
+  const due = active.filter(order => order.dueDay === day);
+  const produced = active.filter(order => order.producedAt !== null && productionDay(order.producedAt) === day).length;
+  return {
+    today: due.length, designed: produced, printed: produced,
+    pendingDesign: due.filter(order => !order.productionComplete).length,
+    packed: active.filter(order => order.packedDay === day).length,
+    overdue: active.filter(order => order.dueDay && order.dueDay < day && !order.shippedDay).length,
+    week: active.filter(order => order.shippedDay && order.shippedDay >= week && order.shippedDay <= day).length,
+    month: active.filter(order => order.shippedDay && order.shippedDay >= month && order.shippedDay <= day).length,
+    missingDates: active.filter(order => !order.dueDay && !order.shippedDay).length,
+  };
+}

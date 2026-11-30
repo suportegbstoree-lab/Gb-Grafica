@@ -5,7 +5,9 @@ import { ALL_STAFF_PERMISSIONS, DEFAULT_ROLE_PERMISSIONS, type StaffPermission }
 test('each permission exposes only its own administrative section; order artwork/fulfillment alone do not grant order reads', () => {
   const expected: Record<StaffPermission, PanelSection[]> = {
     'documents.templates.manage':['documents'],
-    'documents.generate':['documents','imported-labels'],
+    'documents.generate':['documents','imported-labels','production'],
+    'production.view':['production'],
+    'production.manage':['production'],
     'operations.self':['operations'],
     'bundles.manage': ['bundles'],
     'emails.manage': ['email'],

@@ -2,6 +2,8 @@ import React from "react";
 import EditorModal from "./EditorModal";
 import StaffPdfMarketplaceSelect from "./StaffPdfMarketplaceSelect";
 import type { StaffPdfMarketplace } from "../lib/staffPdfMarketplace";
+import type { LabelOrderMatch } from "../lib/staffLabelTracking";
+import StaffLabelMatchStatus from "./StaffLabelMatchStatus";
 
 export default function StaffPdfImportTable({
   name,
@@ -17,10 +19,12 @@ export default function StaffPdfImportTable({
   onMarketplace,
   initiallyEditing = false,
   title = "Planilha dos pedidos importados",
+  showLabelMatches = false,
 }: {
   name: string;
   headers: string[];
-  rows: { index: number; cells: string[]; marketplace?: StaffPdfMarketplace; marketplaceLocked?: boolean }[];
+  rows: { index: number; cells: string[]; marketplace?: StaffPdfMarketplace; marketplaceLocked?: boolean; labelMatch?:LabelOrderMatch }[];
+  showLabelMatches?:boolean;
   barcodeColumn: number;
   nameColumn: number;
   quantityColumn: number;
@@ -190,6 +194,7 @@ export default function StaffPdfImportTable({
               <th scope="col" className="p-2">
                 Entrega
               </th>
+              {showLabelMatches && <th scope="col" className="p-2">Etiqueta</th>}
               <th scope="col" className="p-2">
                 Ações
               </th>
@@ -198,7 +203,7 @@ export default function StaffPdfImportTable({
           <tbody>
             {rows
               .slice(currentPage * 50, (currentPage + 1) * 50)
-              .map(({ index, cells, marketplace, marketplaceLocked }) => {
+              .map(({ index, cells, marketplace, marketplaceLocked, labelMatch }) => {
                 const count = counts.get(cells[barcodeColumn]?.trim()) || 0;
                 const draft = editing?.index === index ? editing : undefined;
                 return (
@@ -274,6 +279,9 @@ export default function StaffPdfImportTable({
                         ""
                       )}
                     </td>
+                    {showLabelMatches && <td className="min-w-40 p-2">
+                      <StaffLabelMatchStatus barcode={cells[barcodeColumn]??""} match={labelMatch}/>
+                    </td>}
                     <td className="min-w-32 space-y-2 p-2">
                       {observing?.index === index ? (
                         <div className="space-y-2">

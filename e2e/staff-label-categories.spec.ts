@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { PDFDocument } from "pdf-lib";
 import { createHash, randomUUID } from "node:crypto";
+import { zipSync, strToU8 } from "fflate";
 
 async function makeLabels(
   pages: Array<{ tracking: string; rows: Array<[string, string, number | string, string?]> } | null>,
@@ -613,4 +614,295 @@ test("sugere a base pela variação, exige confirmação e mantém a escolha man
   await page.getByRole("alertdialog").getByRole("button",{name:"Salvar vínculo",exact:true}).click();
   await expect(row.locator("code")).toHaveText("c".repeat(32));
   expect(writes).toBe(2);
+});
+
+test("CSV associa linhas repetidas à mesma etiqueta e exclui canceladas, preservando IDs ao recarregar e enviar à fila",async({page})=>{
+  const store=randomUUID(),prefix="/__e2e/label-api/"+store;
+  await page.goto("/__e2e/imported-labels?resume&label-store="+store);
+  await expect(page.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+  const codes=["BR123456789012A","BR123456789012B","BR123456789012C"];
+  await page.getByLabel("PDFs de etiquetas",{exact:true}).setInputFiles({
+    name:"etiquetas-correspondentes.pdf",mimeType:"application/pdf",buffer:await makeLabels(codes.map(tracking=>({tracking,rows:[["010","Planner",1]]}))),
+  });
+  await expect(page.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+  const [header]=await (await page.request.post(prefix+"/archive/list",{data:{}})).json();
+  expect((await page.request.post(prefix+"/archive/exclude",{data:{id:header.id,revision:header.revision,numbers:[3]}})).ok()).toBe(true);
+  await page.goto("/__e2e/staff-pdf?resume&label-store="+store);
+  await page.getByRole("button",{name:"Planilha e CSV",exact:true}).click();
+  await page.getByLabel("Arquivo CSV",{exact:true}).setInputFiles({
+    name:"pedidos.csv",mimeType:"text/csv",buffer:Buffer.from(
+      "modelo,nome,barcode\n"+[codes[0],codes[0],codes[1],codes[2]].map((code,i)=>`Kit de teste,Nome ${i},${code}`).join("\n")),
+  });
+  await expect(page.getByRole("region",{name:"Correspondência de etiquetas",exact:true})).toContainText("3 de 4 pedido(s) com etiqueta localizada");
+  const row=(number:number)=>page.getByRole("row").filter({has:page.getByLabel("Rastreio do registro "+number,{exact:true})});
+  for(const n of [2,3]) await expect(row(n)).toContainText("etiquetas-correspondentes.pdf · página 1");
+  await expect(row(4)).toContainText("etiquetas-correspondentes.pdf · página 2");
+  await expect(row(5)).toContainText("Nenhuma etiqueta localizada");
+  await page.getByRole("button",{name:"Enviar todos os pedidos válidos à fila",exact:true}).click();
+  await expect(page.getByText("Planilha enviada à fila para revisão.",{exact:true})).toBeVisible();
+  const records=await page.evaluate(async()=>new Promise<any[]>((resolve,reject)=>{
+    const opening=indexedDB.open("gb-staff-pdf",1);
+    opening.onsuccess=()=>{
+      const db=opening.result,read=db.transaction("workspace").objectStore("workspace").getAll();
+      read.onsuccess=()=>{resolve(read.result.filter(record=>record.item?.csvRow).map(record=>({base:record.item.job.baseId,barcode:record.item.job.barcode,match:record.item.csvRow.labelMatch})));db.close();};
+      read.onerror=()=>reject(read.error);
+    };
+    opening.onerror=()=>reject(opening.error);
+  }));
+  expect(records).toHaveLength(4);
+  expect(records.every(record=>record.base==="a".repeat(32))).toBe(true);
+  for(const record of records) {
+    expect(record.match.barcode).toBe(record.barcode);
+    expect(record.match.labels).toHaveLength(record.barcode===codes[2]?0:1);
+    if(record.match.labels.length) expect(record.match.labels[0]).toMatchObject({importId:header.id,revision:header.revision});
+  }
+  let pdfReads=0;
+  page.on("request",request=>{if(request.url().includes("/__e2e/uploads/"))pdfReads++;});
+  await page.reload();
+  await page.getByRole("button",{name:"Planilha e CSV",exact:true}).click();
+  await page.getByRole("button",{name:"Visualizar planilha importada",exact:true}).click();
+  const review=page.getByRole("dialog",{name:"Planilha dos pedidos importados",exact:true});
+  await expect(review.getByRole("cell").filter({hasText:/^Etiqueta vinculada/})).toHaveCount(3);
+  expect(pdfReads).toBe(0);
+});
+
+test("recupera rastreios das etiquetas antigas sem novo upload nem sobrescrever produtos corrigidos",async({page})=>{
+  const store=randomUUID(),prefix="/__e2e/label-api/"+store,code="BR123456789012A";
+  await page.route("**/archive/upload/pages",async route=>{
+    const body=route.request().postDataJSON();
+    for(const page of body.pages)page.label={products:[],parserVersion:1,issue:"Leitura incompleta"};
+    await route.continue({postData:JSON.stringify(body)});
+  });
+  await page.goto("/__e2e/imported-labels?resume&label-store="+store);
+  await expect(page.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+  await page.getByLabel("PDFs de etiquetas",{exact:true}).setInputFiles({
+    name:"antigo.pdf",mimeType:"application/pdf",buffer:await makeLabels([{tracking:code,rows:[["010","Planner",1]]}]),
+  });
+  await expect(page.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+  const [header]=await (await page.request.post(prefix+"/archive/list",{data:{}})).json();
+  const ref={id:header.id,revision:header.revision};
+  expect((await page.request.post(prefix+"/archive/identify",{data:{...ref,number:1,products:[{sku:"MANUAL",description:"Correção preservada",variation:"Rosa"}]}})).ok()).toBe(true);
+  await page.route("**/__e2e/uploads/*",route=>route.fulfill({status:503,body:""}));
+  await page.goto("/__e2e/staff-pdf?resume&label-store="+store);
+  await page.getByRole("button",{name:"Planilha e CSV",exact:true}).click();
+  await page.getByLabel("Arquivo CSV",{exact:true}).setInputFiles({name:"pedidos.csv",mimeType:"text/csv",buffer:Buffer.from(`modelo,nome,barcode\nKit de teste,Ana,${code}`)});
+  const matches=page.getByRole("region",{name:"Correspondência de etiquetas",exact:true});
+  await expect(matches.getByRole("alert")).toContainText("1 etiqueta(s) não puderam ser consultadas");
+  await expect(page.getByText("Consulta de etiquetas incompleta",{exact:true})).toBeVisible();
+  await page.unroute("**/__e2e/uploads/*");
+  await matches.getByRole("button",{name:"Atualizar vínculos com etiquetas",exact:true}).click();
+  await expect(matches).toContainText("1 de 1 pedido(s) com etiqueta localizada");
+  const {pages}=await (await page.request.post(prefix+"/archive/read",{data:{...ref,after:0}})).json();
+  expect(pages[0].products[0].sku).toBe("MANUAL");
+  expect(pages[0].tracking.barcode).toBe(code);
+});
+
+test("XLSX localiza a etiqueta ao importar e mantém o mesmo vínculo nas cópias por quantidade",async({page})=>{
+  const store=randomUUID(),code="001234567890";
+  await page.goto("/__e2e/imported-labels?resume&label-store="+store);
+  await expect(page.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+  await page.getByLabel("PDFs de etiquetas",{exact:true}).setInputFiles({
+    name:"rastreio-com-zeros.pdf",mimeType:"application/pdf",buffer:await makeLabels([{tracking:code,rows:[["010","Planner",1]]}]),
+  });
+  await expect(page.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+  const ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+  const values=[["Pedido","SKU","Número de Rastreio","Qtd. do Produto"],["001","CADERNO - Kit de teste - BR",code,"2"]];
+  const sheet=values.map((row,i)=>`<row r="${i+1}">${row.map((value,j)=>`<c r="${String.fromCharCode(65+j)}${i+1}" t="inlineStr"><is><t>${value}</t></is></c>`).join("")}</row>`).join("");
+  const bytes=zipSync({
+    "xl/workbook.xml":strToU8(`<workbook xmlns="${ns}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Dados" r:id="s1"/></sheets></workbook>`),
+    "xl/_rels/workbook.xml.rels":strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s1" Target="worksheets/sheet1.xml"/></Relationships>'),
+    "xl/worksheets/sheet1.xml":strToU8(`<worksheet xmlns="${ns}"><dimension ref="A1:D2"/><sheetData>${sheet}</sheetData></worksheet>`),
+  });
+  await page.goto("/__e2e/staff-pdf?resume&label-store="+store);
+  await page.getByRole("button",{name:"Planilha e CSV",exact:true}).click();
+  await page.getByLabel("Arquivo XLSX",{exact:true}).setInputFiles({name:"pedidos.xlsx",mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",buffer:Buffer.from(bytes)});
+  await expect(page.getByRole("region",{name:"Correspondência de etiquetas",exact:true})).toContainText("1 de 1 registro(s) com etiqueta localizada");
+  await page.getByRole("button",{name:"Converter e revisar pedidos",exact:true}).click();
+  await expect(page.getByRole("region",{name:"Correspondência de etiquetas",exact:true})).toContainText("2 de 2 pedido(s) com etiqueta localizada");
+  await expect(page.getByText("rastreio-com-zeros.pdf · página 1",{exact:true})).toHaveCount(2);
+  for(const n of [2,3])await expect(page.getByLabel("Rastreio do registro "+n,{exact:true})).toHaveValue(code);
+});
+
+test("configura retenção, encerra e protege a semana, mantém histórico e reaproveita vínculos na próxima importação",async({page})=>{
+  const store=randomUUID(),url="/__e2e/imported-labels?resume&label-admin&label-store="+store;
+  await page.goto(url);
+  const pane=page.getByRole("region",{name:"Importação de etiquetas",exact:true});
+  const controls=pane.locator("details").filter({has:page.locator("summary").filter({hasText:/^Retenção e limpeza/})});
+  await controls.locator("summary").first().click();
+  await expect(controls.getByLabel("Retenção das etiquetas (dias)",{exact:true})).toHaveValue("30");
+  await controls.getByLabel("Retenção das etiquetas (dias)",{exact:true}).fill("45");
+  await controls.getByRole("button",{name:"Salvar retenção",exact:true}).click();
+  let confirm=page.getByRole("alertdialog");
+  await expect(confirm).toContainText("45 dias após o encerramento");
+  await confirm.getByRole("button",{name:"Confirmar retenção",exact:true}).click();
+  await expect(controls.locator("summary").first()).toContainText("45 dias");
+  await expect(pane.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+  await pane.getByLabel("PDFs de etiquetas",{exact:true}).setInputFiles({
+    name:"semana-1.pdf",mimeType:"application/pdf",buffer:await makeLabels([{tracking:"BR123456789012A",rows:[["010","Planner",1,"Rosa"]]}]),
+  });
+  await expect(pane.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+  await pane.getByLabel("Nome da categoria").fill("Planners");
+  await pane.getByRole("button",{name:"Criar categoria",exact:true}).click();
+  await pane.getByRole("article").getByLabel("Categoria do produto").selectOption({label:"Planners"});
+  await pane.getByRole("article").getByRole("button",{name:"Confirmar categoria",exact:true}).click();
+  const links=pane.locator("details").filter({has:page.locator("summary").filter({hasText:"Vínculos com bases"})});
+  await links.locator("summary").click();
+  await links.getByRole("button",{name:"Selecionar base",exact:true}).click();
+  await page.getByRole("dialog",{name:"Vincular base ao produto da etiqueta",exact:true}).getByRole("button",{name:"Kit de teste.pdf",exact:true}).click();
+  await page.getByRole("alertdialog").getByRole("button",{name:"Salvar vínculo",exact:true}).click();
+  await expect(links.locator("code")).toHaveText("a".repeat(32));
+  await controls.getByRole("button",{name:"Encerrar semana",exact:true}).click();
+  confirm=page.getByRole("alertdialog");
+  await expect(confirm).toContainText("retenção começa agora");
+  await confirm.getByRole("button",{name:"Confirmar alteração",exact:true}).click();
+  await expect(controls.getByRole("region",{name:"Situação da semana",exact:true})).toContainText("Semana encerrada");
+  await controls.getByRole("button",{name:"Manter este arquivo",exact:true}).click();
+  await page.getByRole("alertdialog").getByRole("button",{name:"Confirmar alteração",exact:true}).click();
+  await expect(controls.getByRole("button",{name:"Desativar proteção",exact:true})).toHaveAttribute("aria-pressed","true");
+  await page.reload();
+  await controls.locator("summary").first().click();
+  await expect(controls.getByLabel("Retenção das etiquetas (dias)",{exact:true})).toHaveValue("45");
+  await expect(controls.getByRole("region",{name:"Situação da semana",exact:true})).toContainText("Arquivo protegido");
+  await controls.getByRole("button",{name:"Reabrir semana",exact:true}).click();
+  await page.getByRole("alertdialog").getByRole("button",{name:"Confirmar alteração",exact:true}).click();
+  await expect(controls.getByRole("button",{name:"Encerrar semana",exact:true})).toBeVisible();
+  // Manual removal remains explicit and leaves the light history and product directories.
+  await pane.getByRole("button",{name:"Excluir etiquetas do arquivo",exact:true}).click();
+  await page.getByRole("alertdialog").getByRole("button",{name:"Confirmar exclusão",exact:true}).click();
+  await expect(pane.getByLabel("PDF em revisão",{exact:true})).toHaveCount(0);
+  await controls.getByText("Histórico de arquivos removidos",{exact:true}).click();
+  await expect(controls.getByRole("listitem")).toContainText("semana-1.pdf");
+  await expect(controls.getByRole("listitem")).toContainText("Exclusão manual");
+  await pane.getByLabel("PDFs de etiquetas",{exact:true}).setInputFiles({
+    name:"semana-2.pdf",mimeType:"application/pdf",buffer:await makeLabels([{tracking:"BR123456789012B",rows:[["010","Planner",1,"Rosa"]]}]),
+  });
+  await expect(pane.getByText(/Faltam categorias/)).toHaveCount(0);
+  await links.locator("summary").click();
+  await expect(links.locator("code")).toHaveText("a".repeat(32));
+  await expect(controls.getByRole("region",{name:"Situação da semana",exact:true})).toContainText("Semana aberta");
+});
+
+test("funcionários podem encerrar e proteger arquivos e consultam a política sem alterar a retenção geral",async({page})=>{
+  await page.goto("/__e2e/imported-labels?resume&label-store="+randomUUID());
+  const controls=page.locator("details").filter({has:page.locator("summary").filter({hasText:/^Retenção e limpeza/})});
+  await controls.locator("summary").first().click();
+  await expect(controls.getByText("Retenção atual: 30 dias.",{exact:false})).toBeVisible();
+  await expect(controls.getByRole("button",{name:"Salvar retenção",exact:true})).toHaveCount(0);
+});
+
+test("exclusão individual responde em menos de 5 segundos em 252 etiquetas sem reconstruir nem reler a importação",async({page})=>{
+  const store=randomUUID(),prefix="/__e2e/label-api/"+store;
+  await page.goto("/__e2e/imported-labels?resume&label-store="+store);
+  const pane=page.getByRole("region",{name:"Importação de etiquetas",exact:true});
+  await expect(pane.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+  await pane.getByLabel("PDFs de etiquetas",{exact:true}).setInputFiles({
+    name:"semana-252.pdf",mimeType:"application/pdf",buffer:await makeLabels(Array.from({length:252},(_,i)=>({
+      tracking:"BR"+String(i).padStart(12,"0")+"A",rows:[[i===0?"REMOVER":"MANTER","Planner",1]],
+    }))),
+  });
+  await expect(pane.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled({timeout:60000});
+  const bindings=pane.locator("details").filter({has:page.locator("summary").filter({hasText:"Vínculos com bases"})});
+  await bindings.locator("summary").click();
+  await expect(bindings.getByRole("button",{name:"Atualizar bases e vínculos",exact:true})).toBeEnabled();
+  await pane.getByText("Conferir etiquetas (252)",{exact:true}).click();
+  const first=pane.getByRole("listitem").filter({has:page.getByText("Página 1",{exact:true})});
+  let exports=0,reads=0,lookups=0;
+  const excludeRoute="**/archive/exclude",exportRoute="**/archive/export";
+  let releaseExports!:()=>void;
+  const heldExports=new Promise<void>(resolve=>{releaseExports=resolve;});
+  await page.route(exportRoute,async route=>{
+    exports++;
+    await heldExports;
+    await route.fulfill({status:503,contentType:"application/json",body:'{"error":"PDF temporariamente indisponível"}'});
+  });
+  await page.route(excludeRoute,async route=>{
+    await new Promise(resolve=>setTimeout(resolve,300)); // Simulated network latency.
+    await route.continue();
+  });
+  page.on("request",request=>{
+    if(/\/archive\/(?:list|read)$/.test(request.url()))reads++;
+    if(request.url().endsWith("/base-bindings/lookup"))lookups++;
+  });
+  try {
+    await first.getByRole("button",{name:"Excluir etiqueta",exact:true}).click();
+    const started=performance.now();
+    await page.getByRole("alertdialog").getByRole("button",{name:"Confirmar exclusão",exact:true}).click();
+    await expect(first).toHaveCount(0,{timeout:1000});
+    const visual=performance.now()-started;
+    await expect(pane.getByRole("status").filter({hasText:/^Etiquetas excluídas/})).toBeVisible({timeout:5000});
+    await expect(pane.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+    const persisted=performance.now()-started;
+    expect(visual).toBeLessThan(1000);
+    expect(persisted).toBeLessThan(5000);
+    expect(exports).toBe(0);
+    expect(reads).toBe(0);
+    expect(lookups).toBe(0);
+    await expect(pane.getByText("Conferir etiquetas (251)",{exact:true})).toBeVisible();
+    await expect(pane.getByRole("region",{name:"PDF de etiquetas excluídas",exact:true})).toContainText("1 etiqueta(s)");
+    const [header]=await (await page.request.post(prefix+"/archive/list",{data:{}})).json();
+    expect(header.excludedCount).toBe(1);
+    const {pages}=await (await page.request.post(prefix+"/archive/read",{data:{id:header.id,revision:header.revision,after:0}})).json();
+    expect(pages[0].excluded).toBe(true);
+    console.info(`252 etiquetas: atualização visual ${Math.round(visual)} ms; exclusão confirmada ${Math.round(persisted)} ms; nenhum PDF reconstruído.`);
+  }finally{
+    releaseExports();
+    await page.unroute(exportRoute);
+    await page.unroute(excludeRoute);
+  }
+});
+
+test("uma falha na exclusão restaura a etiqueta e permite tentar novamente sem reconstruir o lote",async({page})=>{
+  await page.goto("/__e2e/imported-labels?resume&label-store="+randomUUID());
+  const pane=page.getByRole("region",{name:"Importação de etiquetas",exact:true});
+  await expect(pane.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+  await pane.getByLabel("PDFs de etiquetas",{exact:true}).setInputFiles({
+    name:"retomar.pdf",mimeType:"application/pdf",buffer:await makeLabels([
+      {tracking:"BR123456789012A",rows:[["A","Planner",1]]},
+      {tracking:"BR123456789012B",rows:[["B","Planner",1]]},
+    ]),
+  });
+  await expect(pane.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+  await pane.getByText("Conferir etiquetas (2)",{exact:true}).click();
+  const first=pane.getByRole("listitem").filter({has:page.getByText("Página 1",{exact:true})});
+  await page.route("**/archive/exclude",async route=>{
+    await new Promise(resolve=>setTimeout(resolve,200));
+    await route.fulfill({status:503,contentType:"application/json",body:'{"error":"Tente novamente"}'});
+  });
+  await first.getByRole("button",{name:"Excluir etiqueta",exact:true}).click();
+  await page.getByRole("alertdialog").getByRole("button",{name:"Confirmar exclusão",exact:true}).click();
+  await expect(pane.getByRole("alert")).toBeVisible();
+  await expect(first).toBeVisible();
+  await expect(pane.getByRole("region",{name:"PDF de etiquetas excluídas",exact:true})).toContainText("0 etiqueta(s)");
+  await page.unroute("**/archive/exclude");
+  await expect(first.getByRole("button",{name:"Excluir etiqueta",exact:true})).toBeEnabled();
+  await first.getByRole("button",{name:"Excluir etiqueta",exact:true}).click();
+  await page.getByRole("alertdialog").getByRole("button",{name:"Confirmar exclusão",exact:true}).click();
+  await expect(first).toHaveCount(0);
+  await expect(pane.getByRole("status").filter({hasText:/^Etiquetas excluídas/})).toBeVisible();
+  await page.reload();
+  await expect(pane.getByText("Conferir etiquetas (1)",{exact:true})).toBeVisible();
+});
+
+test("a exclusão rápida concilia cancelamentos feitos por outra pessoa sem gerar PDFs",async({page})=>{
+  const store=randomUUID(),prefix="/__e2e/label-api/"+store;
+  await page.goto("/__e2e/imported-labels?resume&label-store="+store);
+  const pane=page.getByRole("region",{name:"Importação de etiquetas",exact:true});
+  await expect(pane.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+  await pane.getByLabel("PDFs de etiquetas",{exact:true}).setInputFiles({
+    name:"equipe.pdf",mimeType:"application/pdf",buffer:await makeLabels(Array.from({length:3},(_,i)=>({
+      tracking:"BR123456789012"+String.fromCharCode(65+i),rows:[["P"+i,"Planner",1]],
+    }))),
+  });
+  await expect(pane.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+  await pane.getByText("Conferir etiquetas (3)",{exact:true}).click();
+  const [header]=await (await page.request.post(prefix+"/archive/list",{data:{}})).json();
+  // Another employee excluded both pages in one transaction. The version equals the optimistic
+  // version of our idempotent removal of page 1; the count must still trigger reconciliation.
+  expect((await page.request.post(prefix+"/archive/exclude",{data:{id:header.id,revision:header.revision,numbers:[1,2]}})).ok()).toBe(true);
+  const first=pane.getByRole("listitem").filter({has:page.getByText("Página 1",{exact:true})});
+  await first.getByRole("button",{name:"Excluir etiqueta",exact:true}).click();
+  await page.getByRole("alertdialog").getByRole("button",{name:"Confirmar exclusão",exact:true}).click();
+  await expect(pane.getByText("Conferir etiquetas (1)",{exact:true})).toBeVisible();
+  await expect(pane.getByRole("listitem").filter({has:page.getByText("Página 2",{exact:true})})).toHaveCount(0);
+  await expect(pane.getByRole("listitem").filter({has:page.getByText("Página 3",{exact:true})})).toBeVisible();
 });

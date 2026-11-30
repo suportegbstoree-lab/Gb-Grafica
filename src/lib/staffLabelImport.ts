@@ -1,3 +1,5 @@
+import type { LabelMatches, LabelTracking } from "./staffLabelTracking";
+import type { LabelRetentionPolicy, LabelImportHistory } from "./staffLabelRetention";
 type TextFragment = { str: string; transform: number[]; width: number };
 export interface LabelProduct {
   sku: string;
@@ -139,6 +141,11 @@ export function labelBaseIdentity(product: Pick<LabelProduct, "sku" | "descripti
   return JSON.stringify([labelProductIdentity(product), variation]);
 }
 export interface LabelCategoryApi {
+  retention: {
+    read(): Promise<LabelRetentionPolicy>;
+    save(retentionDays:number,expectedVersion:number):Promise<LabelRetentionPolicy>;
+  };
+  matchBarcodes(codes: string[]): Promise<LabelMatches>;
   baseBindings: LabelBaseBindingsApi;
   archive: LabelArchiveApi;
   rename(id: string, expectedName: string, name: string): Promise<void>;
@@ -154,6 +161,7 @@ export interface ImportedProduct extends ProductIdentityFields {
 }
 export const LABEL_PARSER_VERSION = 1;
 export interface ImportedLabel {
+  tracking?: LabelTracking;
   parserVersion?: number;
   warning?: string;
   excluded?: boolean;
@@ -204,6 +212,12 @@ export function incompleteLabelReading(page: ImportedLabel) {
 }
 
 export interface LabelArchiveHeader {
+  closedAt?:number;
+  protected?:boolean;
+  lifecycleVersion?:number;
+  removalReason?:"manual"|"retention";
+  trackingVersion?: number;
+  trackingIndexedCount?: number;
   id: string;
   revision: string;
   name: string;
@@ -216,6 +230,13 @@ export interface LabelArchiveHeader {
   confirmed: boolean;
 }
 export type LabelArchiveRef = Pick<LabelArchiveHeader, "id" | "revision">;
+export interface LabelExclusionResult extends LabelArchiveRef {
+  numbers: number[];
+  count: number;
+  excludedCount: number;
+  selectionVersion: number;
+  confirmed: boolean;
+}
 export interface LabelTransferPage {
   number: number;
   label: ImportedLabel;
@@ -223,6 +244,10 @@ export interface LabelTransferPage {
   parts?: number;
 }
 export interface LabelArchiveApi {
+  lifecycle(ref:LabelArchiveRef,expectedVersion:number,change:{closed?:boolean;protected?:boolean}):Promise<void>;
+  history():Promise<LabelImportHistory[]>;
+  indexTracking(ref: LabelArchiveRef, pages: Array<{number:number;tracking:LabelTracking}>): Promise<void>;
+  completeTracking(ref: LabelArchiveRef): Promise<void>;
   list(): Promise<LabelArchiveHeader[]>;
   read(ref: LabelArchiveRef): Promise<ImportedLabel[]>;
   begin(id: string, name: string, total: number): Promise<LabelArchiveHeader>;
@@ -235,7 +260,7 @@ export interface LabelArchiveApi {
   ): Promise<void>;
   confirm(ref: LabelArchiveRef): Promise<void>;
   links(ref: LabelArchiveRef, numbers: number[]): Promise<string[]>;
-  exclude(ref: LabelArchiveRef, numbers: number[]): Promise<void>;
+  exclude(ref: LabelArchiveRef, numbers: number[]): Promise<LabelExclusionResult>;
   export(ref: LabelArchiveRef, kind: "active" | "excluded"): Promise<{ url: string; count: number }>;
   remove(ref: LabelArchiveRef, number?: number): Promise<void>;
 }

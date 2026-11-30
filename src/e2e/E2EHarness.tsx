@@ -3,6 +3,7 @@ import { createSalesAdminApi } from '../services/salesService';
 import PersonalizationFontLoader from '../components/PersonalizationFontLoader';
 import { fixtureWorkApi,fixtureDocumentApi,emptyPdfLibrary } from './workClient';
 import StaffPdfFixture, { StaffLabelFixture, useStaffPdfFixture } from './StaffPdfFixture';
+import { ProductionFixture, productionFixtureClient } from './productionClient';
 import type { StaffPdfApi } from '../services/staffPdfService';
 import { currentWorkTask } from '../services/workContext';
 import { EMPTY_PROFILE } from '../lib/customerProfile';
@@ -307,6 +308,11 @@ function StoreFixture({ panelAccess, panelAccessNeedsCheck = false }: { panelAcc
 function AdminFixture({ permissionOverride }: { permissionOverride?: import('../lib/staffAccess').StaffPermission[] }) {
   const queueFixture = new URLSearchParams(window.location.search).has('pdf-queue');
   const { api: pdfQueueApi } = useStaffPdfFixture(queueFixture, true);
+  const pdfLibraryFixture = React.useMemo(() => {
+    const selected = queueFixture ? pdfQueueApi : new URLSearchParams(location.search).has('pdf-binding') ? productPdfLibraryFixture : emptyPdfLibrary;
+    const store = new URLSearchParams(location.search).get('production-store');
+    return store ? { ...selected, production: productionFixtureClient(store) } : selected;
+  }, [queueFixture, pdfQueueApi]);
   const activityApi = React.useMemo<import('../services/staffActivityService').AdminActivityApi>(() => ({ orders: async orderId => { await fetch('/api/admin/activity/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId }) }); }, exportArtwork: async (orderId, itemId, format) => { await fetch('/api/admin/activity/artwork', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId, itemId, format }) }); } }), []);
   const [selectedRole] = React.useState(() => new URLSearchParams(window.location.search).get('role'));
   const fixtureRole = selectedRole === 'designer' || selectedRole === 'product-manager' ? selectedRole : 'administrator';
@@ -474,7 +480,7 @@ function AdminFixture({ permissionOverride }: { permissionOverride?: import('../
         salesApi={salesApi}
         workClient={workClient}
         documentApi={documentApi}
-        pdfLibraryApi={queueFixture ? pdfQueueApi : new URLSearchParams(window.location.search).has('pdf-binding') ? productPdfLibraryFixture : emptyPdfLibrary}
+        pdfLibraryApi={pdfLibraryFixture}
         emailApi={fixtureEmailApi}
         activityApi={activityApi}
         operationsClient={operationsFixtureClient}
@@ -521,6 +527,7 @@ export default function E2EHarness() {
     <BrowserRouter>
       <StoreThemeProvider><Routes>
         <Route path="/__e2e/imported-labels" element={<StaffLabelFixture />} />
+        <Route path="/__e2e/production" element={<ProductionFixture />} />
         <Route path="/__e2e/staff-pdf" element={<StaffPdfFixture />} />
         <Route path="/__e2e/store" element={<StoreFixture />} />
         <Route path="/__e2e/admin" element={<AdminFixtureRedirect />} />

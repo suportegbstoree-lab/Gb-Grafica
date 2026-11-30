@@ -595,6 +595,7 @@ test("XLSX field mapping normalizes SKU and preserves literal codes", async ({
     "quantidade_itens",
     "origem",
     "Entrega",
+    "Etiqueta",
     "Ações",
   ]);
   const copies = review.getByRole("row").filter({ hasText: "00123" });

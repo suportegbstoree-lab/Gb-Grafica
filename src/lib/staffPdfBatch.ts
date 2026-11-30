@@ -1,5 +1,6 @@
 import { STAFF_PDF_MARKETPLACE_LABELS, type StaffPdfMarketplace } from "./staffPdfMarketplace.js";
 import type { StaffPdfJob } from "./staffPdf.js";
+import type { ProductionUnit } from './workshopProduction.js';
 import type { StaffBarcodeVersion } from "./staffPdfBarcode.js";
 
 export const STAFF_PDF_BATCH_NAME_MAX = 80;
@@ -87,6 +88,7 @@ export interface StaffPdfBatchApi {
     batchId: string,
     job: StaffPdfBatchJob,
     requestId: string,
+    production?: ProductionUnit,
   ): Promise<StaffPdfRecipe>;
   recipe(batchId: string, itemId: string): Promise<StaffPdfRecipe>;
   upload(batchId: string, itemId: string, pdf: Blob): Promise<void>;

@@ -1,4 +1,5 @@
 import { mountE2EOperations } from './e2e-operations.js';
+import { mountE2EWorkshopProduction } from './e2e-workshop-production.js';
 import express from 'express';
 import { memoryFirestore } from '../test/helpers/memoryFirestore.js';
 import { staffLabelCategoryRouter } from '../src/server/staffLabelCategories.js';
@@ -60,10 +61,11 @@ async function startE2EServer() {
         return {id,...base} as any;
       }));
     }
-    res.locals.user = { permissions: ['documents.generate'] };
+    res.locals.user = { admin:req.get('x-e2e-label-admin')==='true',permissions: ['documents.generate'] };
     labelFixtures.get(store)!(req, res, next);
   });
   mountE2EOperations(app);
+  mountE2EWorkshopProduction(app);
   process.env.EMAIL_BANNER_URL = `http://${HOST}:${PORT}/email/gb-grafica-banner.png`;
   app.post('/__e2e/email-preview', (request, response) => {
     try { response.json(previewEmailCampaign(request.body)); }

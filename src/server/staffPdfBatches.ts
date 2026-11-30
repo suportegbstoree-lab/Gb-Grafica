@@ -42,6 +42,8 @@ import { prepareWorkActivity } from "./workTracking.js";
 import { activityActor } from "./staffActivity.js";
 import type { StaffDocumentDeps } from "./staffDocuments.js";
 import type { WorkActor } from "./workRouter.js";
+import { PRODUCTION_EVENTS } from '../lib/workshopProduction.js';
+import { productionBinding, productionEventId, newProductionEvent, applyProductionEvent, type ProductionBinding } from './workshopProduction.js';
 
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
@@ -506,6 +508,7 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
         fitMargin,
         ...(printProfile ? { printProfile } : {}),
         rendererVersion: 1,
+        ...(productionBinding(req.body?.production, job.barcode) ? { production: productionBinding(req.body.production, job.barcode) } : {}),
         status: "pending",
         expiresAt: batch.expiresAt,
         ...(/^[a-f0-9]{32}$/.test(req.get("x-work-task") || "")
@@ -681,12 +684,15 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
         /^[a-f0-9]{64}$/.test(entry.fingerprint),
       );
       if (cached) {
+        // A previous response may have completed the PDF while its production receipt was pending.
+        if (cached.productionEventId)
+          await applyProductionEvent(db, cached.productionEventId, now()).catch(() => undefined);
         await sendArchive(staffPdfBatchArchivePath(batchId, cached.fingerprint, format));
         return;
       }
       const rows = await db.collection("_staffPdfBatchItems")
         .where("batchId", "==", batchId)
-        .select("ownerId", "status", "pdf", "job.outputName", "position", "completedAt")
+        .select("ownerId", "status", "pdf", "job.outputName", "position", "completedAt", "production")
         .get();
       const ready = rows.docs.filter((row) => row.data().status === "ready" && row.data().ownerId === data.ownerId);
       const legacy = ready.filter((row) => !row.get("pdf")).map((row) => row.id);
@@ -721,13 +727,24 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
         return;
       }
       // New completions invalidate the archive. Retain the current snapshot for its caller.
+      const bindings = ready.flatMap(row => row.get('production') ? [row.get('production') as ProductionBinding] : []);
+      const eventRef = db.collection(PRODUCTION_EVENTS).doc(productionEventId(batchId, result.fingerprint));
       await db.runTransaction(async (tx) => {
-        const current = (await tx.get(ref)).data();
+        const [parent, receipt] = await Promise.all([tx.get(ref), bindings.length ? tx.get(eventRef) : Promise.resolve(undefined)]);
+        const current = parent.data();
         if (current && (current.fileCount ?? 0) === count)
           tx.set(ref, {
-            [cacheField]: { version: STAFF_PDF_ARCHIVE_VERSION, fileCount: count, fingerprint: result.fingerprint },
+            [cacheField]: { version: STAFF_PDF_ARCHIVE_VERSION, fileCount: count, fingerprint: result.fingerprint,
+              ...(bindings.length ? { productionEventId: eventRef.id } : {}),
+            },
           }, { merge: true });
+        if (bindings.length && !receipt?.exists)
+          tx.create(eventRef, newProductionEvent(batchId, result.fingerprint, bindings, now()));
       });
+      if (bindings.length)
+        await applyProductionEvent(db, eventRef.id, now()).catch(() => {
+          console.warn('[produção] Consolidado pronto. Registro pendente para recuperação pelo painel.');
+        });
       await sendArchive(result.file.name);
     }),
   );

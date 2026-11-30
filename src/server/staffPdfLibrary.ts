@@ -13,6 +13,7 @@ import {
   UNCATEGORIZED_PDFS,
 } from "../lib/staffPdfCategory.js";
 import { createStaffPdfBatchRouter } from "./staffPdfBatches.js";
+import { workshopProductionRouter } from './workshopProduction.js';
 import { createHash, randomUUID } from "node:crypto";
 import { sanitizeStaffPdfBase } from "./staffPdfSanitize.js";
 export { sanitizeStaffPdfBase } from "./staffPdfSanitize.js";
@@ -157,7 +158,9 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
         if (
           !actor.admin &&
           !actor.permissions?.some((p) =>
-            ["documents.generate", STAFF_PDF_LAYOUT_PERMISSION].includes(p),
+            ["documents.generate", STAFF_PDF_LAYOUT_PERMISSION,
+              ...(req.path === '/production' || req.path.startsWith('/production/') ? ['production.view', 'production.manage'] : []),
+            ].includes(p),
           )
         )
           throw new OperationsError(
@@ -190,8 +193,9 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
       );
     return actor;
   };
-  router.use("/label-categories", staffLabelCategoryRouter(() => services().db, () => services().bucket, id => resolveStaffPdfBase(services(), id)));
+  router.use("/label-categories", staffLabelCategoryRouter(() => services().db, () => services().bucket, id => resolveStaffPdfBase(services(), id),now));
   router.use("/batches", createStaffPdfBatchRouter(deps));
+  router.use('/production', workshopProductionRouter(() => services().db, now));
   const markerSettings = () => services().db.collection("_staffPdfSettings").doc("compound-marker");
   router.post("/compound-marker", action(async (req, res) => {
     manage(res);

@@ -120,6 +120,12 @@ export function staffOrderColumn(headers: string[]) {
   );
 }
 
+export function staffPdfBarcodeColumn(headers:string[]) {
+  const aliases=new Set(["barcode","rastreio","codigo_de_barras","codigo_de_rastreamento","codigo_de_rastreio",
+    "numero_de_rastreio","numero_rastreio","n_de_rastreio","no_de_rastreio","tracking","tracking_number","tracking_code"]);
+  return headers.findIndex(header=>aliases.has(key(header)));
+}
+
 const marketplaceHeaders = [
   "origem_do_pedido", "plataformas", "plataforma", "plataforma_de_venda",
   "plataforma_de_vendas", "canal_de_venda", "canal_de_vendas", "marketplace",

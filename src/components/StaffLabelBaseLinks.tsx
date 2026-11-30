@@ -50,6 +50,7 @@ export default function StaffLabelBaseLinks({
   }>();
   const request = React.useRef(0),
     mounted = React.useRef(false);
+  const cached = React.useRef<{api:LabelBaseBindingsApi;library:Pick<StaffPdfApi,"list">;identities:Set<string>} | undefined>(undefined);
   const suggestions = React.useMemo(
     () => picker ? suggestLabelBases(picker.product, bases) : [], [picker, bases],
   );
@@ -65,6 +66,7 @@ export default function StaffLabelBaseLinks({
       if (version === request.current) {
         setBases(libraryResult.bases);
         setLinks(bindings);
+        cached.current = { api, library, identities: new Set(groups.keys()) };
       }
     } catch (error) {
       if (version === request.current)
@@ -79,7 +81,9 @@ export default function StaffLabelBaseLinks({
     setAction(undefined);
     setSaving(false);
     setMessage("");
-    void load();
+    if (cached.current?.api === api && cached.current.library === library &&
+      [...groups.keys()].every(identity => cached.current!.identities.has(identity))) setLoading(false);
+    else void load();
     return () => {
       mounted.current = false;
       request.current++;

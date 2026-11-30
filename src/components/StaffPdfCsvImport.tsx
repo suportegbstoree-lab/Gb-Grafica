@@ -2,6 +2,8 @@ import React from "react";
 import { staffTrackingBarcode } from "../lib/staffPdfBarcode";
 import type { StaffPdfLibrary } from "../services/staffPdfService";
 import {
+  staffPdfBarcodeColumn,
+  staffSheetColumn,
   defaultStaffPdfCsvColumns,
   expandStaffPdfQuantities,
   formatStaffPdfPersonName,
@@ -30,6 +32,11 @@ import StaffPdfMarketplaceSelect from "./StaffPdfMarketplaceSelect";
 import StaffSpreadsheetCsv, { type StaffWorkbookDraft } from "./StaffSpreadsheetCsv";
 import StaffSpreadsheetPicker from "./StaffSpreadsheetPicker";
 import { useStaffPdfDraft } from "../services/staffPdfLocalState";
+import type { LabelCategoryApi } from "../lib/staffLabelImport";
+import { labelBarcode, type LabelMatches, type LabelOrderMatch } from "../lib/staffLabelTracking";
+import { useStaffLabelMatches } from "../services/useStaffLabelMatches";
+import StaffLabelMatchStatus from "./StaffLabelMatchStatus";
+import { readProductionCsv, type ProductionUnit, type WorkshopProductionApi } from '../lib/workshopProduction';
 
 export interface StaffPdfCsvOrder {
   baseId: string;
@@ -38,6 +45,8 @@ export interface StaffPdfCsvOrder {
   barcode: string;
   marketplace?: StaffPdfMarketplace;
   csvRow: {
+    production?: ProductionUnit;
+    labelMatch?: LabelOrderMatch;
     sourceId: string;
     index: number;
     textColumn?: number;
@@ -65,6 +74,7 @@ export interface StaffPdfCsvNamePaste {
 }
 const input = "min-w-0 w-full rounded-lg border border-gray-700 bg-black p-2";
 interface ObservedOrder {
+  production?: ProductionUnit;
   id: string;
   sourceId: string;
   sourceName: string;
@@ -81,8 +91,13 @@ interface ObservedOrder {
 const observationHeader = "observacoes";
 
 interface CsvDraft {
+  barcodeColumn?: number;
+  labelMatches?: LabelMatches;
+  labelCheckedAt?: number;
+  labelIncomplete?: true;
   observations?: ObservedOrder[];
   source?: {
+    productionUnits?: Record<number, ProductionUnit>;
     id: string;
     name: string;
     rows: (string[] | null)[];
@@ -143,6 +158,10 @@ export default function StaffPdfCsvImport({
   storageOwner,
   queuedRows,
   lockedOrigins,
+  labels,
+  production,
+  queuedBarcodes = [],
+  onLabelMatches,
 }: {
   ref?: React.Ref<StaffPdfCsvImportHandle>;
   data: StaffPdfLibrary;
@@ -163,6 +182,10 @@ export default function StaffPdfCsvImport({
   storageOwner?: string;
   queuedRows: ReadonlySet<string>;
   lockedOrigins: ReadonlySet<string>;
+  labels?: LabelCategoryApi;
+  production?: WorkshopProductionApi;
+  queuedBarcodes?: string[];
+  onLabelMatches?: (matches:LabelMatches,checkedAt:number,incomplete:boolean)=>Promise<void>;
 }) {
   const csv = useStaffPdfDraft(storageOwner, "csv", emptyDraft);
   const workbook = useStaffPdfDraft<StaffWorkbookDraft | null>(storageOwner, "workbook", null);
@@ -336,20 +359,64 @@ export default function StaffPdfCsvImport({
       void workbook.save((current) => current?.id === handedOffWorkbook ? null : current);
     }
   }, [handedOffWorkbook, workbook.value?.id]);
-  const barcodeIndex =
-    (hasHeader
-      ? source?.rows[headerIndex]?.findIndex((header) =>
-          /^(barcode|rastreio|numero.?de.?rastreio|n[oº°]?.?de.?rastreio|tracking)$/i.test(
-            header
-              .normalize("NFD")
-              .replace(/\p{M}/gu, "")
-              .trim()
-              .replace(/[ _]+/g, ""),
-          ),
-        )
-      : -1) ?? -1;
+  const barcodeIndex = csv.value.barcodeColumn ?? (hasHeader ? staffPdfBarcodeColumn(headers) : -1);
   const getBarcode = (row: string[], index: number) =>
     (codes[index] ?? row[barcodeIndex] ?? "").trim();
+  const productionData = React.useMemo(() => readProductionCsv([
+    ...imported,
+    ...observations.filter(order => order.sourceId === source?.id).map(order => ({ index: order.index, row: order.cells })),
+  ].sort((a, b) => a.index - b.index), {
+    reference: columns.reference, template: columns.template, marketplace: marketplaceColumn,
+    deadline: staffPdfDeadlineColumn(headers),
+  }, getBarcode, source?.productionUnits), [source, imported, columns, marketplaceColumn, barcodeIndex, codes, observations]);
+  const productionSignature = JSON.stringify(productionData.orders);
+  const [productionStatus, setProductionStatus] = React.useState(''), [productionError, setProductionError] = React.useState('');
+  const [productionRetry, setProductionRetry] = React.useState(0);
+  React.useEffect(() => {
+    if (!source || !csv.ready || !production) return;
+    if (JSON.stringify(source.productionUnits ?? {}) !== JSON.stringify(productionData.units))
+      void csv.save(current => current.source?.id === source.id ? {
+        ...current, source: { ...current.source, productionUnits: productionData.units },
+      } : current);
+  }, [production, source, csv.ready, productionSignature]);
+  React.useEffect(() => {
+    if (!source || !csv.ready || !production || !productionData.orders.length) return;
+    let live = true;
+    setProductionError(''); setProductionStatus('Sincronizando pedidos com o painel de produção…');
+    const timer = setTimeout(() => {
+      void production.importOrders(productionData.orders).then(() => {
+        if (live) setProductionStatus(`${productionData.orders.length} pedido(s) sincronizado(s) com o painel de produção.`);
+      }).catch(failure => {
+        if (live) { setProductionStatus(''); setProductionError(failure.message || 'Não foi possível sincronizar a produção.'); }
+      });
+    }, 350);
+    return () => { live = false; clearTimeout(timer); };
+  }, [production, source?.id, csv.ready, productionSignature, productionRetry, csv.value.labelCheckedAt]);
+  React.useEffect(() => {
+    const retry = () => setProductionRetry(value => value + 1);
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, []);
+  const workbookCodes=React.useMemo(()=>{
+    const draft=workbook.value,sheet=draft?.book.sheets[draft.sheet];
+    if(!draft || !sheet) return [];
+    const column=staffSheetColumn(draft.mapping.barcode??"",sheet.columns,sheet.rows[0]??[]);
+    return column<0?[]:sheet.rows.slice(Math.max(0,draft.start-1)).map(row=>row[column]??"");
+  },[workbook.value]);
+  const matching = useStaffLabelMatches(labels,JSON.stringify([source?.id,workbook.value?.id]),[
+    ...imported.map(({row,index})=>getBarcode(row,index)),
+    ...workbookCodes,
+    ...observations.map(order=>order.cells[order.barcodeColumn]??""),
+    ...queuedBarcodes,
+  ],csv.ready && workbook.ready,async (matches,checkedAt,incomplete)=>{
+    await csv.save(current=>({...current,labelMatches:matches,labelCheckedAt:checkedAt,labelIncomplete:incomplete?true:undefined}));
+    await onLabelMatches?.(matches,checkedAt,incomplete);
+  });
+  function labelMatch(barcode:string):LabelOrderMatch|undefined {
+    const code=labelBarcode(barcode),found=csv.value.labelMatches?.[code];
+    return code && found && csv.value.labelCheckedAt
+      ? {barcode:code,labels:found,checkedAt:csv.value.labelCheckedAt,...(csv.value.labelIncomplete?{incomplete:true}:{})}:undefined;
+  }
   const lastPage = Math.max(0, Math.ceil(pending.length / 50) - 1);
   const pageIndex = Math.min(page, lastPage);
   function rowWarnings(row: string[], barcode: string, textColumn: number) {
@@ -394,6 +461,8 @@ export default function StaffPdfCsvImport({
       text,
       barcode,
       csvRow: {
+        production: productionData.units[index],
+        labelMatch:labelMatch(barcode),
         sourceId: source!.id,
         index,
         textColumn: columns.text,
@@ -518,6 +587,7 @@ export default function StaffPdfCsvImport({
     const barcodeColumn = barcodeIndex < 0 ? source.width : barcodeIndex;
     cells[barcodeColumn] = getBarcode(row, index);
     const order: ObservedOrder = {
+      production: productionData.units[index],
       id: `${source.id}:${index}`, sourceId: source.id, sourceName: source.name, separator: source.separator, index,
       headers: barcodeIndex < 0 ? [...headers, "barcode"] : headers,
       columns: { ...columns, marketplace: marketplaceColumn },
@@ -562,6 +632,8 @@ export default function StaffPdfCsvImport({
     await onAdd([{
       ...model, text, barcode, marketplace,
       csvRow: {
+        production: order.production,
+        labelMatch:labelMatch(barcode),
         sourceId: order.sourceId, index: order.index, textColumn: columns.text,
         textIsName: columns.text === staffPdfNameColumn(headers),
         observation: order.note,
@@ -648,7 +720,21 @@ export default function StaffPdfCsvImport({
       <div hidden={!visible} className="space-y-4">
       <StaffSpreadsheetCsv onUseCsv={useCsv} layouts={data.layouts}
         draft={workbook.value} save={workbook.save} disabled={block} />
+      {labels && !source && workbook.value && <section aria-label="Correspondência de etiquetas" className="space-y-2 rounded-lg border border-gray-700 p-3">
+        <h4 className="text-sm font-semibold">Vínculo com etiquetas pelo rastreio</h4>
+        <p role="status" className="text-sm text-gray-300">{matching.working ||
+          `${workbookCodes.filter(code=>labelMatch(code)?.labels.length).length} de ${workbookCodes.length} registro(s) com etiqueta localizada.`}</p>
+        {matching.error && <p role="alert" className="text-sm text-amber-300">{matching.error}</p>}
+        <button type="button" className="rounded-lg border border-gray-700 px-3 py-2 text-sm" disabled={!!matching.working}
+          onClick={matching.retry}>Atualizar vínculos com etiquetas</button>
+      </section>}
       <section className="space-y-4 rounded-2xl border border-gray-800 p-5">
+        {production && source && <div role="region" aria-label="Sincronização da produção" className="space-y-2 text-sm text-gray-400">
+          {productionStatus && <p role="status">{productionStatus}</p>}
+          {productionData.missingBarcode > 0 && <p>{productionData.missingBarcode} linha(s) sem rastreio válido não podem ser identificadas no painel de produção.</p>}
+          {productionData.missingDeadline > 0 && <p>{productionData.missingDeadline} linha(s) sem prazo válido. Esses pedidos não são classificados como pedidos de hoje ou atrasados.</p>}
+          {productionError && <p role="alert" className="text-amber-200">{productionError} A geração de PDFs continua disponível. <button type="button" className="underline" onClick={() => setProductionRetry(value => value + 1)}>Tentar sincronizar produção</button></p>}
+        </div>}
         <div>
           <h3 className="text-lg font-bold">Importar pedidos do CSV</h3>
           <p className="text-sm text-gray-400">
@@ -696,6 +782,27 @@ export default function StaffPdfCsvImport({
                 try { downloadReviewed(); }
                 catch (failure) { setError((failure as Error).message); }
               }}>Baixar CSV revisado</button>
+            {labels && <section aria-label="Correspondência de etiquetas" className="space-y-2 rounded-lg border border-gray-700 p-3">
+              <h4 className="text-sm font-semibold">Vínculo com etiquetas pelo rastreio</h4>
+              <p role="status" className="text-sm text-gray-300">
+                {matching.working || `${imported.filter(({row,index})=>labelMatch(getBarcode(row,index))?.labels.length).length} de ${imported.length} pedido(s) com etiqueta localizada.`}
+              </p>
+              <p className="text-xs text-gray-400">A associação usa o código completo e fica salva para uso posterior.</p>
+              {matching.error && <p role="alert" className="text-sm text-amber-300">{matching.error}</p>}
+              <button type="button" className="rounded-lg border border-gray-700 px-3 py-2 text-sm" disabled={!!matching.working}
+                onClick={matching.retry}>Atualizar vínculos com etiquetas</button>
+            </section>}
+            <label className="block max-w-md text-sm">
+              Coluna de rastreio / código de barras
+              <select className={input} value={csv.value.barcodeColumn ?? -2} onChange={event=>{
+                const column=Number(event.target.value);
+                void csv.save(current=>({...current,barcodeColumn:column===-2?undefined:column}));
+              }}>
+                <option value={-2}>Detectar pelo cabeçalho</option>
+                <option value={-1}>Sem coluna de rastreio</option>
+                {headers.map((header,index)=><option key={index} value={index}>{header}</option>)}
+              </select>
+            </label>
             <label className="block max-w-md text-sm">
               Coluna da origem do pedido
               <select className={input} value={marketplaceColumn}
@@ -825,6 +932,7 @@ export default function StaffPdfCsvImport({
                               }}
                             />
                           </label>
+                          {labels && <StaffLabelMatchStatus barcode={row.barcode} match={labelMatch(row.barcode)}/>}
                           {row.issue && (
                             <p className="text-xs text-amber-300">
                               {row.issue}
@@ -995,6 +1103,7 @@ export default function StaffPdfCsvImport({
       {visible && table && source && (
         <StaffPdfImportTable
           name={source.name}
+          showLabelMatches={!!labels}
           onClose={() => setTable(false)}
           headers={barcodeIndex < 0 ? [...headers, "Rastreio"] : headers}
           barcodeColumn={barcodeIndex < 0 ? headers.length : barcodeIndex}
@@ -1013,6 +1122,7 @@ export default function StaffPdfCsvImport({
               cells,
               marketplace: staffPdfMarketplace(row[marketplaceColumn] ?? ""),
               marketplaceLocked: lockedOrigins.has(source.id + ":" + index),
+              labelMatch:labelMatch(getBarcode(row,index)),
             };
           })}
         />

@@ -1,4 +1,5 @@
 import StaffLabelBaseLinks from "./StaffLabelBaseLinks";
+import StaffLabelRetentionControls from "./StaffLabelRetentionControls";
 import { staffPdfApi, type StaffPdfApi } from "../services/staffPdfService";
 import React from "react";
 import { Upload } from "lucide-react";
@@ -12,6 +13,7 @@ import {
   type LabelCategoryApi,
   type LabelCategoryDirectory,
   type LabelImport,
+  type LabelExclusionResult,
   type ImportedLabel,
   type ImportedProduct,
 } from "../lib/staffLabelImport";
@@ -19,6 +21,7 @@ import ConfirmDialog from "./ConfirmDialog";
 import StaffLabelViewer from "./StaffLabelViewer";
 import { downloadPersonalization } from "../services/personalizationExport";
 import { labelPdfFile, reprocessLabelPages, uploadLabelPages } from "../services/staffLabelArchive";
+import { LabelExclusionError } from "../services/staffLabelExclusion";
 import { listLabelImports, readLabelImport, forgetLocalLabelImport } from "../services/staffLabelImport";
 
 const button =
@@ -174,6 +177,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
   const [choices, setChoices] = React.useState<Record<string, string>>({});
   const [showDetails, setShowDetails] = React.useState(false);
   const active = React.useRef(false);
+  const mutationVersion = React.useRef(0);
   const mounted = React.useRef(true);
   const pendingBox = React.useRef<HTMLHeadingElement>(null);
   const repairAttempts = React.useRef(new Set<string>());
@@ -225,6 +229,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
   React.useEffect(() => {
     let live = true;
     mounted.current = true;
+    mutationVersion.current++;
     setLoaded(false);
     setCurrent(undefined);
     setLegacy([]);
@@ -249,6 +254,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
   async function run(title: string, action: () => Promise<void>) {
     if (active.current || !loaded) return;
     active.current = true;
+    mutationVersion.current++;
     setWorking(title);
     setMessage("");
     setError("");
@@ -406,35 +412,82 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
   }
   function remove() {
     if (!removal) return;
-    void run("Excluindo…", async () => {
-      if (removal.kind === "category") await api.remove(removal.category.id, removal.category.name);
-      else if (removal.kind === "page") {
-        const { id, revision } = removal.header;
+    const action = removal;
+    let reconcile = false;
+    let version = 0;
+    const operation = run("Salvando exclusão…", async () => {
+      version = mutationVersion.current;
+      if (action.kind === "category") await api.remove(action.category.id, action.category.name);
+      else if (action.kind === "page") {
+        const { id, revision } = action.header;
         const ref = { id, revision };
-        await api.archive.exclude(ref, removal.numbers);
-        setWorking("Atualizando PDFs completo e excluídos…");
-        const latest = (await api.archive.list()).find((h) => h.id === id);
-        if (latest && latest.count > (latest.excludedCount ?? 0))
-          await api.archive.export(ref, "active");
-        await api.archive.export(ref, "excluded");
+        const before = current;
+        const beforeHeader = headers.find(h => h.id === id && h.revision === revision);
+        if (!before || before.id !== id || !beforeHeader)
+          throw new Error("Atualize a importação antes de excluir a etiqueta.");
+        function apply(result: LabelExclusionResult) {
+          if (!mounted.current) return;
+          const excluded = new Set(result.numbers);
+          setCurrent(previous => previous?.id === id ? {
+            ...previous, pages: previous.pages.map(page => excluded.has(page.number!) ? { ...page, excluded: true } : page),
+          } : previous);
+          setHeaders(previous => previous.map(h => h.id === id && h.revision === revision ? {
+            ...h, count: result.count, excludedCount: result.excludedCount,
+            selectionVersion: result.selectionVersion, confirmed: result.confirmed,
+          } : h));
+        }
+        const selected = new Set(action.numbers);
+        const fresh = before.pages.filter(page => selected.has(page.number!) && !page.excluded).length;
+        const optimistic: LabelExclusionResult = {
+          ...ref, numbers: action.numbers, count: beforeHeader.count,
+          excludedCount: (beforeHeader.excludedCount ?? 0) + fresh,
+          selectionVersion: (beforeHeader.selectionVersion ?? 0) + (fresh ? 1 : 0),
+          confirmed: fresh ? false : beforeHeader.confirmed,
+        };
+        setRemoval(undefined);
+        apply(optimistic);
+        try {
+          const saved = await api.archive.exclude(ref, action.numbers);
+          apply(saved);
+          reconcile = saved.selectionVersion !== optimistic.selectionVersion || saved.count !== optimistic.count ||
+            saved.excludedCount !== optimistic.excludedCount;
+        } catch (failure) {
+          if (mounted.current) {
+            setCurrent(previous => previous?.id === id ? { ...previous, pages: before.pages } : previous);
+            setHeaders(previous => previous.map(h => h.id === id && h.revision === revision ? beforeHeader : h));
+            if (failure instanceof LabelExclusionError && failure.applied) apply(failure.applied);
+          }
+          reconcile = true;
+          throw failure;
+        }
+        setMessage("Etiquetas excluídas. Os PDFs consolidados são atualizados ao visualizar, baixar ou imprimir.");
+        return;
       } else {
-        const { id, revision } = removal.header;
+        const { id, revision } = action.header;
         await api.archive.remove({ id, revision });
       }
       setRemoval(undefined);
       await load(current?.id);
       setMessage(
-        removal.kind === "category"
+        action.kind === "category"
           ? "Categoria excluída. Produtos vinculados precisam de uma nova categoria."
-          : removal.kind === "page"
-            ? "Etiquetas canceladas e reunidas no PDF de excluídos."
-            : "Etiquetas do arquivo excluídas.",
+          : "Etiquetas do arquivo excluídas.",
       );
+    });
+    // Concurrent edits and uncertain responses are reconciled after the action has released the UI.
+    void operation.then(() => {
+      if (!reconcile || action.kind !== "page") return;
+      const live = () => mounted.current && !active.current && mutationVersion.current === version;
+      void load(action.header.id, live).catch(() => {
+        if (live()) setError("Não foi possível atualizar todas as etiquetas. Use Atualizar importações e categorias para conferir o estado salvo.");
+      });
     });
   }
   return (
     <section aria-label="Importação de etiquetas" className="space-y-4">
       <h4 className="font-semibold">Importar etiquetas</h4>
+      <StaffLabelRetentionControls api={api} headers={headers} header={header} busy={busy}
+        onChange={()=>load(current?.id)}/>
       <label
         className={
           button +

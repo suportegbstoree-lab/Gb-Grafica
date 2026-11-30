@@ -1,4 +1,6 @@
 import type { StaffPdfCompoundMarker } from "../lib/staffPdfCompound";
+import type { ProductionUnit } from '../lib/workshopProduction';
+import { productionFixtureClient } from './productionClient';
 import React from "react";
 import { PDFDocument, rgb } from "pdf-lib";
 import StaffLabelCategories from "../components/StaffLabelCategories";
@@ -83,10 +85,13 @@ export function useStaffPdfFixture(batchesEnabled: boolean, smallPdf = false, re
     let compoundMarker: StaffPdfCompoundMarker | undefined;
     let barcodeDefault: StaffBarcodeSize | undefined;
     const store = new URLSearchParams(location.search).get("label-store") || "fixture";
+    const productionStore = new URLSearchParams(location.search).get('production-store');
+    const production = productionStore ? productionFixtureClient(productionStore) : undefined;
     const value: StaffPdfApi = {
+      ...(production ? { production } : {}),
       labelCategories: labelCategoryClient(async (path, body) => {
         const response = await fetch("/__e2e/label-api/" + encodeURIComponent(store) + path.replace("/label-categories", ""), {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+          method: "POST", headers: { "Content-Type": "application/json", "x-e2e-label-admin":new URLSearchParams(location.search).has("label-admin")?"true":"false" }, body: JSON.stringify(body),
         });
         if (!response.ok) throw Object.assign(new Error("Falha ao consultar a categoria."), {status:response.status});
         return response.json();
@@ -254,7 +259,7 @@ export function useStaffPdfFixture(batchesEnabled: boolean, smallPdf = false, re
     };
     if (batchesEnabled) {
       const fixtureStorageKey = "staff-pdf-batches-resume-fixture";
-      type Batch = { view: StaffPdfBatchView; records: Map<string, StaffPdfRecipe> };
+      type Batch = { view: StaffPdfBatchView; records: Map<string, StaffPdfRecipe & { production?: ProductionUnit }> };
       const batches = new Map<
         string,
         Batch
@@ -325,13 +330,14 @@ export function useStaffPdfFixture(batchesEnabled: boolean, smallPdf = false, re
             (recipe) => recipe.item,
           ),
         }),
-        save: async (batchId, job, requestId) => {
+        save: async (batchId, job, requestId, production) => {
           if ("kind" in job)
             throw new Error("Este cenário usa o editor da oficina.");
           const { records } = batches.get(batchId)!;
           if (!records.has(requestId))
             records.set(requestId, {
               rendererVersion: 1,
+              ...(production ? { production } : {}),
               job,
               fitMargin: 0.2,
               originalKey: `${job.baseId}:${job.baseRevision}`,
@@ -407,9 +413,10 @@ export function useStaffPdfFixture(batchesEnabled: boolean, smallPdf = false, re
           const legacy = ready.filter(({ item }) => !savedPdf(item.id)).map(({ item }) => item.id);
           if (legacy.length) return { legacy };
           const name = `${staffPdfOutputName(view.name || "") || view.reference}.${format}`;
+          const publishProduction = () => production?.consolidated(batchId, ready.flatMap(record => record.production ? [record.production] : [])).catch(() => undefined);
           const cacheKey = `${batchId}:${format}`;
           const prepared = preparedArchives.get(cacheKey);
-          if (prepared?.count === ready.length) return { name, url: prepared.url };
+          if (prepared?.count === ready.length) { await publishProduction(); return { name, url: prepared.url }; }
           const files: Record<string, Uint8Array> = { "Lote completo.pdf": new Uint8Array() };
           const combined = await PDFDocument.create();
           for (const { item } of ready) {
@@ -422,6 +429,7 @@ export function useStaffPdfFixture(batchesEnabled: boolean, smallPdf = false, re
             for (const page of await combined.copyPages(pdf, pdf.getPageIndices())) combined.addPage(page);
           }
           files["Lote completo.pdf"] = await combined.save();
+          await publishProduction();
           if (format === "pdf") {
             const url = URL.createObjectURL(new Blob([new Uint8Array(files["Lote completo.pdf"])], { type: "application/pdf" }));
             preparedArchives.set(cacheKey, { count: ready.length, url });

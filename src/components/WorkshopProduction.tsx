@@ -1,0 +1,152 @@
+import React from 'react';
+import { Maximize2, Minimize2 } from 'lucide-react';
+import { productionDay, productionMetrics, type ProductionOrder, type ProductionSnapshot, type ProductionStage, type WorkshopProductionApi } from '../lib/workshopProduction';
+import ConfirmDialog from './ConfirmDialog';
+
+const button = 'rounded-lg border border-gray-700 px-3 py-2 text-sm hover:border-pink-400 disabled:opacity-40';
+const dateLabel = (day: string | null) => day ? day.split('-').reverse().join('/') : 'Sem prazo';
+export default function WorkshopProduction({ api, canManage = false }: { api?: WorkshopProductionApi; canManage?: boolean }) {
+  const [day, setDay] = React.useState(() => productionDay());
+  const [snapshot, setSnapshot] = React.useState<ProductionSnapshot>();
+  const [error, setError] = React.useState(''), [message, setMessage] = React.useState('');
+  const [revision, setRevision] = React.useState(0), [busy, setBusy] = React.useState(false);
+  const [presentation, setPresentation] = React.useState(false), [filter, setFilter] = React.useState('open');
+  const [search, setSearch] = React.useState(''), [page, setPage] = React.useState(0);
+  const [selected, setSelected] = React.useState<Set<string>>(new Set());
+  const [recordDay, setRecordDay] = React.useState(day);
+  const [action, setAction] = React.useState<{ rows: ProductionOrder[]; stage: ProductionStage; day: string | null }>();
+  const root = React.useRef<HTMLElement>(null), lock = React.useRef(false), mounted = React.useRef(true);
+  React.useEffect(() => {
+    mounted.current = true;
+    const timer = setInterval(() => setDay(productionDay()), 1000);
+    return () => { mounted.current = false; clearInterval(timer); };
+  }, []);
+  React.useEffect(() => { setRecordDay(day); }, [day]);
+  React.useEffect(() => {
+    setSnapshot(undefined); setError('');
+    if (!api) return;
+    return api.watch(day, value => { setSnapshot(value); setError(''); }, failure => {
+      setError(failure.message || 'Não foi possível acompanhar a produção. Confira a conexão e as permissões.');
+    });
+  }, [api, day, revision]);
+  React.useEffect(() => {
+    const changed = () => { if (!document.fullscreenElement) setPresentation(false); };
+    document.addEventListener('fullscreenchange', changed);
+    return () => document.removeEventListener('fullscreenchange', changed);
+  }, []);
+  const orders = snapshot?.orders.filter(order => order.imported) ?? [];
+  const metrics = productionMetrics(orders, day);
+  const cards: [string, number, string][] = [
+    ['Pedidos para hoje', metrics.today, 'Prazo de envio para hoje'],
+    ['Designs feitos', metrics.designed, 'Concluídos hoje, inclusive atrasados'],
+    ['Designs a fazer', metrics.pendingDesign, 'Com prazo para hoje'],
+    ['Pedidos impressos', metrics.printed, 'Consolidados concluídos hoje'],
+    ['Pedidos embalados', metrics.packed, 'Embalagem registrada hoje'],
+  ];
+  const term = search.trim().toLocaleLowerCase('pt-BR');
+  const visible = orders.filter(order =>
+    (filter === 'all' || (filter === 'cancelled' ? order.cancelled : !order.cancelled &&
+      (filter === 'overdue' ? order.dueDay && order.dueDay < day && !order.shippedDay :
+        filter === 'today' ? order.dueDay === day : !order.shippedDay))) &&
+    [order.barcode, order.reference, order.marketplace ?? ''].some(value => value.toLocaleLowerCase('pt-BR').includes(term)),
+  ).sort((a, b) => (a.dueDay ?? '9999').localeCompare(b.dueDay ?? '9999') || a.barcode.localeCompare(b.barcode));
+  const pages = Math.max(1, Math.ceil(visible.length / 50)), currentPage = Math.min(page, pages - 1);
+  const rows = visible.slice(currentPage * 50, currentPage * 50 + 50);
+  const chosen = orders.filter(order => selected.has(order.id) && !order.cancelled);
+  function select(id: string, checked: boolean) {
+    setSelected(old => { const next = new Set(old); checked ? next.add(id) : next.delete(id); return next; });
+  }
+  async function save() {
+    if (!api || !action || lock.current) return;
+    lock.current = true; setBusy(true); setError(''); setMessage('');
+    let done = 0;
+    try {
+      // Each success is final even if a later item fails. Other panels receive it immediately.
+      for (const row of action.rows) {
+        await api.mark(row.id, row.version, action.stage, action.day);
+        done++;
+        if (mounted.current) select(row.id, false);
+      }
+      if (mounted.current) setMessage(`${done} pedido(s) atualizado(s).`);
+    } catch (failure) {
+      if (mounted.current) setError(`${done ? done + ' pedido(s) já foram atualizados. ' : ''}${(failure as Error).message}`);
+    } finally {
+      lock.current = false;
+      if (mounted.current) { setBusy(false); setAction(undefined); }
+    }
+  }
+  async function togglePresentation() {
+    if (presentation) { if (document.fullscreenElement) await document.exitFullscreen(); setPresentation(false); }
+    else {
+      setPresentation(true);
+      await root.current?.requestFullscreen?.().catch(() => undefined);
+    }
+  }
+  return <section ref={root} aria-label="Painel de produção" className={`space-y-5 text-white ${presentation ? 'overflow-auto bg-[#0b0b0d] p-6 lg:p-10' : ''}`}>
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <div><p className="text-sm font-semibold uppercase tracking-widest text-pink-300">Produção dos marketplaces</p>
+        <h2 className="mt-1 text-2xl font-bold lg:text-3xl">Painel de produção</h2>
+        <p className="mt-2 text-sm text-gray-400">{dateLabel(day)} · Horário de São Paulo · Semana de segunda a domingo</p></div>
+      <div className="flex flex-wrap items-center gap-3">
+        <span role="status" className={`text-sm ${snapshot?.fromCache ? 'text-amber-200' : 'text-pink-200'}`}>
+          {!snapshot ? 'Conectando…' : snapshot.fromCache ? 'Dados locais · aguardando conexão' : 'Atualizações em tempo real'}
+        </span>
+        <button className={button} onClick={() => void togglePresentation()}>{presentation ? <Minimize2 className="mr-2 inline" size={16} /> : <Maximize2 className="mr-2 inline" size={16} />}{presentation ? 'Sair da apresentação' : 'Modo apresentação'}</button>
+      </div>
+    </header>
+    {!api && <p role="alert">O serviço de produção não está disponível nesta sessão.</p>}
+    {error && <div role="alert" className="rounded-xl border border-red-400/40 bg-red-400/5 p-4 text-red-200">{error}<button className={button + ' ml-3'} onClick={() => setRevision(value => value + 1)}>Reconectar painel</button></div>}
+    {snapshot?.pending && <p role="status" className="rounded-lg border border-amber-400/40 p-3 text-sm text-amber-200">Há registros de produção com atualização pendente. Recuperando as alterações automaticamente.</p>}
+    {metrics.missingDates > 0 && <p className="rounded-lg border border-amber-400/40 p-3 text-sm text-amber-200">{metrics.missingDates} pedido(s) sem prazo válido. Corrija o prazo na planilha e importe novamente. Eles não são classificados como pedidos de hoje ou atrasados.</p>}
+    <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
+      {cards.map(([label, value, description]) => <article key={label} aria-label={label} className={`flex min-h-40 flex-col rounded-xl border border-gray-800 bg-[#151518] p-4 sm:min-h-52 sm:p-5 ${label === 'Pedidos embalados' ? 'col-span-2 sm:col-span-1' : ''}`}>
+        <h3 className="min-h-12 text-sm font-semibold text-gray-200 sm:text-base">{label}</h3>
+        <strong data-testid="metric-value" className="my-4 text-4xl font-bold tabular-nums tracking-tight text-pink-300 sm:text-5xl lg:text-6xl">{snapshot ? value.toLocaleString('pt-BR') : '—'}</strong>
+        <p className="mt-auto border-t border-pink-400/30 pt-3 text-xs leading-relaxed text-gray-400">{description}</p>
+      </article>)}
+    </div>
+    <div className="grid gap-3 md:grid-cols-3">
+      {([['Pedidos atrasados', metrics.overdue, 'Prazo vencido e envio não registrado'], ['Pedidos enviados na semana', metrics.week, 'Semana atual'], ['Pedidos enviados no mês', metrics.month, 'Mês atual']] as const).map(([label, value, description]) =>
+        <article aria-label={label} key={label} className="flex items-center justify-between gap-4 rounded-xl border border-gray-800 bg-[#151518] p-5">
+          <div><h3 className="font-semibold">{label}</h3><p className="mt-1 text-xs text-gray-400">{description}</p></div>
+          <strong data-testid="metric-value" className={`text-4xl font-bold tabular-nums ${label === 'Pedidos atrasados' ? 'text-red-300' : 'text-purple-300'}`}>{snapshot ? value.toLocaleString('pt-BR') : '—'}</strong>
+        </article>)}
+    </div>
+    {!presentation && <details className="rounded-xl border border-gray-800 bg-[#111113] p-4" open>
+      <summary className="cursor-pointer font-semibold">Pedidos e registros de embalagem e envio</summary>
+      <p className="my-3 text-sm text-gray-400">Importe o XLSX em Planilha e CSV e use Converter e revisar pedidos, ou selecione um CSV pessoal. A sincronização ocorre sem acrescentar etapas à geração de PDFs.</p>
+      <div className="my-4 flex flex-wrap items-end gap-3">
+        <label className="grid gap-1 text-sm">Buscar pedido ou rastreio<input className="rounded-lg border border-gray-700 bg-black p-2" value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} /></label>
+        <label className="grid gap-1 text-sm">Mostrar<select aria-label="Mostrar" className="rounded-lg border border-gray-700 bg-black p-2" value={filter} onChange={event => { setFilter(event.target.value); setPage(0); }}>
+          <option value="open">Não enviados</option><option value="today">Prazo para hoje</option><option value="overdue">Atrasados</option><option value="all">Todos</option><option value="cancelled">Cancelados</option>
+        </select></label>
+        {canManage && <label className="grid gap-1 text-sm">Data do registro<input type="date" max={day} value={recordDay} className="rounded-lg border border-gray-700 bg-black p-2" onChange={event => setRecordDay(event.target.value)} /></label>}
+      </div>
+      {canManage && <div className="mb-4 flex flex-wrap items-center gap-2">
+        <span className="mr-2 text-sm text-gray-400">{chosen.length} selecionado(s)</span>
+        <button className={button} disabled={busy || !chosen.length || !recordDay || recordDay > day || snapshot?.fromCache} onClick={() => setAction({ rows: chosen, stage: 'packed', day: recordDay })}>Marcar selecionados como embalados</button>
+        <button className={button} disabled={busy || !chosen.length || !recordDay || recordDay > day || snapshot?.fromCache} onClick={() => setAction({ rows: chosen, stage: 'shipped', day: recordDay })}>Marcar selecionados como enviados</button>
+      </div>}
+      {message && <p role="status" className="mb-3 text-sm text-pink-200">{message}</p>}
+      <p className="mb-2 text-xs text-gray-400 md:hidden">Deslize a tabela para ver todas as etapas e ações.</p>
+      <div className="max-w-full overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-gray-400"><tr>
+        {canManage && <th className="p-3"><input aria-label="Selecionar pedidos desta página" type="checkbox" disabled={busy || !rows.some(row => !row.cancelled)} checked={rows.some(row => !row.cancelled) && rows.filter(row => !row.cancelled).every(row => selected.has(row.id))} onChange={event => rows.filter(row => !row.cancelled).forEach(row => select(row.id, event.target.checked))} /></th>}
+        <th className="p-3">Pedido e rastreio</th><th className="p-3">Prazo</th><th className="p-3">Produção</th><th className="p-3">Embalagem</th><th className="p-3">Envio</th>
+      </tr></thead><tbody>{rows.map(order => <tr key={order.id} className="border-t border-gray-800 align-top">
+        {canManage && <td className="p-3"><input type="checkbox" aria-label={'Selecionar ' + order.barcode} disabled={busy || order.cancelled} checked={selected.has(order.id)} onChange={event => select(order.id, event.target.checked)} /></td>}
+        <td className="p-3"><strong className="block">{order.reference}</strong><span className="block font-mono text-xs text-gray-400">{order.barcode}</span><span className="text-xs text-gray-400">{order.marketplace === 'tiktok' ? 'TikTok' : order.marketplace === 'shopee' ? 'Shopee' : 'Origem não informada'} · {order.labels.length ? 'Etiqueta vinculada' : 'Sem etiqueta ativa vinculada'}</span></td>
+        <td className="p-3">{dateLabel(order.dueDay)}{order.cancelled ? <span className="block text-gray-400">Cancelado</span> : order.dueDay && order.dueDay < day && !order.shippedDay && <span className="block text-red-300">Atrasado</span>}</td>
+        <td className="p-3">{order.productionComplete ? 'Design e impressão concluídos' : 'Aguardando consolidado'}<span className="block text-xs text-gray-400">{order.required.filter(key => Number.isFinite(order.completed[key])).length}/{order.required.length} itens</span></td>
+        {(['packed', 'shipped'] as const).map(stage => { const value = stage === 'packed' ? order.packedDay : order.shippedDay; return <td key={stage} className="p-3">
+          <span className="block">{value ? dateLabel(value) : 'Pendente'}</span>
+          {canManage && !order.cancelled && <button className={button + ' mt-2 whitespace-nowrap'} disabled={busy || (!value && (!recordDay || recordDay > day)) || snapshot?.fromCache} onClick={() => setAction({ rows: [order], stage, day: value ? null : recordDay })}>{value ? 'Desfazer registro' : stage === 'packed' ? 'Marcar embalado' : 'Marcar enviado'}</button>}
+        </td>; })}
+      </tr>)}</tbody></table></div>
+      {snapshot && !visible.length && <p className="p-4 text-sm text-gray-400">Nenhum pedido neste filtro.</p>}
+      <div className="mt-4 flex items-center gap-3 text-sm"><button className={button} disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>Anteriores</button><span>{visible.length} pedido(s) · Página {currentPage + 1} de {pages}</span><button className={button} disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)}>Próximos</button></div>
+    </details>}
+    {action && <ConfirmDialog busy={busy} title={action?.day ? 'Confirmar registro de produção' : 'Desfazer registro'}
+      message={`${action?.day ? 'Registrar' : 'Desfazer'} ${action?.stage === 'packed' ? 'embalagem' : 'envio'} de ${action?.rows.length ?? 0} pedido(s)${action?.day ? ' em ' + dateLabel(action.day) : ''}?`}
+      confirmLabel="Confirmar registro" onConfirm={() => void save()} onCancel={() => { if (!busy) setAction(undefined); }} />}
+  </section>;
+}

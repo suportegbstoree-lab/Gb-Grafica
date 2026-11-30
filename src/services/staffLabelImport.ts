@@ -6,6 +6,7 @@ import {
   type LabelImport,
   type ImportedLabel,
 } from "../lib/staffLabelImport";
+import { readLabelTracking } from "../lib/staffLabelTracking";
 
 async function readLabelPages(bytes: Uint8Array<ArrayBuffer>): Promise<ImportedLabel[]> {
   const { getDocument, GlobalWorkerOptions } = await import("pdfjs-dist");
@@ -20,8 +21,9 @@ async function readLabelPages(bytes: Uint8Array<ArrayBuffer>): Promise<ImportedL
         const page = await document.getPage(n);
         try {
           const text = await page.getTextContent();
-          const { products, issue, warning } = parseLabelPage(text.items.filter((item) => "str" in item));
-          const result: ImportedLabel = { products: [], parserVersion: LABEL_PARSER_VERSION };
+          const fragments = text.items.filter((item) => "str" in item);
+          const { products, issue, warning } = parseLabelPage(fragments);
+          const result: ImportedLabel = { products: [], parserVersion: LABEL_PARSER_VERSION, tracking:readLabelTracking(fragments) };
           for (const product of products) result.products.push(await identifyProduct(product, cache));
           if (issue) result.issue = issue;
           if (warning) result.warning = warning;

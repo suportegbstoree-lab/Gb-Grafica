@@ -13,6 +13,7 @@ import { productPrice, productCustomization, productPdfOrder, resolveProductProd
 import { retainedAssetPath } from '../lib/catalogRetention.js';
 import { defaultProductArtwork, productCustomerImage } from './pdfTemplates.js';
 import { cleanupStaffPdfBatches } from './staffPdfBatches.js';
+import { maintenanceWithLabelRetention } from './staffLabelMaintenance.js';
 import { createStaffPdfLibraryRouter } from './staffPdfLibrary.js';
 import { workRequestContext } from './workTracking.js';
 import { createWorkRouter,type WorkActor } from './workRouter.js';
@@ -2672,7 +2673,7 @@ app.get('/api/internal/maintenance', async (req, res) => {
     if (!cronAuthorized(req.get('authorization'))) throw new HttpError(401, 'Não autorizado.');
     const { db } = getAdminServices();
     await enforceDistributedRateLimit(db, 'maintenance', 1, 60_000);
-    const work = await Promise.allSettled([
+    const work = await maintenanceWithLabelRetention(getAdminServices(), [
       expirePromotions(db), processTrackingJobs(db, (id, order) => verifyOperationalPayment(db, id, order)), dispatchCustomerEmails(db, getAdminServices().auth), cleanupStaffDocuments(getAdminServices()), cleanupStaffPdfBatches(getAdminServices()), cleanupCatalog(getAdminServices()),
       reviewCouponHolds(db, async (id, order) => { await reconcileStoredOrderPayment(db, id, order, getPagBankConfig()); }),
       processMelhorEnvioTracking(db, () => getPagBankConfig().environment, (id, order) => verifyOperationalPayment(db, id, order)),

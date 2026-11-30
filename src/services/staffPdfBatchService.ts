@@ -15,8 +15,8 @@ export const staffPdfBatchApi: StaffPdfBatchApi = {
   rename: async (id, name) =>
     (await staffPdfRequest(`/batches/${id}/name`, { name })).batch,
   items: (id, cursor) => staffPdfRequest(`/batches/${id}/items${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
-  save: (id, job, requestId) =>
-    staffPdfRequest(`/batches/${id}/items`, { job, requestId }),
+  save: (id, job, requestId, production) =>
+    staffPdfRequest(`/batches/${id}/items`, { job, requestId, ...(production ? { production } : {}) }),
   recipe: (batchId, itemId) =>
     staffPdfRequest(`/batches/${batchId}/items/${itemId}`),
   upload: async (batchId, itemId, pdf) => {

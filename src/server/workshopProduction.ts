@@ -1,0 +1,159 @@
+import express from 'express';
+import { createHash } from 'node:crypto';
+import type { Firestore, Transaction } from 'firebase-admin/firestore';
+import { OperationsError, validDay } from '../lib/operations.js';
+import { labelBarcode, type LabelReference } from '../lib/staffLabelTracking.js';
+import { isStaffPdfMarketplace } from '../lib/staffPdfMarketplace.js';
+import { PRODUCTION_ORDERS, PRODUCTION_EVENTS, productionDay, validProductionUnit, type ProductionOrder, type ProductionImportOrder } from '../lib/workshopProduction.js';
+import { matchLabelBarcodes } from './staffLabelTracking.js';
+import type { WorkActor } from './workRouter.js';
+
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+export const productionOrderId = (barcode: string) => hash(labelBarcode(barcode));
+export const productionLabelKey = (ref: Pick<LabelReference, 'importId' | 'revision' | 'number'>) => JSON.stringify([ref.importId, ref.revision, ref.number]);
+function initialOrder(barcode: string, now: number): Omit<ProductionOrder, 'id'> {
+  return { barcode, reference: barcode, dueDay: null, required: [], completed: {}, imported: false,
+    productionComplete: false, producedAt: null, packedDay: null, shippedDay: null, cancelled: false,
+    labels: [], excludedLabels: [], open: true, lastEventDay: productionDay(now), version: 0 };
+}
+function finishOrder(order: Omit<ProductionOrder, 'id'>, now: number) {
+  order.productionComplete = order.required.length > 0 && order.required.every(key => Number.isFinite(order.completed[key]));
+  if (order.productionComplete && order.producedAt === null)
+    order.producedAt = Math.max(...order.required.map(key => order.completed[key]));
+  order.open = !order.cancelled && !order.shippedDay;
+  order.lastEventDay = productionDay(now);
+  order.version++;
+  return order;
+}
+export function productionBinding(input: unknown, barcode: unknown) {
+  if (!validProductionUnit(input) || input.barcode !== labelBarcode(typeof barcode === 'string' ? barcode : '')) return;
+  return { orderId: productionOrderId(input.barcode), unitId: hash(input.unitKey), barcode: input.barcode };
+}
+export async function importProductionOrders(db: Firestore, input: unknown, now = Date.now()) {
+  if (!Array.isArray(input) || !input.length || input.length > 25) throw new OperationsError('Importação de produção inválida.');
+  const orders = input as ProductionImportOrder[];
+  if (orders.some(order => !order || typeof order.barcode !== 'string' || labelBarcode(order.barcode) !== order.barcode || !order.barcode ||
+    typeof order.reference !== 'string' || order.reference.length > 120 ||
+    !(order.dueDay === null || validDay(order.dueDay)) ||
+    !(order.marketplace === undefined || isStaffPdfMarketplace(order.marketplace)) ||
+    !Array.isArray(order.units) || !order.units.length || order.units.length > 1000 || new Set(order.units).size !== order.units.length ||
+    order.units.some(unit => !validProductionUnit({ barcode: order.barcode, unitKey: unit }))) ||
+    new Set(orders.map(order => order.barcode)).size !== orders.length) throw new OperationsError('Dados de produção inválidos.');
+  const labels = await matchLabelBarcodes(db, orders.map(order => order.barcode));
+  await db.runTransaction(async tx => {
+    const refs = orders.map(order => db.collection(PRODUCTION_ORDERS).doc(productionOrderId(order.barcode)));
+    const saved = await Promise.all(refs.map(ref => tx.get(ref)));
+    orders.forEach((input, index) => {
+      const old = saved[index].data() as Omit<ProductionOrder, 'id'> | undefined;
+      const order = { ...(old ?? initialOrder(input.barcode, now)), reference: input.reference,
+        dueDay: input.dueDay, imported: true,
+        required: [...new Set([...(old?.required ?? []), ...input.units.map(hash)])],
+        ...(input.marketplace ? { marketplace: input.marketplace } : {}),
+      };
+      if (order.required.length > 4000) throw new OperationsError('Este pedido excede o limite de itens de produção.');
+      if (labels[input.barcode].length) { order.labels = labels[input.barcode]; order.cancelled = false; }
+      if (old?.imported && old.reference === order.reference && old.dueDay === order.dueDay &&
+        old.marketplace === order.marketplace && old.cancelled === order.cancelled &&
+        JSON.stringify(old.required) === JSON.stringify(order.required) && JSON.stringify(old.labels) === JSON.stringify(order.labels)) return;
+      tx.set(refs[index], finishOrder(order, now));
+    });
+  });
+}
+export type ProductionBinding = NonNullable<ReturnType<typeof productionBinding>>;
+export const productionEventId = (batchId: string, fingerprint: string) => hash(JSON.stringify([batchId, fingerprint]));
+/** A durable receipt is stored in the existing archive transaction. PDF bytes and recipes stay unchanged. */
+export function newProductionEvent(batchId: string, fingerprint: string, bindings: ProductionBinding[], now: number) {
+  return { batchId, fingerprint, units: [...new Map(bindings.map(unit => [unit.orderId + unit.unitId, unit])).values()],
+    state: 'pending', cursor: 0, createdAt: now };
+}
+export function newProductionExclusionEvent(pages: { barcode: string; key: string }[], now: number) {
+  return { kind: 'exclusion', pages, state: 'pending', cursor: 0, createdAt: now };
+}
+/** Bounded and idempotent. Receipts survive the source PDFs' retention and can be retried by the panel. */
+export async function applyProductionEvent(db: Firestore, id: string, now = Date.now()) {
+  const ref = db.collection(PRODUCTION_EVENTS).doc(id);
+  for (let block = 0; block < 3; block++) {
+    const more = await db.runTransaction(async tx => {
+      const event = (await tx.get(ref)).data();
+      if (!event || event.state !== 'pending') return false;
+      if (event.kind === 'exclusion') {
+        const selected = event.pages.slice(event.cursor, event.cursor + 100);
+        const apply = await prepareProductionExclusions(tx, db, selected, now);
+        apply();
+        const cursor = event.cursor + selected.length, pending = cursor < event.pages.length;
+        tx.update(ref, { cursor, state: pending ? 'pending' : 'done', ...(pending ? {} : { appliedAt: now, pages: [] }) });
+        return pending;
+      }
+      const selection = (event.units as ProductionBinding[]).slice(event.cursor, event.cursor + 100);
+      const groups = new Map<string, ProductionBinding[]>();
+      for (const unit of selection) groups.set(unit.orderId, [...(groups.get(unit.orderId) ?? []), unit]);
+      const entries = [...groups];
+      const saved = await Promise.all(entries.map(([id]) => tx.get(db.collection(PRODUCTION_ORDERS).doc(id))));
+      entries.forEach(([id, units], index) => {
+        const old = saved[index].data() as Omit<ProductionOrder, 'id'> | undefined;
+        const order = { ...(old ?? initialOrder(units[0].barcode, now)), completed: { ...(old?.completed ?? {}) } };
+        for (const unit of units) order.completed[unit.unitId] = Math.min(order.completed[unit.unitId] ?? Infinity, event.createdAt);
+        if (Object.keys(order.completed).length > 4000) throw new OperationsError('Pedido com muitos registros de produção.');
+        tx.set(db.collection(PRODUCTION_ORDERS).doc(id), finishOrder(order, now));
+      });
+      const cursor = event.cursor + selection.length;
+      const pending = cursor < event.units.length;
+      tx.update(ref, { cursor, state: pending ? 'pending' : 'done', ...(pending ? {} : { appliedAt: now, units: [] }) });
+      return pending;
+    });
+    if (!more) break;
+  }
+}
+export async function reconcileProduction(db: Firestore, now = Date.now()) {
+  const pending = await db.collection(PRODUCTION_EVENTS).where('state', '==', 'pending').limit(3).get();
+  for (const event of pending.docs) await applyProductionEvent(db, event.id, now);
+}
+/** Read before any writes in the label-exclusion transaction. Adds no PDF processing. */
+export async function prepareProductionExclusions(tx: Transaction, db: Firestore, pages: { barcode: string; key: string }[], now: number) {
+  const groups = new Map<string, string[]>();
+  for (const page of pages) if (page.barcode) {
+    const id = productionOrderId(page.barcode);
+    groups.set(id, [...(groups.get(id) ?? []), page.key]);
+  }
+  const entries = [...groups], docs = await Promise.all([...groups.keys()].map(id => tx.get(db.collection(PRODUCTION_ORDERS).doc(id))));
+  return () => entries.forEach(([id, keys], index) => {
+    const old = docs[index].data() as Omit<ProductionOrder, 'id'> | undefined;
+    if (!old) return;
+    const excludedLabels = [...new Set([...old.excludedLabels, ...keys])];
+    const cancelled = old.labels.length > 0 && old.labels.every(label => excludedLabels.includes(productionLabelKey(label)));
+    tx.set(db.collection(PRODUCTION_ORDERS).doc(id), finishOrder({ ...old, excludedLabels, cancelled }, now));
+  });
+}
+export function workshopProductionRouter(database: () => Firestore, now = () => Date.now()) {
+  const router = express.Router();
+  router.use((req, res, next) => {
+    const actor = res.locals.user as WorkActor;
+    if (!actor?.admin && !actor?.permissions?.some(p => ['documents.generate', 'production.view', 'production.manage'].includes(p)))
+      return next(new OperationsError('Sua função não permite consultar a produção.', 403));
+    next();
+  });
+  const post = (path: string, handler: (req: express.Request, actor: WorkActor) => Promise<void>) => router.post(path, (req, res, next) => {
+    void handler(req, res.locals.user).then(() => res.json({ ok: true })).catch(next);
+  });
+  post('/import', async (req, actor) => {
+    if (!actor.admin && !actor.permissions?.includes('documents.generate')) throw new OperationsError('Sem permissão para importar pedidos.', 403);
+    await importProductionOrders(database(), req.body?.orders, now());
+  });
+  post('/reconcile', async () => { await reconcileProduction(database(), now()); });
+  post('/mark', async (req, actor) => {
+    if (!actor.admin && !actor.permissions?.includes('production.manage')) throw new OperationsError('Sua função não permite registrar embalagem e envio.', 403);
+    const { id, version, stage, day } = req.body ?? {};
+    if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id) || !Number.isSafeInteger(version) || version < 0 ||
+      !['packed', 'shipped'].includes(stage) || !(day === null || (validDay(day) && day <= productionDay(now())))) throw new OperationsError('Registro de produção inválido.');
+    const db = database(), ref = db.collection(PRODUCTION_ORDERS).doc(id);
+    await db.runTransaction(async tx => {
+      const old = (await tx.get(ref)).data() as Omit<ProductionOrder, 'id'> | undefined;
+      if (!old || !old.imported) throw new OperationsError('Pedido não encontrado.', 404);
+      if (old.version !== version) throw new OperationsError('Este pedido foi atualizado por outra pessoa. Confira os dados e tente novamente.', 409);
+      if (old.cancelled) throw new OperationsError('Este pedido foi cancelado.', 409);
+      tx.set(ref, { ...finishOrder({ ...old, [stage === 'packed' ? 'packedDay' : 'shippedDay']: day }, now()),
+        updatedBy: actor.uid, updatedAt: now() });
+    });
+  });
+  return router;
+}

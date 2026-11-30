@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { productionDay, productionPeriod, productionMetrics, readProductionCsv, type ProductionOrder } from './workshopProduction';
+const cols = { reference: 0, template: 1, marketplace: 2, deadline: 3 };
+const code = 'BR123456789012A';
+test('quantidades expandidas usam unidades distintas e reimportar mantém a identidade sem dados pessoais', () => {
+  const rows = [0, 1].map(index => ({ index, row: ['P1', 'Modelo A', 'Shopee', '30/11/2026', code, 'Nome privado'] }));
+  const a = readProductionCsv(rows, cols, row => row[4]);
+  const b = readProductionCsv(rows, cols, row => row[4]);
+  assert.deepEqual(a, b);
+  assert.equal(a.orders.length, 1);
+  assert.equal(a.orders[0].units.length, 2);
+  assert.notEqual(a.units[0].unitKey, a.units[1].unitKey);
+  assert.equal(JSON.stringify(a).includes('Nome privado'), false);
+  assert.equal(a.orders[0].dueDay, '2026-11-30');
+  const afterDelete = readProductionCsv(rows.slice(1), cols, row => row[4], a.units);
+  assert.deepEqual(afterDelete.units[1], a.units[1]);
+  // Filling a formerly blank tracking cell must not reuse the unit already assigned to another row.
+  const late = readProductionCsv(rows, cols, row => row[4], { 1: a.units[0] });
+  assert.notEqual(late.units[0].unitKey, late.units[1].unitKey);
+  const repaired = readProductionCsv(rows, cols, row => row[4], { 0: a.units[0], 1: a.units[0] });
+  assert.notEqual(repaired.units[0].unitKey, repaired.units[1].unitKey);
+});
+test('prazos inválidos ou conflitantes não são inventados, e rastreios vazios não viram pedidos', () => {
+  const result = readProductionCsv([
+    { index: 0, row: ['P', 'A', 'TikTok', '31/11/2026', code] },
+    { index: 1, row: ['P', 'A', 'TikTok', '30/11/2026', code] },
+    { index: 2, row: ['P', 'A', 'TikTok', '30/11/2026', ''] },
+  ], cols, row => row[4]);
+  assert.equal(result.orders[0].dueDay, null);
+  assert.equal(result.missingBarcode, 1);
+  assert.equal(result.missingDeadline, 1);
+});
+test('dia de São Paulo e semana civil preservam a fronteira entre meses e anos', () => {
+  assert.equal(productionDay(Date.parse('2026-12-01T02:59:59Z')), '2026-11-30');
+  assert.equal(productionDay(Date.parse('2026-12-01T03:00:00Z')), '2026-12-01');
+  assert.deepEqual(productionPeriod('2027-01-01'), { week: '2026-12-28', month: '2027-01-01', start: '2026-12-28' });
+});
+test('um pedido produzido hoje continua atrasado até o envio; pedidos únicos e datas manuais têm recortes próprios', () => {
+  const order = (change: Partial<ProductionOrder> = {}) => ({ imported: true, cancelled: false, dueDay: '2026-11-29',
+    productionComplete: true, producedAt: Date.parse('2026-11-30T15:00Z'), packedDay: null, shippedDay: null, ...change } as ProductionOrder);
+  const data = [order(), order({ dueDay: '2026-11-30', productionComplete: false, producedAt: null }),
+    order({ dueDay: '2026-11-30', producedAt: Date.parse('2026-11-29T15:00Z'), packedDay: '2026-11-30', shippedDay: '2026-11-30' }),
+    order({ dueDay: null, producedAt: null }), order({ cancelled: true }), order({ imported: false })];
+  assert.deepEqual(productionMetrics(data, '2026-11-30'), { today: 2, designed: 1, printed: 1, pendingDesign: 1, packed: 1, overdue: 1, week: 1, month: 1, missingDates: 1 });
+  assert.equal(productionMetrics([order({ shippedDay: '2026-11-30' })], '2026-11-30').overdue, 0);
+  assert.equal(productionMetrics(data, '2026-12-01').designed, 0);
+});

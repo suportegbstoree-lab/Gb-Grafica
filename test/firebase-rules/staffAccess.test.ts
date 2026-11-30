@@ -33,6 +33,49 @@ const designer = () => env.authenticatedContext('designer', claims);
 const path = (scope = 'products/product') => `catalog/${scope}/${randomUUID().replaceAll('-', '')}.png`;
 const metadata = (uid = 'designer') => ({ contentType: 'image/png', customMetadata: { uploadedBy: uid } });
 
+test('production listeners require live permission and never allow client writes, including administrators', async () => {
+  const path = '_workshopProductionOrders/order';
+  const receipt = '_workshopProductionEvents/receipt';
+  await seed([[path, { barcode: 'BR123456789012A', open: true }], [receipt, { state: 'pending' }]]);
+  const db = designer().firestore();
+  await assertFails(db.doc(path).get());
+  await seed([['_staffRoles/designer', { ...policy, permissions: ['production.view'] }]]);
+  await assertSucceeds(db.collection('_workshopProductionOrders').where('open', '==', true).get());
+  await assertSucceeds(db.doc(receipt).get());
+  await assertFails(db.doc(path).update({ shippedDay: '2026-11-30' }));
+  await assertFails(db.doc(receipt).set({ state: 'done' }));
+  await seed([['_staffRoles/designer', { ...policy, enabled: false, permissions: ['production.view'] }]]);
+  await assertFails(db.doc(path).get());
+  await seed([['_adminAccess/admin', { schemaVersion: 1, enabled: true, epoch: 'legacy' }]]);
+  const root = env.authenticatedContext('admin', { admin: true }).firestore();
+  await assertSucceeds(root.doc(path).get());
+  await assertFails(root.doc(path).set({ open: false }));
+  await assertFails(env.unauthenticatedContext().firestore().doc(path).get());
+});
+
+test('production listeners deliver a server update to two employees without reloading', async () => {
+  const path = '_workshopProductionOrders/live';
+  await seed([['_staffRoles/designer', { ...policy, permissions: ['production.view'] }], ['_staffAccess/viewer', access],
+    [path, { open: true, version: 1, barcode: 'BR123456789012A' }]]);
+  const watch = (uid: string) => {
+    let initial!: () => void, updated!: () => void;
+    const first = new Promise<void>(resolve => { initial = resolve; });
+    const changed = new Promise<void>(resolve => { updated = resolve; });
+    const stop = env.authenticatedContext(uid, claims).firestore().collection('_workshopProductionOrders').where('open', '==', true).onSnapshot(snapshot => {
+      if (snapshot.docs[0]?.get('version') === 1) initial();
+      if (snapshot.docs[0]?.get('version') === 2) updated();
+    });
+    return { first, changed, stop };
+  };
+  const a = watch('designer'), b = watch('viewer');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.all([a.first, b.first]);
+    await seed([[path, { open: true, version: 2, barcode: 'BR123456789012A', packedDay: '2026-11-30' }]]);
+    await Promise.race([Promise.all([a.changed, b.changed]), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Atualização em tempo real não recebida.')), 5000); })]);
+  } finally { if (timer) clearTimeout(timer); a.stop(); b.stop(); }
+});
+
 test('direct catalog writes are denied even for the designer; mutations use the authenticated API', async () => {
   const db = designer().firestore(), ref = db.doc('anuncios/product');
   await assertFails(ref.update({ imagem: '/changed.png', imagens: ['/gallery.png'] }));

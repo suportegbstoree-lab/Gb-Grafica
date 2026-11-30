@@ -12,6 +12,12 @@ import {
   type ImportedLabel,
   type LabelArchiveHeader,
 } from "../lib/staffLabelImport.js";
+import { LABEL_TRACKING_VERSION } from "../lib/staffLabelTracking.js";
+import { sanitizeLabelTracking, labelTrackingIndex, writeLabelTracking } from "./staffLabelTracking.js";
+import { changeLabelLifecycle } from "./staffLabelRetention.js";
+import { purgeLabelArchiveStep } from "./staffLabelRemoval.js";
+import { newProductionExclusionEvent, productionEventId, productionLabelKey } from './workshopProduction.js';
+import { PRODUCTION_EVENTS } from '../lib/workshopProduction.js';
 
 type Bucket = ReturnType<StaffDocumentDeps["services"]>["bucket"];
 export interface LabelBucket {
@@ -59,10 +65,12 @@ function pageLabel(input: any): ImportedLabel {
   if (input.issue) result.issue = String(input.issue).slice(0, 500);
   if (typeof input.warning === "string" && input.warning.trim()) result.warning = input.warning.slice(0, 500);
   if (input.parserVersion === LABEL_PARSER_VERSION) result.parserVersion = LABEL_PARSER_VERSION;
+  const tracking=sanitizeLabelTracking(input.tracking);
+  if(tracking) result.tracking=tracking;
   return result;
 }
 
-export function staffLabelArchiveRouter(database: () => Firestore, bucket: () => LabelBucket) {
+export function staffLabelArchiveRouter(database: () => Firestore, bucket: () => LabelBucket, now=()=>Date.now()) {
   const router = express.Router();
   router.use("/upload", express.json({ limit: "3mb" }));
   const imports = () => database().collection("_staffLabelImports");
@@ -92,6 +100,11 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
     const exports = ref.collection("versions").doc(body.revision).collection("exports");
     return { ref, pages, check, file, exports };
   }
+  post("/lifecycle",body=>changeLabelLifecycle(database(),body,now()));
+  post("/history",async()=>{
+    const history=await database().collection("_staffLabelImportHistory").orderBy("removedAt","desc").limit(100).get();
+    return history.docs.map(doc=>doc.data());
+  });
   post("/list", async (body) => {
     let query = imports().orderBy("id").limit(100);
     if (body.after) {
@@ -126,13 +139,14 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
         return old;
       }
       const header: LabelArchiveHeader = {
+        trackingIndexedCount:0,
         id,
         revision: randomUUID().replaceAll("-", ""),
         name: name.slice(0, 255),
         total,
         count: 0,
         state: "uploading",
-        importedAt: Date.now(),
+        importedAt: now(),
         confirmed: false,
       };
       tx.create(ref, header);
@@ -231,7 +245,12 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
             tx.delete(page.collection("parts").doc(String(part)));
         }
         tx.set(page, { state: "ready", number, label });
-        tx.update(a.ref, { count, state: count === header.total ? "ready" : "uploading" });
+        writeLabelTracking(tx,database(),{id:body.id,revision:body.revision},number,label.tracking);
+        const trackingIndexedCount=(header.trackingIndexedCount??0)+(label.tracking ? 1:0);
+        tx.update(a.ref, {
+          count, state: count === header.total ? "ready" : "uploading",trackingIndexedCount,
+          ...(count===header.total && trackingIndexedCount===count ? {trackingVersion:LABEL_TRACKING_VERSION}:{}),
+        });
         return true;
       });
       if (!retained) {
@@ -256,7 +275,8 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
         !incompleteLabelReading(old.get("label"))
       )
         throw conflict();
-      tx.update(page, { label });
+      const tracking=old.get("label")?.tracking;
+      tx.update(page, { label:{...label,...(tracking ? {tracking}:{})} });
       tx.update(a.ref, { confirmed: false });
     });
   });
@@ -286,10 +306,43 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
           doc.get("state") !== "ready" || doc.get("excluded") || !current ||
           !incompleteLabelReading(current) || (current.parserVersion ?? 0) !== update.expectedVersion
         ) return;
-        tx.update(a.pages.doc(String(update.number)), { label: update.label });
+        const {tracking:_ignored,...parsed}=update.label;
+        tx.update(a.pages.doc(String(update.number)), { label: {...parsed,...(current.tracking?{tracking:current.tracking}:{})} });
         changed = true;
       });
       if (changed) tx.update(a.ref, { confirmed: false });
+    });
+  });
+  post("/tracking",async body=>{
+    const a=archive(body);
+    if(!Array.isArray(body.pages) || body.pages.length<1 || body.pages.length>12) throw invalid();
+    const updates=body.pages.map((page:any)=>{
+      if(!page || !validNumber(page.number,100000)) throw invalid();
+      const tracking=sanitizeLabelTracking(page.tracking);
+      if(!tracking) throw invalid();
+      return {number:page.number,tracking};
+    });
+    await database().runTransaction(async tx=>{
+      const header=a.check((await tx.get(a.ref)).data());
+      if(header.state!=="ready") throw conflict();
+      const docs=await Promise.all(updates.map(update=>tx.get(a.pages.doc(String(update.number)))));
+      docs.forEach((doc,i)=>{
+        const old=doc.get("label"),update=updates[i];
+        if(doc.get("state")!=="ready" || doc.get("excluded") || !old || old.tracking) return;
+        tx.update(a.pages.doc(String(update.number)),{label:{...old,tracking:update.tracking}});
+        writeLabelTracking(tx,database(),{id:body.id,revision:body.revision},update.number,update.tracking);
+      });
+    });
+  });
+  post("/tracking-complete",async body=>{
+    const a=archive(body);
+    await database().runTransaction(async tx=>{
+      const header=a.check((await tx.get(a.ref)).data());
+      if(header.state!=="ready") throw conflict();
+      const pages=await tx.get(a.pages);
+      if(pages.docs.some(page=>page.get("state")!=="ready" ||
+        (!page.get("excluded") && page.get("label")?.tracking?.version!==LABEL_TRACKING_VERSION))) throw conflict();
+      tx.update(a.ref,{trackingVersion:LABEL_TRACKING_VERSION});
     });
   });
   post("/confirm", async (body) => {
@@ -341,21 +394,39 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
     )
       throw invalid();
     const numbers = [...new Set<number>(body.numbers)];
-    await database().runTransaction(async (tx) => {
-      const header = a.check((await tx.get(a.ref)).data());
+    return database().runTransaction(async (tx) => {
+      const [parent, ...pages] = await Promise.all([
+        tx.get(a.ref), ...numbers.map((n) => tx.get(a.pages.doc(String(n)))),
+      ]);
+      const header = a.check(parent.data());
       if (header.state !== "ready") throw conflict();
-      const pages = await Promise.all(numbers.map((n) => tx.get(a.pages.doc(String(n)))));
       if (pages.some((doc) => doc.get("state") !== "ready")) throw conflict();
       const fresh = pages.filter((doc) => !doc.get("excluded"));
-      if (!fresh.length) return;
+      const result = {
+        id: body.id, revision: body.revision, numbers, count: header.count,
+        excludedCount: (header.excludedCount ?? 0) + fresh.length,
+        selectionVersion: (header.selectionVersion ?? 0) + (fresh.length ? 1 : 0),
+        confirmed: fresh.length ? false : header.confirmed,
+      };
+      if (!fresh.length) return result;
+      const cancellations = fresh.map(doc => ({
+        barcode: doc.get('label')?.tracking?.barcode ?? '',
+        key: productionLabelKey({ importId: body.id, revision: body.revision, number: doc.get('number') }),
+      })).filter(page => page.barcode);
       fresh.forEach((doc) =>
         tx.update(a.pages.doc(String(doc.get("number"))), { excluded: true, excludedAt: Date.now() }),
       );
+      fresh.forEach(doc=>tx.delete(labelTrackingIndex(database(),{id:body.id,revision:body.revision},doc.get("number"))));
       tx.update(a.ref, {
-        excludedCount: (header.excludedCount ?? 0) + fresh.length,
-        selectionVersion: (header.selectionVersion ?? 0) + 1,
+        excludedCount: result.excludedCount,
+        selectionVersion: result.selectionVersion,
         confirmed: false,
       });
+      // One durable receipt keeps a 200-label transaction below Firestore's 500-write limit.
+      if (cancellations.length) tx.create(database().collection(PRODUCTION_EVENTS).doc(
+        productionEventId('exclude:' + body.id + ':' + body.revision, String(result.selectionVersion)),
+      ), newProductionExclusionEvent(cancellations, now()));
+      return result;
     });
   });
   post("/export", async (body) => {
@@ -404,7 +475,7 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
       if (!parent) return "done";
       const header = a.check(parent);
       if (!page || (header.state === "deleting" && header.count <= 1)) {
-        tx.update(a.ref, { state: "deleting" });
+        tx.update(a.ref, { state: "deleting",removalReason:header.removalReason??"manual" });
         return "all";
       }
       if (header.state !== "ready") throw conflict();
@@ -423,6 +494,7 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
         const old = await tx.get(page!);
         if (!old.exists) return false;
         tx.delete(page!);
+        tx.delete(labelTrackingIndex(database(),{id:body.id,revision:body.revision},body.number));
         if (parent.count === 1)
           tx.update(a.ref, {
             count: 0,
@@ -440,31 +512,7 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
       });
       return { done: !last, empty: last };
     }
-    // Bound each invocation so removing a whole weekly file can be retried.
-    const batch = await a.pages.limit(16).get();
-    await Promise.all(
-      batch.docs.map(async (doc) => {
-        await removeObject(a.file(doc.get("number")));
-        await database().recursiveDelete(doc.ref);
-      }),
-    );
-    if (batch.size === 16) return { done: false };
-    const exports = await a.exports.limit(1).get();
-    if (exports.size) {
-      const manifest = exports.docs[0];
-      const files = await manifest.ref.collection("files").limit(16).get();
-      for (const doc of files.docs) {
-        await removeObject(bucket().file(doc.get("path")));
-        await doc.ref.delete();
-      }
-      if (files.size < 16) await database().recursiveDelete(manifest.ref);
-      return { done: false };
-    }
-    await database().runTransaction(async (tx) => {
-      const parent = (await tx.get(a.ref)).data();
-      if (parent?.revision === body.revision && parent.state === "deleting") tx.delete(a.ref);
-    });
-    return { done: true };
+    return purgeLabelArchiveStep(database(),bucket(),{id:body.id,revision:body.revision},now());
   });
   return router;
 }

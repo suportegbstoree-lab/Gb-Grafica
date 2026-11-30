@@ -4,6 +4,8 @@ export const STAFF_EPOCH_CLAIM = 'gbStaffEpoch';
 export const STAFF_ROLE_CLAIM = 'staffRole';
 
 export const STAFF_PERMISSIONS = [
+  { id:'production.view',label:'Consultar o painel de produção em tempo real' },
+  { id:'production.manage',label:'Registrar e corrigir embalagem e envio dos pedidos de marketplaces' },
   { id:'documents.templates.manage',label:'Cadastrar PDFs internos e criar, editar e excluir moldes JSON' },
   { id:'documents.generate',label:'Gerar, baixar e compartilhar PDFs internos e gerenciar etiquetas importadas' },
   { id:'operations.self',label:'Consultar meu expediente e minha produtividade' },
@@ -54,6 +56,7 @@ export interface StaffOverview { notifications?: Array<{ id: string; email: stri
 
 export function isStaffRoleId(value: unknown): value is StaffRoleId { return typeof value === 'string' && /^[a-z][a-z0-9-]{1,63}$/.test(value) && !['admin', 'administrator', 'administrador', 'none', 'owner', 'root', 'constructor', 'prototype'].includes(value); }
 export const STAFF_PERMISSION_DEPENDENCIES: Partial<Record<StaffPermission, StaffPermission[]>> = {
+  'production.manage': ['production.view'],
   'orders.artwork': ['orders.read'],
   'orders.fulfillment': ['orders.read'],
   'fiscal.manage': ['orders.read'],

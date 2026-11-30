@@ -24,6 +24,8 @@ import {
 } from "../lib/staffPdfBarcode";
 import { OperationsError } from "../lib/operations";
 import { uploadStaffPdfBase } from "../services/staffPdfBaseUpload";
+import { productionOrderId } from './workshopProduction';
+import { PRODUCTION_ORDERS, productionDay } from '../lib/workshopProduction';
 async function pdf(pages = 4) {
   const d = await PDFDocument.create();
   for (let i = 0; i < pages; i++) {
@@ -865,7 +867,12 @@ test("batch recipes snapshot inputs, preserve tracking and enforce ownership, id
       barcodeVersion: 2,
       outputName: staffPdfDefaultFilename("Kit", "ANA", barcode),
     };
-    const body = { job, requestId: "d".repeat(36) };
+    const production = { barcode, unitKey: JSON.stringify(['Kit', 0]) };
+    assert.equal((await request('/library/production/import', 'generator', { orders: [{
+      barcode, reference: 'Pedido da planilha', dueDay: productionDay(time()), units: [production.unitKey],
+    }] })).status, 200);
+    const productionPath = PRODUCTION_ORDERS + '/' + productionOrderId(barcode);
+    const body = { job, requestId: "d".repeat(36), production };
     const response = await request(
       `/library/batches/${batch.id}/items`,
       "generator",
@@ -982,6 +989,7 @@ test("batch recipes snapshot inputs, preserve tracking and enforce ownership, id
     const savedFile = await (await request(`${itemUrl}/file`, "generator")).json();
     assert.equal(savedFile.file.url, signed.url);
     const archiveUrl = `/library/batches/${batch.id}/archive`;
+    assert.equal(docs.get(productionPath).productionComplete, false, 'Um PDF individual não confirma o consolidado');
     assert.equal((await request(archiveUrl, "customer", {})).status, 403);
     const legacyDoc = docs.get(`_staffPdfBatchItems/${legacyId}`)!;
     docs.set(`_staffPdfBatchItems/${legacyId}`, { ...legacyDoc, status: "ready" });
@@ -993,6 +1001,8 @@ test("batch recipes snapshot inputs, preserve tracking and enforce ownership, id
     assert.equal((await request(archiveUrl, "customer", { format: "pdf" })).status, 403);
     const direct = await (await request(archiveUrl, "generator", { format: "pdf" })).json();
     assert.equal(direct.name, `${batch.reference}.pdf`);
+    assert.equal(docs.get(productionPath).productionComplete, true);
+    const producedAt = docs.get(productionPath).producedAt;
     const directPath = new URL(direct.url).pathname.slice(1);
     const combined = objects.get(directPath)!.bytes;
     assert.equal((await PDFDocument.load(combined)).getPageCount(), 4);
@@ -1014,6 +1024,7 @@ test("batch recipes snapshot inputs, preserve tracking and enforce ownership, id
     assert.equal((await request(archiveUrl, "another-generator", { format: "pdf" })).status, 200);
     assert.equal((await request(`/library/batches/${batch.id}/items/${recipe.item.id}/upload`, "another-generator", upload)).status, 404);
     assert.equal(downloads.length, readCount);
+    assert.equal(docs.get(productionPath).producedAt, producedAt, 'Downloads repetidos não contam nova produção');
     const activities = [...docs.keys()].filter((key) =>
       key.startsWith("_operationsActivity/"),
     );
@@ -1452,6 +1463,20 @@ test("a categoria das etiquetas é compartilhada, idempotente e protege escolhas
     assert.equal((await request(route + "/lookup","generator",{keys:["malformado"]})).status,422);
   }));
 
+test("retenção começa em 30 dias, exige permissão para mudar e rejeita configuração concorrente",async()=>
+  scenario(async({request})=>{
+    const root="/library/label-categories/retention/";
+    const read=async(role="generator")=>(await request(root+"read",role,{})).json();
+    assert.deepEqual(await read(),{retentionDays:30,version:0,canManage:false});
+    assert.deepEqual(await read("root"),{retentionDays:30,version:0,canManage:true});
+    assert.equal((await request(root+"save","generator",{retentionDays:7,expectedVersion:0})).status,403);
+    for(const retentionDays of [0,-1,1.5,3651,"30"])
+      assert.equal((await request(root+"save","root",{retentionDays,expectedVersion:0})).status,422);
+    assert.equal((await request(root+"save","root",{retentionDays:45,expectedVersion:0})).status,200);
+    assert.equal((await request(root+"save","root",{retentionDays:7,expectedVersion:0})).status,409);
+    assert.deepEqual(await read(),{retentionDays:45,version:1,canManage:false});
+  }));
+
 test("as etiquetas são PDFs privados de uma página, compartilhados e removidos pelo número original", async () =>
   scenario(async ({ request, objects, docs }) => {
     const root = "/library/label-categories/archive/";
@@ -1610,6 +1635,59 @@ test("renomear uma categoria legada mantém os vínculos e recriar um nome exclu
     assert.equal((await call("assign", { key, categoryId: replacement.id })).status, 200);
   }));
 
+test("rastreios vinculam todas as etiquetas ativas por código completo e a preparação legada preserva os produtos",async()=>
+  scenario(async({request,docs,objects})=>{
+    const root="/library/label-categories/";
+    const call=(path:string,body:object)=>request(root+"archive/"+path,"generator",body);
+    const lookup=async(codes:string[])=>{
+      const response=await request(root+"match-barcodes","another-generator",{codes});
+      assert.equal(response.status,200);return response.json();
+    };
+    for(const route of ["match-barcodes","archive/tracking","archive/tracking-complete"])
+      assert.equal((await request(root+route,"manager",{})).status,403);
+    const id="a".repeat(64),codeA="BR123456789012A",codeB="001234567890";
+    const {revision}=await (await call("begin",{id,name:"semana.pdf",total:3})).json();
+    const ref={id,revision},data=(await pdf(1)).toString("base64");
+    const product={sku:"010",description:"Planner",variation:""};
+    const tracked={products:[product],tracking:{version:1,barcode:codeA}};
+    assert.equal((await call("upload/pages",{...ref,pages:[{number:1,data,label:tracked}]})).status,200);
+    assert.deepEqual((await lookup([codeA]))[codeA],[]); // No partially uploaded file is linked.
+    assert.equal((await call("upload/pages",{...ref,pages:[
+      {number:2,data,label:tracked},
+      {number:3,data,label:{products:[],issue:"Leitura incompleta"}},
+    ]})).status,200);
+    const active=await lookup([codeA.toLowerCase(),codeB,codeA.slice(0,-1)]);
+    assert.equal(active[codeA].length,2);
+    assert.deepEqual(active[codeB],[]);
+    assert.deepEqual(active[codeA.slice(0,-1)],[]);
+    assert.deepEqual(active[codeA].map((p:any)=>p.number),[1,2]);
+    assert.ok(active[codeA].every((p:any)=>p.importId===id&&p.revision===revision&&p.name==="semana.pdf"&&!p.url));
+    assert.equal((await call("tracking-complete",ref)).status,409);
+    const manual={sku:"MANUAL",description:"Identificado pela equipe",variation:"Rosa"};
+    assert.equal((await call("identify",{...ref,number:3,products:[manual]})).status,200);
+    const before=new Map([...objects].map(([key,value]:any)=>[key,value]));
+    assert.equal((await call("tracking",{...ref,pages:[{number:3,tracking:{version:1,barcode:codeB}}]})).status,200);
+    assert.equal((await call("tracking-complete",ref)).status,200);
+    const restored=(await (await call("read",{...ref,after:0})).json()).pages[2];
+    assert.equal(restored.products[0].sku,"MANUAL");
+    assert.equal(restored.issue,undefined);
+    assert.equal(restored.tracking.barcode,codeB);
+    assert.deepEqual(objects,before);
+    assert.equal((await lookup([codeB]))[codeB].length,1);
+    assert.deepEqual((await lookup(["1234567890"]))["1234567890"],[]);
+    // A concurrent/old indexing request cannot replace an already stored tracking code.
+    assert.equal((await call("tracking",{...ref,pages:[{number:3,tracking:{version:1,barcode:codeA}}]})).status,200);
+    assert.equal((await lookup([codeB]))[codeB].length,1);
+    assert.equal((await call("exclude",{...ref,numbers:[2]})).status,200);
+    assert.equal((await lookup([codeA]))[codeA].length,1);
+    assert.equal((await call("remove",{...ref,number:1})).status,200);
+    assert.deepEqual((await lookup([codeA]))[codeA],[]);
+    assert.equal((await call("remove",ref)).status,200);
+    assert.deepEqual((await lookup([codeB]))[codeB],[]);
+    assert.equal([...docs.keys()].filter((key:any)=>key.startsWith("_staffLabelBarcodeIndex/")).length,0);
+    assert.equal((await call("tracking",{...ref,pages:[null]})).status,422);
+  }));
+
 test("cancelamentos preservam individuais e produzem PDFs persistidos separados em ordem", async () =>
   scenario(async ({ request, objects, downloads, docs }) => {
     const root = "/library/label-categories/archive/";
@@ -1656,9 +1734,18 @@ test("cancelamentos preservam individuais e produzem PDFs persistidos separados 
     await exportPdf("active");
     assert.equal(downloads.length, readCount, "PDF pronto deve ser reutilizado");
     assert.equal((await call("confirm", ref)).status, 409);
-    assert.equal((await call("exclude", { ...ref, numbers: [1, 2] })).status, 200);
+    const beforeExclusion={downloads:downloads.length,objects:new Map(objects)};
+    const exclusion=await call("exclude", { ...ref, numbers: [1, 2] });
+    assert.equal(exclusion.status,200);
+    assert.deepEqual(await exclusion.json(),{
+      ...ref,numbers:[1,2],count:27,excludedCount:2,selectionVersion:1,confirmed:false,
+    });
+    assert.equal(downloads.length,beforeExclusion.downloads,"Excluir não deve baixar nenhum PDF");
+    assert.deepEqual(objects,beforeExclusion.objects,"Excluir não deve regravar nenhum PDF");
     const selectionVersion = docs.get("_staffLabelImports/" + id).selectionVersion;
-    assert.equal((await call("exclude", { ...ref, numbers: [1, 2] })).status, 200);
+    const repeated=await call("exclude", { ...ref, numbers: [1, 2] });
+    assert.equal(repeated.status,200);
+    assert.equal((await repeated.json()).excludedCount,2);
     assert.equal(docs.get("_staffLabelImports/" + id).selectionVersion, selectionVersion);
     assert.equal((await call("export", { ...ref, kind: "active", version: 0 })).status, 409);
     assert.equal((await call("exclude", { ...ref, numbers: [3] })).status, 200);
@@ -1697,6 +1784,40 @@ test("cancelamentos preservam individuais e produzem PDFs persistidos separados 
       if (i === 19) throw new Error("A exclusão do arquivo não terminou.");
     }
     assert.equal(objects.size, 0, "remover o arquivo também limpa os PDFs agrupados");
+  }));
+
+test('excluir 200 etiquetas preserva a resposta rápida e cancela os pedidos sem exceder 500 gravações por transação', async () =>
+  scenario(async ({ request, docs, downloads, services, time }) => {
+    const id = 'a'.repeat(64), revision = 'b'.repeat(32);
+    docs.set('_staffLabelImports/' + id, { id, revision, state: 'ready', name: 'semana.pdf', count: 200, total: 200, confirmed: false });
+    const orders = Array.from({ length: 200 }, (_, index) => {
+      const number = index + 1, barcode = 'BR' + String(number).padStart(12, '0') + 'A';
+      docs.set(`_staffLabelImports/${id}/versions/${revision}/pages/${number}`, { state: 'ready', number, label: { tracking: { barcode } } });
+      docs.set('_staffLabelBarcodeIndex/' + number, { barcode, importId: id, revision, number });
+      return { barcode, reference: 'P' + number, dueDay: productionDay(time()), units: ['["modelo",0]'] };
+    });
+    for (let start = 0; start < orders.length; start += 25)
+      assert.equal((await request('/library/production/import', 'generator', { orders: orders.slice(start, start + 25) })).status, 200);
+    const original = services.db.runTransaction.bind(services.db);
+    let maxWrites = 0;
+    services.db.runTransaction = (action: any) => original(async (tx: any) => {
+      let writes = 0;
+      const counted = new Proxy(tx, { get(target, key) {
+        if (['set', 'create', 'update', 'delete'].includes(String(key))) return (...args: any[]) => { writes++; return target[key](...args); };
+        return target[key];
+      } });
+      const result = await action(counted);
+      maxWrites = Math.max(maxWrites, writes);
+      assert.ok(writes <= 500, `${writes} gravações excedem o limite do Firestore`);
+      return result;
+    });
+    const response = await request('/library/label-categories/archive/exclude', 'generator', { id, revision, numbers: orders.map((_, index) => index + 1) });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).excludedCount, 200);
+    assert.equal(maxWrites, 402);
+    assert.equal(downloads.length, 0);
+    assert.equal((await request('/library/production/reconcile', 'generator', {})).status, 200);
+    for (const order of orders) assert.equal(docs.get(PRODUCTION_ORDERS + '/' + productionOrderId(order.barcode)).cancelled, true);
   }));
 
 test("remover o último PDF pelo fluxo anterior também limpa as exportações do arquivo", async () =>
