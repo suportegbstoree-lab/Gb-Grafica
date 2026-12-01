@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm, access } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, access, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +26,18 @@ export async function windowsPrinters(run = execute) {
   const data = stdout.trim() ? JSON.parse(stdout.replace(/^\uFEFF/, '')) : [];
   return (Array.isArray(data) ? data : [data]).filter(value => typeof value === 'string' && value && value.length <= 200 && !/[\x00-\x1f]/.test(value));
 }
+export async function windowsPaper(printer, run = execute) {
+  if (typeof printer !== 'string' || !printer || /[\x00-\x1f]/.test(printer)) throw new Error('Impressora inválida.');
+  const script = '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Drawing; $settings = New-Object System.Drawing.Printing.PrinterSettings; $settings.PrinterName = $env:GB_PRINT_PRINTER; if (!$settings.IsValid) { throw "Impressora indisponivel" }; $page = $settings.DefaultPageSettings; @{ width = $page.PaperSize.Width; height = $page.PaperSize.Height; landscape = $page.Landscape } | ConvertTo-Json -Compress';
+  const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    env: { ...process.env, GB_PRINT_PRINTER: printer }, windowsHide: true, timeout: 15000, maxBuffer: 4096,
+  });
+  const paper = JSON.parse(stdout.replace(/^\uFEFF/, '').trim());
+  if (!Number.isSafeInteger(paper.width) || !Number.isSafeInteger(paper.height) || paper.width < 1 || paper.height < 1 || Math.max(paper.width, paper.height) > 20000 || typeof paper.landscape !== 'boolean')
+    throw new Error('Configure o tamanho real da etiqueta nas preferencias da impressora no Windows.');
+  // Windows reports hundredths of an inch. Ghostscript uses PDF points (72/inch).
+  return { width: (paper.landscape ? paper.height : paper.width) * .72, height: (paper.landscape ? paper.width : paper.height) * .72 };
+}
 export async function sumatraPath(configured) {
   for (const candidate of [configured, process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'SumatraPDF', 'SumatraPDF.exe'), process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'SumatraPDF', 'SumatraPDF.exe'), process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'SumatraPDF', 'SumatraPDF.exe')].filter(Boolean)) {
     try { await access(candidate); return candidate; } catch { /* Try another standard installation. */ }
@@ -35,7 +47,44 @@ export async function sumatraPath(configured) {
 export function printArguments(printer, file) {
   if (typeof printer !== 'string' || !printer || /[\x00-\x1f]/.test(printer) || !path.isAbsolute(file)) throw new Error('Impressora ou arquivo inválido.');
   // Explicit single copy, regardless of defaults embedded in the PDF. Never use a shell.
-  return ['-print-to', printer, '-print-settings', 'fit,simplex,1x', '-silent', file];
+  return ['-print-to', printer, '-print-settings', 'fit,simplex,monochrome,1x', '-silent', file];
+}
+// Hard threshold per page: near-white stays white and dark ink stays solid black.
+// No grayscale is left for the Windows driver to turn into background dot patterns.
+export const THERMAL_PAGE_SETUP = '<< /BitsPerPixel 1 /NumCopies 1 /Duplex false /BeginPage { pop { 0.5 ge { 1 } { 0 } ifelse } settransfer } >> setpagedevice';
+export function thermalPrintArguments(printer, file, paper) {
+  if (typeof printer !== 'string' || !printer || /[\x00-\x1f]/.test(printer) || !path.isAbsolute(file)) throw new Error('Impressora ou arquivo inválido.');
+  if (!paper || !Number.isFinite(paper.width) || !Number.isFinite(paper.height) || paper.width <= 0 || paper.height <= 0 || Math.max(paper.width, paper.height) > 14400) throw new Error('Tamanho da etiqueta inválido.');
+  return ['-q', '-dSAFER', '-dBATCH', '-dNOPAUSE', '-dNoCancel', '-sDEVICE=mswinpr2',
+    '-sOutputFile=%printer%' + printer, '-dDEVICEWIDTHPOINTS=' + paper.width, '-dDEVICEHEIGHTPOINTS=' + paper.height, '-dFIXEDMEDIA', '-dPDFFitPage', '-dTextAlphaBits=1', '-dGraphicsAlphaBits=1',
+    '-c', THERMAL_PAGE_SETUP, '-f', file];
+}
+export function supportedGhostscriptVersion(value) {
+  const match = /^(\d+)\.(\d+)(?:\.(\d+))?\s*$/.exec(String(value).trim());
+  return Boolean(match && (Number(match[1]) > 10 || Number(match[1]) === 10 && Number(match[2]) >= 8));
+}
+export async function ghostscriptPath(configured, io = { access, readdir, execute }, environment = process.env) {
+  const candidates = configured ? [configured] : [];
+  for (const root of [environment.ProgramFiles, environment['ProgramW6432'], environment['ProgramFiles(x86)']].filter(Boolean)) {
+    const folder = path.join(root, 'gs');
+    let directories;
+    try { directories = await io.readdir(folder); } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    for (const version of directories.filter(name => /^gs\d+(?:\.\d+)+$/i.test(name)).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })))
+      candidates.push(path.join(folder, version, 'bin', 'gswin64c.exe'));
+  }
+  for (const candidate of [...new Set(candidates)]) {
+    try {
+      await io.access(candidate);
+      const { stdout } = await io.execute(candidate, ['--version'], { windowsHide: true, timeout: 10000, maxBuffer: 1024 });
+      if (supportedGhostscriptVersion(stdout)) return candidate;
+    } catch { /* Try another installation. Never submit a print while discovering the engine. */ }
+  }
+  throw new Error('Instale ou atualize o GPL Ghostscript x64 (10.08 ou superior) pelo site oficial antes de iniciar: https://ghostscript.com/releases/gsdnld.html');
+}
+export async function printEngine(config) {
+  if (config.printEngine === 'sumatra') return { executable: await sumatraPath(config.sumatra), args: (printer, file, _paper) => printArguments(printer, file), thermal: false, name: 'Sumatra (compatibilidade)' };
+  if (config.printEngine !== undefined && config.printEngine !== 'thermal') throw new Error('Modo de impressão inválido. Use thermal ou sumatra no config.json.');
+  return { executable: await ghostscriptPath(config.ghostscript), args: thermalPrintArguments, thermal: true, name: 'Térmica P&B de 1 bit' };
 }
 export function client(config, fetcher = fetch) {
   const origin = serverOrigin(config.server, config.development === true);
@@ -116,7 +165,7 @@ async function setup(directory) {
     if (existing?.id && existing.phase !== 'acked') throw new Error('Resolva a impressão pendente e aguarde o agente concluir antes de parear novamente.');
     const code = (await input.question('Código de pareamento do checkout: ')).trim();
     const printers = await windowsPrinters(); if (!printers.length) throw new Error('Instale o driver da impressora no Windows e tente novamente.');
-    await sumatraPath();
+    await ghostscriptPath();
     const paired = await client({ server })('pair', { code, printers, platform: 'win32', deviceName: os.hostname().slice(0, 100) });
     await atomicJson(path.join(directory, 'config.json'), { server, token: paired.token, stationId: paired.stationId });
     await atomicJson(path.join(directory, 'journal.json'), { phase: 'acked' });
@@ -139,21 +188,25 @@ async function main() {
       catch (error) { console.error('Conexão da estação:', error.message); }
       finally { busyHeartbeat = false; }
     };
-    executable = await sumatraPath(config.sumatra); await heartbeat();
+    const engine = await printEngine(config); executable = engine.executable; await heartbeat();
     const timer = setInterval(() => void heartbeat(), 20000);
+    console.log('Modo de impressão: ' + engine.name);
     console.log('Agente GB conectado. Mantenha esta janela aberta ou minimizada. Ctrl+C para sair.');
     process.once('SIGINT', () => { clearInterval(timer); void release().finally(() => process.exit(0)); });
     for (;;) {
       try {
         if (!state || state.phase === 'acked') { state = { claimToken: randomBytes(32).toString('hex'), phase: 'new' }; await atomicJson(journal, state); }
+        let paper;
         const result = await processTask(state, {
           api, save: value => atomicJson(journal, value),
           preflight: async printer => {
             if (!printerList.includes(printer)) { await heartbeat(); if (!printerList.includes(printer)) throw new Error('Impressora não instalada.'); }
-            await access(executable); return pdf;
+            await access(executable);
+            if (engine.thermal) paper = await windowsPaper(printer);
+            return pdf;
           },
           storePdf: async (file, bytes) => { const handle = await open(file, 'w', 0o600); try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); } },
-          print: (printer, file) => execute(executable, printArguments(printer, file), { windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 }),
+          print: (printer, file) => execute(executable, engine.args(printer, file, paper), { windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 }),
           clean: () => rm(pdf, { force: true }),
         });
         if (result === 'idle' && state.id) {

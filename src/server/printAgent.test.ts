@@ -15,7 +15,7 @@ test('agente imprime uma cópia sem shell e confirma somente depois do diário d
   assert.deepEqual(f.calls, ['next', 'file', 'start', 'OS print', 'finish']);
   assert.ok(f.journal.find(value => value.phase === 'submitting'));
   assert.equal(f.state.phase, 'acked');
-  assert.deepEqual(printArguments(job.printer, '/tmp/etiqueta.pdf'), ['-print-to', job.printer, '-print-settings', 'fit,simplex,1x', '-silent', '/tmp/etiqueta.pdf']);
+  assert.deepEqual(printArguments(job.printer, '/tmp/etiqueta.pdf'), ['-print-to', job.printer, '-print-settings', 'fit,simplex,monochrome,1x', '-silent', '/tmp/etiqueta.pdf']);
 });
 test('resposta perdida após impressão repete apenas o recibo, mesmo depois de reiniciar', async () => {
   const f = fixture(), original = f.deps.api; let lose = true;

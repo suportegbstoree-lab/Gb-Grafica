@@ -11,12 +11,15 @@ async function start(page: Page, store: string, role = 'admin') {
 async function scan(page: Page, code: string) { await page.getByLabel('Código de rastreio ou número do pedido').fill(code); await page.getByLabel('Código de rastreio ou número do pedido').press('Enter'); }
 const state = async (page: Page, store: string) => (await page.request.post('/__e2e/checkout-api/' + store + '/state')).json();
 
-test('bipar duas unidades exige duas confirmações, imprime sem popups e atualiza outro painel ao vivo', async ({ page, context }) => {
+test('bipar duas unidades abre conferência flutuante, exige duas confirmações e imprime sem nova aba e atualiza outro painel ao vivo', async ({ page, context }) => {
   const store = randomUUID(), seed = await start(page, store), dashboard = await context.newPage();
   await dashboard.goto('/__e2e/checkout?dashboard&store=' + store);
   await scan(page, seed.barcode);
   await expect(page.getByRole('heading', { name: 'Pedido teste' })).toBeVisible();
-  await scan(page, seed.barcode); await expect(page.getByText('0/2 unidades conferidas')).toBeVisible();
+  const floating = page.getByRole('dialog', { name: 'Conferência do pedido', exact: true });
+  await expect(floating).toBeVisible();
+  await page.keyboard.type(seed.barcode + '\n');
+  await expect(page.getByText('0/2 unidades conferidas')).toBeVisible();
   await page.getByRole('button', { name: 'Confirmar unidade 1', exact: true }).click();
   expect((await state(page, store)).jobCount).toBe(0);
   await page.getByRole('button', { name: 'Confirmar unidade 2', exact: true }).click();
@@ -128,7 +131,9 @@ test('etiqueta antiga sem quantidade exige informá-la antes das confirmações 
   const preview = page.getByRole('dialog', { name: 'Etiqueta em conferência', exact: true });
   await expect(preview.getByAltText('Etiqueta do pedido em conferência')).toBeVisible();
   expect((await state(page, store)).jobCount).toBe(0);
-  await preview.getByRole('button', { name: 'Voltar à conferência', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(preview).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'Conferência do pedido', exact: true })).toBeVisible();
   await page.getByLabel(/Quantidade · Caderno personalizado/).fill('3');
   await page.getByRole('button', { name: 'Salvar quantidades para conferência', exact: true }).click();
   await expect(page.getByText('0/3 unidades conferidas')).toBeVisible();
@@ -136,4 +141,39 @@ test('etiqueta antiga sem quantidade exige informá-la antes das confirmações 
   expect((await state(page, store)).jobCount).toBe(0);
   await page.getByRole('button', { name: 'Confirmar unidade 3', exact: true }).click();
   await expect.poll(async () => (await state(page, store)).jobCount).toBe(1);
+});
+
+test('conferência flutuante mantém ações no viewport com muitos itens e pode minimizar sem perder a conferência', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  const store = randomUUID();
+  await page.request.post('/__e2e/checkout-api/' + store + '/seed', { data: { units: 30 } });
+  const seed = await start(page, store);
+  await scan(page, seed.labelOnlyBarcode);
+  const modal = page.getByRole('dialog', { name: 'Conferência do pedido', exact: true });
+  await expect(modal).toBeVisible();
+  await modal.focus(); await page.keyboard.press('Shift+Tab');
+  await expect(modal.getByRole('button', { name: 'Cancelar conferência', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(modal.getByRole('button', { name: 'Minimizar conferência', exact: true })).toBeFocused();
+  const insideViewport = async (locator: ReturnType<Page['getByRole']>) => {
+    const rect = await locator.boundingBox(); expect(rect).not.toBeNull();
+    expect(rect!.y).toBeGreaterThanOrEqual(0); expect(rect!.y + rect!.height).toBeLessThanOrEqual(700);
+    expect(rect!.x).toBeGreaterThanOrEqual(0); expect(rect!.x + rect!.width).toBeLessThanOrEqual(390);
+  };
+  await insideViewport(modal.getByRole('button', { name: 'Imprimir etiqueta', exact: true }));
+  await modal.getByRole('button', { name: 'Confirmar unidade 1', exact: true }).click();
+  await expect(modal).toContainText('1/30 unidades conferidas');
+  await modal.getByRole('button', { name: 'Confirmar unidade 30', exact: true }).scrollIntoViewIfNeeded();
+  await insideViewport(modal.getByRole('button', { name: 'Cancelar conferência', exact: true }));
+  await page.screenshot({ path: test.info().outputPath('conferencia-flutuante-mobile.png') });
+  await modal.getByRole('button', { name: 'Minimizar', exact: true }).click();
+  await expect(modal).toBeHidden();
+  await page.getByRole('button', { name: 'Retomar conferência', exact: true }).click();
+  await expect(modal).toBeVisible(); await expect(modal).toContainText('1/30 unidades conferidas');
+  const snapshot = await state(page, store);
+  expect(snapshot.sessions[0].status).toBe('checking'); expect(snapshot.sessions[0].confirmed).toHaveLength(1); expect(snapshot.jobCount).toBe(0);
+  await modal.getByRole('button', { name: 'Cancelar conferência', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect(modal).toBeHidden();
+  await expect(page.getByLabel('Código de rastreio ou número do pedido')).toBeFocused();
 });

@@ -22,6 +22,7 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
   const [stationId, setStationId] = React.useState(() => localStorage.getItem(storageKey + ':station') || '');
   const [printer, setPrinter] = React.useState(() => localStorage.getItem(storageKey + ':printer') || '');
   const [activeId, setActiveId] = React.useState(() => sessionStorage.getItem(storageKey + ':active') || '');
+  const [dialogOpen, setDialogOpen] = React.useState(Boolean(activeId));
   const [session, setSession] = React.useState<CheckoutSession>();
   const [code, setCode] = React.useState(''), [selectedLabel, setSelectedLabel] = React.useState('');
   const [error, setError] = React.useState(''), [message, setMessage] = React.useState('');
@@ -61,13 +62,13 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
   }, [api, session?.id, session?.status]);
   React.useEffect(() => { if (api && canManage) return api.pending(setPending, failure => setError(failure.message)); }, [api, canManage]);
   React.useEffect(() => { if (api) void api.settings().then(setSettings).catch(failure => setError(failure.message)); }, [api]);
-  React.useEffect(() => { if (!busy && !askPassword && !confirmation && !preview && session?.status !== 'printing' && session?.status !== 'uncertain') input.current?.focus(); }, [busy, askPassword, confirmation, preview, session?.status]);
+  React.useEffect(() => { if (!busy && !askPassword && !confirmation && !preview && !dialogOpen && session?.status !== 'printing' && session?.status !== 'uncertain') input.current?.focus(); }, [busy, askPassword, confirmation, preview, dialogOpen, session?.status]);
   React.useEffect(() => { localStorage.setItem(storageKey + ':station', stationId); localStorage.setItem(storageKey + ':printer', printer); }, [storageKey, stationId, printer]);
   function activate(value: CheckoutSession) {
-    setTab('checking'); setSession(value); latest.current = value; setActiveId(value.id); sessionStorage.setItem(storageKey + ':active', value.id); setSelectedLabel('');
+    setDialogOpen(true); setTab('checking'); setSession(value); latest.current = value; setActiveId(value.id); sessionStorage.setItem(storageKey + ':active', value.id); setSelectedLabel('');
   }
   function clear() {
-    setSession(undefined); latest.current = undefined; setActiveId(''); setCode(''); setError(''); setMessage(''); setSelectedLabel(''); sessionStorage.removeItem(storageKey + ':active');
+    setDialogOpen(false); setSession(undefined); latest.current = undefined; setActiveId(''); setCode(''); setError(''); setMessage(''); setSelectedLabel(''); sessionStorage.removeItem(storageKey + ':active');
     requestAnimationFrame(() => input.current?.focus());
   }
   async function run(action: () => Promise<void>) {
@@ -110,11 +111,16 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
     });
   }
   const allConfirmed = !session?.quantityReview?.length && Boolean(session?.units.length) && session.units.every(unit => session.confirmed.includes(unit.id));
+  const sessionActions = session && (<div className="flex flex-wrap gap-3">
+        {['checking', 'failed'].includes(session.status) && <><button className={primary} disabled={busy || !chosen || !online || Boolean(session.quantityReview?.length) || (!allConfirmed && !enabledGrant)} onClick={() => void run(() => send(session))}>{session.status === 'failed' ? 'Tentar imprimir novamente' : 'Imprimir etiqueta'}</button><button className={button} disabled={busy} onClick={() => setConfirmation({ title: 'Cancelar conferência?', message: 'Este pedido não será marcado como embalado.', action: async () => { await api!.cancel(session.id); clear(); } })}>Cancelar conferência</button></>}
+        {(['packed', 'cancelled'].includes(session.status) || (canManage && session.ownerId !== owner && session.status === 'failed')) && <button className={primary} disabled={busy} onClick={clear}>Próximo pedido</button>}
+        {session.status === 'packed' && <button className={button} disabled={busy || !chosen || !online} onClick={() => setConfirmation({ title: 'Reimprimir etiqueta?', message: 'O pedido já está embalado. Uma nova cópia será enviada à impressora e a contagem de embalados será preservada.', action: () => send(session, true) })}>Reimprimir etiqueta</button>}
+      </div>);
   return <section aria-label="Checkout de pedidos" className="space-y-5 text-white">
     <header><p className="text-sm font-semibold uppercase tracking-widest text-pink-300">Conferência e embalagem</p><h2 className="mt-1 text-2xl font-bold">Checkout de pedidos</h2><p className="mt-2 text-sm text-gray-400">Bipe o rastreio da planilha ou de uma etiqueta avulsa, confira cada unidade e envie a etiqueta para a impressora. O painel registra a embalagem após a confirmação do agente.</p></header>
     {!api && <p role="alert">O serviço de checkout não está disponível nesta sessão.</p>}
-    {error && <p role="alert" className="rounded-xl border border-red-400/40 bg-red-400/5 p-4 text-red-200">{error}</p>}
-    {message && <p role="status" className="text-pink-200">{message}</p>}
+    {!dialogOpen && error && <p role="alert" className="rounded-xl border border-red-400/40 bg-red-400/5 p-4 text-red-200">{error}</p>}
+    {!dialogOpen && message && <p role="status" className="text-pink-200">{message}</p>}
     <div className="grid gap-4 rounded-xl border border-gray-800 bg-[#151518] p-5 md:grid-cols-2">
       <label className="grid gap-2 text-sm">Estação de impressão<select aria-label="Estação de impressão" className={field} value={stationId} disabled={busy || bound} onChange={event => { setStationId(event.target.value); setPrinter(''); }}><option value="">Selecione a estação</option>{stations.filter(value => value.enabled || value.id === stationId).map(value => <option key={value.id} value={value.id}>{value.name}{!value.enabled ? ' · Revogada' : clock - value.lastSeenAt >= 45000 ? ' · Desconectada' : ''}</option>)}</select></label>
       <label className="grid gap-2 text-sm">Impressora de etiquetas<select aria-label="Impressora de etiquetas" className={field} value={printer} disabled={busy || bound} onChange={event => setPrinter(event.target.value)}><option value="">Selecione a impressora</option>{station?.printers.map(name => <option key={name}>{name}</option>)}</select></label>
@@ -127,6 +133,10 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
       </form>
       {canBypass && <label className="mt-5 flex cursor-pointer items-center gap-3 text-sm"><input type="checkbox" checked={Boolean(enabledGrant)} disabled={busy || !stationId || session?.status === 'printing'} onChange={event => { if (event.target.checked) { setSecret(''); setAskPassword(true); } else setGrant(undefined); }} />Pular conferência de itens <ShieldCheck size={16} />{enabledGrant && <span className="text-amber-200">Liberado por {Math.ceil((enabledGrant.expiresAt - clock) / 60000)} min</span>}</label>}
     </div>
+    {session && !dialogOpen && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-pink-400/30 p-4">
+      <div className="min-w-0"><strong className="block break-all">{session.reference}</strong><p className="text-sm text-gray-400">{session.status === 'printing' ? 'Impressão em andamento' : session.status === 'packed' ? 'Pedido embalado' : session.status === 'uncertain' ? 'Conferir impressão pendente' : `${session.confirmed.length}/${session.units.length} unidades conferidas`}</p></div>
+      <button className={primary} disabled={busy} onClick={() => setDialogOpen(true)}>Retomar conferência</button>
+    </div>}
     <nav aria-label="Etapas do checkout" className="flex flex-wrap gap-2">
       <button className={tab === 'checking' ? primary : button} aria-pressed={tab === 'checking'} onClick={() => setTab('checking')}>Conferência</button>
       <button className={tab === 'packed' ? primary : button} aria-pressed={tab === 'packed'} onClick={() => setTab('packed')}>Embalados</button>
@@ -135,8 +145,13 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
     <div hidden={tab !== 'checking'} className="space-y-5">
     {canManage && pending.length > 0 && <div className="rounded-xl border border-amber-400/40 p-4"><h3 className="font-semibold text-amber-200">Impressões que precisam de um responsável</h3><ul className="mt-3 space-y-2">{pending.map(value => <li key={value.id} className="flex flex-wrap items-center justify-between gap-3"><span>{value.reference} · {value.barcode}</span><button className={button} disabled={busy || Boolean(activeId && activeId !== value.id && !['packed', 'cancelled'].includes(session?.status || ''))} onClick={() => activate(value)}>Conferir impressão pendente</button></li>)}</ul></div>}
     {activeId && !session && <p role="status">Recuperando a conferência…</p>}
-    {session && <article className="space-y-4 rounded-xl border border-pink-400/30 bg-[#151518] p-5" aria-label="Pedido em conferência">
-      <header className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-xl font-bold">{session.reference}</h3><p className="break-all font-mono text-sm text-gray-400">{session.barcode}</p></div><strong className="text-pink-300">{session.confirmed.length}/{session.units.length} unidades conferidas</strong></header>
+    {session && dialogOpen && <EditorModal title="Conferência do pedido" wide initialFocus="dialog" closeLabel="Minimizar conferência" doneLabel="Minimizar" busy={busy}
+      footerText={error || `${session.confirmed.length}/${session.units.length} unidades conferidas · ${online ? 'Estação conectada' : 'Estação desconectada'}`}
+      footerActions={sessionActions} onClose={() => setDialogOpen(false)}>
+      {error && <p role="alert" className="mb-4 rounded-lg border border-red-400/40 p-3 text-red-200">{error}</p>}
+      {message && <p role="status" className="mb-4 text-sm text-pink-200">{message}</p>}
+      <article className="space-y-4 rounded-xl border border-pink-400/30 bg-[#151518] p-5" aria-label="Pedido em conferência">
+      <header className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-xl font-bold">{session.reference}</h3><p className="break-all font-mono text-sm text-gray-400">{session.barcode}</p></div></header>
       <p className="text-sm text-gray-400">{session.source === 'label' ? 'Etiqueta avulsa · conferência sem XLSX/CSV' : 'Pedido da planilha / lote'}</p>
       {Boolean(session.quantityReview?.length) && <form className="space-y-3 rounded-lg border border-amber-400/40 p-4" onSubmit={event => {
         event.preventDefault(); void run(async () => { await api!.quantities(session.id, session.quantityReview!.map(item => ({ id: item.id, quantity: Number(quantities[item.id]) }))); });
@@ -151,13 +166,9 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
       {session.status === 'printing' && <p role="status" className="rounded-lg border border-purple-400/40 p-4 text-purple-200">Aguardando o agente de impressão. Não envie outra cópia.</p>}
       {session.status === 'packed' && <p role="status" className="rounded-lg border border-emerald-400/40 p-4 text-emerald-200">Pedido embalado. Confira se a etiqueta saiu corretamente antes de colar na embalagem.</p>}
       {session.status === 'cancelled' && <p role="status">Conferência cancelada.</p>}
-      <div className="flex flex-wrap gap-3">
-        {['checking', 'failed'].includes(session.status) && <><button className={primary} disabled={busy || !chosen || !online || Boolean(session.quantityReview?.length) || (!allConfirmed && !enabledGrant)} onClick={() => void run(() => send(session))}>{session.status === 'failed' ? 'Tentar imprimir novamente' : 'Imprimir etiqueta'}</button><button className={button} disabled={busy} onClick={() => setConfirmation({ title: 'Cancelar conferência?', message: 'Este pedido não será marcado como embalado.', action: async () => { await api!.cancel(session.id); clear(); } })}>Cancelar conferência</button></>}
-        {(['packed', 'cancelled'].includes(session.status) || (canManage && session.ownerId !== owner && session.status === 'failed')) && <button className={primary} disabled={busy} onClick={clear}>Próximo pedido</button>}
-        {session.status === 'packed' && <button className={button} disabled={busy || !chosen || !online} onClick={() => setConfirmation({ title: 'Reimprimir etiqueta?', message: 'O pedido já está embalado. Uma nova cópia será enviada à impressora e a contagem de embalados será preservada.', action: () => send(session, true) })}>Reimprimir etiqueta</button>}
-      </div>
+
       {session.status === 'uncertain' && (canManage ? <div className="space-y-3 border-t border-gray-700 pt-4"><p className="text-sm text-amber-200">Responsável: confira a impressora, a embalagem e a fila do Windows. Antes de liberar outra tentativa, remova qualquer impressão pendente desta etiqueta.</p><label className="grid gap-2 text-sm">Registro da conferência física<input className={field} value={reason} onChange={event => setReason(event.target.value)} maxLength={500} /></label><div className="flex flex-wrap gap-3">{[true, false].map(printed => <button key={String(printed)} className={button} disabled={busy || reason.trim().length < 3} onClick={() => setConfirmation({ title: 'Confirmar conferência física?', message: printed ? 'Registrar que a etiqueta foi impressa e marcar o pedido como embalado?' : 'Registrar que não houve impressão e liberar uma nova tentativa?', action: () => api!.resolve(session.id, printed, reason) })}>{printed ? 'Etiqueta foi impressa' : 'Não foi impressa'}</button>)}</div></div> : <p className="text-amber-200">Peça a um responsável para conferir e liberar esta impressão.</p>)}
-    </article>}
+    </article></EditorModal>}
     </div>
     {canManage && <details className="space-y-4 rounded-xl border border-gray-800 p-5"><summary className="cursor-pointer font-semibold">Configurar checkout e estações</summary><p className="text-sm text-gray-400">Instale o agente uma vez no Windows da impressora. Configure o tamanho da etiqueta no driver e faça uma impressão de teste.</p>
       <button disabled={busy} onClick={() => void run(() => api!.downloadAgent())} className={button}>Baixar Agente GB para Windows</button>

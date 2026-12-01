@@ -21,7 +21,9 @@ export function mountE2EWorkshopCheckout(app: express.Express) {
       if (req.path === '/live') { res.setHeader('Content-Type', 'text/event-stream'); res.setHeader('Cache-Control', 'no-store'); res.flushHeaders(); listeners.add(res); publish(); req.on('close', () => listeners.delete(res)); return; }
       res.on('finish', publish);
       if (req.path === '/state') { res.json(snapshot()); return; }
-      if (req.path === '/seed') { res.json({ stationId: f.paired.stationId, barcode: checkoutBarcode, labelOnlyBarcode, legacyLabelBarcode }); return; }
+      if (req.path === '/seed') {
+        if (req.body.units === 30) (f.docs.get(`_staffLabelImports/${f.label.importId}/versions/${f.label.revision}/pages/2`)!.label as any).products[0].quantity = 30;
+        res.json({ stationId: f.paired.stationId, barcode: checkoutBarcode, labelOnlyBarcode, legacyLabelBarcode }); return; }
       if (req.path === '/mock-agent') {
         void (async () => {
           const claimToken = 'c'.repeat(64), id = f.paired.stationId;
