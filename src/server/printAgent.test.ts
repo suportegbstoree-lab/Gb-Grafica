@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { processTask, digest, printArguments, serverOrigin, windowsPrinters, client, verifyPdf, printFailureSummary } from '../../tools/print-agent/agent.mjs';
+import { processTask, digest, printArguments, serverOrigin, windowsPrinters, client, verifyPdf, printFailureSummary, validSpoolReceipt } from '../../tools/print-agent/agent.mjs';
+const spool = { version: 1, jobId: 123, pages: 1, printer: 'USB \"nome\" & $(não executar)', document: 'GB-' + 'a'.repeat(32), queueStatus: 0 };
 const bytes = Buffer.from('%PDF-1.7 teste'), job = { id: 'a'.repeat(32), printer: 'USB "nome" & $(não executar)', sha256: digest(bytes), bytes: bytes.length, state: 'claimed' };
 function fixture() {
   const calls: string[] = [], journal: any[] = [], state = { claimToken: 'b'.repeat(64), phase: 'new' } as any;
   const deps = {
     api: async (action: string, _body?: any, _pdf?: boolean): Promise<any> => { calls.push(action); return action === 'next' ? { job } : action === 'file' ? bytes : { ok: true }; },
-    save: async value => { journal.push(structuredClone(value)); }, preflight: async () => '/tmp/etiqueta.pdf', storePdf: async () => {}, print: async () => { calls.push('OS print'); },
+    save: async value => { journal.push(structuredClone(value)); }, preflight: async () => '/tmp/etiqueta.pdf', storePdf: async () => {}, print: async () => { calls.push('OS print'); return spool; },
   };
   return { state, deps, calls, journal };
 }
@@ -83,7 +84,17 @@ test('falhas exibem etapa e causa sem mudar os recibos nem repetir uma impressã
 test('progresso distingue tarefa recebida de aceite do Windows e não registra conteúdo do pedido', async () => {
   const f = fixture(), messages: string[] = [];
   await processTask(f.state, { ...f.deps, status: message => { messages.push(message); } });
-  assert.deepEqual(messages, ['Tarefa recebida aaaaaaaa. Conferindo impressora e PDF.', 'PDF validado.', 'Enviando etiqueta ao Windows...', 'Arquivo entregue ao Windows. Confirmando recibo no site...', 'Recibo confirmado: aceite do Windows']);
-  assert.ok(!messages.join(' ').includes(job.printer));
+  assert.deepEqual(messages, ['Tarefa recebida aaaaaaaa. Conferindo impressora e PDF.', 'PDF validado.', 'Enviando etiqueta ao Windows...', 'Spooler Windows confirmou tarefa 123 em ' + job.printer + '. Confirmando recibo no site...', 'Recibo confirmado: tarefa confirmada no spooler Windows']);
+  assert.ok(messages.join(' ').includes(job.printer)); assert.ok(!messages.join(' ').includes(job.sha256));
   const next = fixture(); await processTask(next.state, { ...next.deps, status: () => { throw new Error('Log indisponivel'); } }); assert.equal(next.state.phase, 'acked');
+});
+
+test('processo encerrado com sucesso sem recibo da fila permanece incerto e nunca confirma aceite', async () => {
+  const f = fixture(), outcomes: string[] = [];
+  const api = f.deps.api;
+  await processTask(f.state, { ...f.deps, api: async (action, input, pdf) => { if (action === 'finish') outcomes.push(input.outcome); return api(action, input, pdf); }, print: async () => ({ stdout: '', stderr: '' }) });
+  assert.deepEqual(outcomes, ['uncertain']); assert.ok(f.journal.some(row => row.phase === 'uncertain')); assert.ok(!f.journal.some(row => row.phase === 'submitted'));
+  const legacy = fixture(); legacy.state.phase = 'submitted'; legacy.state.id = job.id; legacy.state.sha256 = job.sha256;
+  await processTask(legacy.state, { api: async (action, input) => { assert.equal(action, 'finish'); assert.equal(input.outcome, 'uncertain'); return {}; }, save: async () => {} });
+  for (const patch of [{ jobId: 0 }, { printer: 'Outra' }, { document: 'GB-outra-tarefa' }, { pages: 2 }, { queueStatus: 0x20 }]) assert.equal(validSpoolReceipt({ ...spool, ...patch }, job), false);
 });

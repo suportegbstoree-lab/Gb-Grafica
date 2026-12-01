@@ -1,3 +1,4 @@
+import { testSpoolReceipt } from '../../test/helpers/workshopCheckoutFixture';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -11,7 +12,7 @@ const source = (f: Awaited<ReturnType<typeof checkoutFixture>>, code: string) =>
 async function printed(f: Awaited<ReturnType<typeof checkoutFixture>>, jobId: string) {
   await f.service.next(f.paired.stationId, { claimToken });
   await f.service.start(f.paired.stationId, { id: jobId, claimToken });
-  await f.service.finish(f.paired.stationId, { id: jobId, claimToken, outcome: 'accepted' });
+  await f.service.finish(f.paired.stationId, { id: jobId, claimToken, outcome: 'accepted', spool: testSpoolReceipt(jobId) });
 }
 test('etiqueta sem planilha confere cada unidade, embala no painel após o recibo e não inventa design ou prazo', async () => {
   const f = await checkoutFixture(), requestId = randomUUID(), session = await scan(f, labelOnlyBarcode, requestId);

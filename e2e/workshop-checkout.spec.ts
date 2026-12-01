@@ -177,3 +177,14 @@ test('conferência flutuante mantém ações no viewport com muitos itens e pode
   await expect(modal).toBeHidden();
   await expect(page.getByLabel('Código de rastreio ou número do pedido')).toBeFocused();
 });
+
+test('agente sem recibo da fila Windows não marca embalado mesmo retornando sucesso', async ({ page }) => {
+  const store = randomUUID(), seed = await start(page, store); await scan(page, seed.barcode);
+  for (const n of [1, 2]) await page.getByRole('button', { name: 'Confirmar unidade ' + n, exact: true }).click();
+  await expect.poll(async () => (await state(page, store)).jobCount).toBe(1);
+  await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: { outcome: 'accepted', withoutSpool: true } });
+  await expect(page.getByText('Impressões que precisam de um responsável', { exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Conferência do pedido' })).toContainText('fila do Windows');
+  expect((await state(page, store)).orders[0].packedDay).toBeNull();
+  await expect(page.getByRole('button', { name: 'Tentar imprimir novamente', exact: true })).toBeHidden();
+});

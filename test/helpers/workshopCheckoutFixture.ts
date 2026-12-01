@@ -33,3 +33,5 @@ export async function checkoutFixture() {
   async function queued() { const value = await verified(); const requestId = randomUUID(); const job = await service.print(checkoutActor, { id: value.id, requestId, label }); return { value, requestId, ...job }; }
   return { ...memory, deps, service, label, pagePath, paired, pair, scan, current, order, verified, queued, advance: (ms: number) => { clock += ms; }, get downloads() { return downloads; } };
 }
+
+export const testSpoolReceipt = (id: string, printer = 'Térmica USB') => ({ version: 1, jobId: 123, printer, document: 'GB-' + id, pages: 1, queueStatus: 0 });

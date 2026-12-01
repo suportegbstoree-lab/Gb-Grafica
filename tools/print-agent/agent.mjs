@@ -8,7 +8,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline/promises';
 const execute = promisify(execFile), MAX_PDF = 50 * 1024 * 1024;
-export const AGENT_VERSION = '2026.12.01.2';
+export const AGENT_VERSION = '2026.12.01.3';
 export const digest = value => createHash('sha256').update(value).digest('hex');
 export function serverOrigin(value, development = false) {
   const url = new URL(value);
@@ -27,17 +27,33 @@ export async function windowsPrinters(run = execute) {
   const data = stdout.trim() ? JSON.parse(stdout.replace(/^\uFEFF/, '')) : [];
   return (Array.isArray(data) ? data : [data]).filter(value => typeof value === 'string' && value && value.length <= 200 && !/[\x00-\x1f]/.test(value));
 }
-export async function windowsPaper(printer, run = execute) {
-  if (typeof printer !== 'string' || !printer || /[\x00-\x1f]/.test(printer)) throw new Error('Impressora inválida.');
-  const script = '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Drawing; $settings = New-Object System.Drawing.Printing.PrinterSettings; $settings.PrinterName = $env:GB_PRINT_PRINTER; if (!$settings.IsValid) { throw "Impressora indisponivel" }; $page = $settings.DefaultPageSettings; @{ width = $page.PaperSize.Width; height = $page.PaperSize.Height; landscape = $page.Landscape } | ConvertTo-Json -Compress';
-  const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-    env: { ...process.env, GB_PRINT_PRINTER: printer }, windowsHide: true, timeout: 15000, maxBuffer: 4096,
+const spoolScript = path.join(path.dirname(fileURLToPath(import.meta.url)), 'windows-spool.ps1');
+function validPrinter(printer) { if (typeof printer !== 'string' || !printer || printer.length > 200 || /[\x00-\x1f]/.test(printer)) throw new Error('Impressora invalida.'); }
+export function validatePrinterProfile(profile) {
+  if (!profile || !['width', 'height', 'dpiX', 'dpiY', 'offsetX', 'offsetY'].every(key => Number.isSafeInteger(profile[key])) ||
+    profile.width < 1 || profile.height < 1 || Math.max(profile.width, profile.height) > 32767 || profile.width * profile.height > 64000000 ||
+    Math.min(profile.dpiX, profile.dpiY) < 50 || Math.max(profile.dpiX, profile.dpiY) > 2400 || profile.offsetX < 0 || profile.offsetY < 0 || profile.offsetX >= profile.width || profile.offsetY >= profile.height)
+    throw new Error('Papel ou resolucao invalidos no driver da impressora.');
+  return profile;
+}
+async function windowsBridge(mode, printer, extra = {}, run = execute) {
+  validPrinter(printer);
+  const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', spoolScript, '-Mode', mode], {
+    env: { ...process.env, GB_PRINT_PRINTER: printer, ...extra }, windowsHide: true, timeout: mode === 'print' ? 60000 : 20000, maxBuffer: 1024 * 1024,
   });
-  const paper = JSON.parse(stdout.replace(/^\uFEFF/, '').trim());
-  if (!Number.isSafeInteger(paper.width) || !Number.isSafeInteger(paper.height) || paper.width < 1 || paper.height < 1 || Math.max(paper.width, paper.height) > 20000 || typeof paper.landscape !== 'boolean')
-    throw new Error('Configure o tamanho real da etiqueta nas preferencias da impressora no Windows.');
-  // Windows reports hundredths of an inch. Ghostscript uses PDF points (72/inch).
-  return { width: (paper.landscape ? paper.height : paper.width) * .72, height: (paper.landscape ? paper.width : paper.height) * .72 };
+  return JSON.parse(stdout.replace(/^\uFEFF/, '').trim());
+}
+export async function windowsPrinterProfile(printer, run = execute) { return validatePrinterProfile(await windowsBridge('profile', printer, {}, run)); }
+export function validSpoolReceipt(value, job) {
+  return Boolean(value && value.version === 1 && Number.isSafeInteger(value.jobId) && value.jobId > 0 && value.jobId <= 2147483647 &&
+    value.printer === job.printer && value.document === 'GB-' + job.id && value.pages === 1 && Number.isSafeInteger(value.queueStatus) && value.queueStatus >= 0 && value.queueStatus <= 0xffffffff && !(value.queueStatus & 0xf67));
+}
+export async function windowsSubmitMono(printer, bitmap, job, profile, run = execute) {
+  if (!path.isAbsolute(bitmap) || !/^[a-f0-9]{32}$/.test(job.id) || job.printer !== printer) throw new Error('Tarefa ou bitmap invalidos.');
+  validatePrinterProfile(profile);
+  const receipt = await windowsBridge('print', printer, { GB_PRINT_BITMAP: bitmap, GB_PRINT_DOCUMENT: 'GB-' + job.id, GB_PRINT_PROFILE: JSON.stringify(profile) }, run);
+  if (!validSpoolReceipt(receipt, job)) throw new Error('O Windows nao confirmou uma tarefa valida para esta impressora. Confira a fila antes de repetir.');
+  return receipt;
 }
 export async function sumatraPath(configured) {
   for (const candidate of [configured, process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'SumatraPDF', 'SumatraPDF.exe'), process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'SumatraPDF', 'SumatraPDF.exe'), process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'SumatraPDF', 'SumatraPDF.exe')].filter(Boolean)) {
@@ -50,15 +66,38 @@ export function printArguments(printer, file) {
   // Explicit single copy, regardless of defaults embedded in the PDF. Never use a shell.
   return ['-print-to', printer, '-print-settings', 'fit,simplex,monochrome,1x', '-silent', file];
 }
-// Hard threshold per page: near-white stays white and dark ink stays solid black.
-// No grayscale is left for the Windows driver to turn into background dot patterns.
-export const THERMAL_PAGE_SETUP = '<< /BitsPerPixel 1 /NumCopies 1 /Duplex false /BeginPage { pop { 0.5 ge { 1 } { 0 } ifelse } settransfer } >> setpagedevice';
-export function thermalPrintArguments(printer, file, paper) {
-  if (typeof printer !== 'string' || !printer || /[\x00-\x1f]/.test(printer) || !path.isAbsolute(file)) throw new Error('Impressora ou arquivo inválido.');
-  if (!paper || !Number.isFinite(paper.width) || !Number.isFinite(paper.height) || paper.width <= 0 || paper.height <= 0 || Math.max(paper.width, paper.height) > 14400) throw new Error('Tamanho da etiqueta inválido.');
-  return ['-q', '-dSAFER', '-dBATCH', '-dNOPAUSE', '-dNoCancel', '-sDEVICE=mswinpr2',
-    '-sOutputFile=%printer%' + printer, '-dDEVICEWIDTHPOINTS=' + paper.width, '-dDEVICEHEIGHTPOINTS=' + paper.height, '-dFIXEDMEDIA', '-dPDFFitPage', '-dTextAlphaBits=1', '-dGraphicsAlphaBits=1',
-    '-c', THERMAL_PAGE_SETUP, '-f', file];
+// Rendering never opens a printer. Submission is a separate native Windows operation.
+export const THERMAL_PAGE_SETUP = '<< /BeginPage { pop { 0.5 ge { 1 } { 0 } ifelse } settransfer } >> setpagedevice';
+export function monoRenderArguments(file, output, profile) {
+  validatePrinterProfile(profile);
+  if (!path.isAbsolute(file) || !path.isAbsolute(output) || !output.endsWith('page-%03d.bmp')) throw new Error('Arquivo de renderizacao invalido.');
+  return ['-q', '-dSAFER', '-dBATCH', '-dNOPAUSE', '-sDEVICE=bmpmono', '-r' + profile.dpiX + 'x' + profile.dpiY,
+    '-g' + profile.width + 'x' + profile.height, '-dFIXEDMEDIA', '-dPDFFitPage', '-dFirstPage=1', '-dLastPage=2',
+    '-dTextAlphaBits=1', '-dGraphicsAlphaBits=1', '-sOutputFile=' + output, '-c', THERMAL_PAGE_SETUP, '-f', file];
+}
+export function verifyMonoBitmap(bytes, profile) {
+  validatePrinterProfile(profile);
+  if (!Buffer.isBuffer(bytes) || bytes.length < 62 || bytes.length > MAX_PDF || bytes.toString('ascii', 0, 2) !== 'BM' ||
+    bytes.readUInt32LE(2) !== bytes.length || bytes.readUInt32LE(10) !== 62 || bytes.readUInt32LE(14) !== 40 || bytes.readUInt16LE(26) !== 1 || bytes.readUInt16LE(28) !== 1 || bytes.readUInt32LE(30) !== 0)
+    throw new Error('O renderizador nao produziu um BMP monocromatico valido.');
+  const width = bytes.readInt32LE(18), signedHeight = bytes.readInt32LE(22), height = Math.abs(signedHeight), stride = Math.ceil(width / 32) * 4;
+  if (width !== profile.width || height !== profile.height || stride * height + 62 !== bytes.length) throw new Error('As dimensoes do bitmap nao correspondem ao papel da impressora.');
+  const first = [...bytes.subarray(54, 57)], second = [...bytes.subarray(58, 61)];
+  const black = first.every(value => value === 0) && second.every(value => value === 255) ? 0 : first.every(value => value === 255) && second.every(value => value === 0) ? 1 : -1;
+  if (black < 0) throw new Error('O bitmap deve conter somente preto e branco.');
+  let ink = false;
+  for (let y = 0; y < height && !ink; y++) for (let x = 0; x < width; x++) {
+    if (((bytes[62 + y * stride + (x >> 3)] >> (7 - (x % 8))) & 1) === black) { ink = true; break; }
+  }
+  if (!ink) throw new Error('A etiqueta renderizada ficou em branco. Nenhum trabalho foi enviado a impressora.');
+  return { width, height, black, stride, blackAt(x, y) { const row = signedHeight > 0 ? height - 1 - y : y; return ((bytes[62 + row * stride + (x >> 3)] >> (7 - (x % 8))) & 1) === black; } };
+}
+export async function renderMonoLabel(executable, file, directory, profile, run = execute) {
+  await rm(directory, { force: true, recursive: true }); await mkdir(directory, { recursive: true, mode: 0o700 });
+  await run(executable, monoRenderArguments(file, path.join(directory, 'page-%03d.bmp'), profile), { windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 });
+  const files = await readdir(directory);
+  if (files.length !== 1 || files[0] !== 'page-001.bmp') throw new Error('A etiqueta precisa produzir exatamente uma pagina antes de imprimir.');
+  const result = path.join(directory, files[0]); verifyMonoBitmap(await readFile(result), profile); return result;
 }
 export function supportedGhostscriptVersion(value) {
   const match = /^(\d+)\.(\d+)(?:\.(\d+))?\s*$/.exec(String(value).trim());
@@ -85,7 +124,7 @@ export async function ghostscriptPath(configured, io = { access, readdir, execut
 export async function printEngine(config) {
   if (config.printEngine === 'sumatra') return { executable: await sumatraPath(config.sumatra), args: (printer, file, _paper) => printArguments(printer, file), thermal: false, name: 'Sumatra (compatibilidade)' };
   if (config.printEngine !== undefined && config.printEngine !== 'thermal') throw new Error('Modo de impressão inválido. Use thermal ou sumatra no config.json.');
-  return { executable: await ghostscriptPath(config.ghostscript), args: thermalPrintArguments, thermal: true, name: 'Térmica P&B de 1 bit' };
+  return { executable: await ghostscriptPath(config.ghostscript), args: monoRenderArguments, thermal: true, name: 'Termica P&B de 1 bit + spooler Windows' };
 }
 export function client(config, fetcher = fetch) {
   const origin = serverOrigin(config.server, config.development === true);
@@ -127,7 +166,12 @@ async function reportPrintFailure(deps, stage, error) {
 /** All external operations are injectable, including the durable journal, for crash tests. */
 export async function processTask(state, deps) {
   const save = async patch => { Object.assign(state, patch); await deps.save(state); };
-  const reply = async outcome => { await deps.api('finish', { id: state.id, claimToken: state.claimToken, outcome, receipt: state.id + ':' + state.sha256 }); await save({ phase: 'acked' }); await deps.clean?.(); await reportPrintStatus(deps, 'Recibo confirmado: ' + ({ accepted: 'aceite do Windows', failed: 'falha antes da impressao', uncertain: 'impressao incerta' }[outcome] || outcome)); return 'done'; };
+  const reply = async requested => {
+    const outcome = requested === 'accepted' && !validSpoolReceipt(state.spool, { id: state.id, printer: state.printer }) ? 'uncertain' : requested;
+    const answer = await deps.api('finish', { id: state.id, claimToken: state.claimToken, outcome, receipt: state.id + ':' + state.sha256, ...(outcome === 'accepted' ? { spool: state.spool } : {}) });
+    await save({ phase: 'acked' }); await deps.clean?.();
+    await reportPrintStatus(deps, 'Recibo confirmado: ' + ({ accepted: 'tarefa confirmada no spooler Windows', failed: 'falha antes da impressao', uncertain: 'impressao incerta' }[answer?.outcome ?? outcome] || answer?.outcome || outcome)); return 'done';
+  };
   if (state.phase === 'submitted') return reply('accepted');
   if (['submitting', 'uncertain'].includes(state.phase)) { await save({ phase: 'uncertain' }); return reply('uncertain'); }
   if (state.phase === 'failed') return reply('failed');
@@ -137,7 +181,7 @@ export async function processTask(state, deps) {
   const job = answer.job;
   if (!/^[a-f0-9]{32}$/.test(job.id)) throw new Error('Tarefa inválida.');
   if (state.id && state.id !== job.id) await save({ phase: 'new' });
-  await save({ id: job.id, sha256: job.sha256 });
+  await save({ id: job.id, sha256: job.sha256, printer: job.printer });
   if (job.state === 'uncertain' || (job.state === 'printing' && !['authorizing', 'downloaded'].includes(state.phase))) {
     await save({ phase: 'uncertain' }); return reply('uncertain');
   }
@@ -158,9 +202,10 @@ export async function processTask(state, deps) {
   await deps.api('start', { id: job.id, claimToken: state.claimToken });
   await save({ phase: 'submitting' });
   await reportPrintStatus(deps, 'Enviando etiqueta ao Windows...');
-  try { await deps.print(job.printer, file); }
+  let spool;
+  try { spool = await deps.print(job.printer, file, job); if (!validSpoolReceipt(spool, job)) throw new Error('O renderizador terminou sem confirmar uma tarefa no spooler Windows. O pedido permanece sem embalar.'); }
   catch (error) { await reportPrintFailure(deps, 'Envio ao Windows', error); await save({ phase: 'uncertain' }); return reply('uncertain'); }
-  await save({ phase: 'submitted' }); await reportPrintStatus(deps, 'Arquivo entregue ao Windows. Confirmando recibo no site...'); return reply('accepted');
+  await save({ phase: 'submitted', spool }); await reportPrintStatus(deps, 'Spooler Windows confirmou tarefa ' + spool.jobId + ' em ' + spool.printer + '. Confirmando recibo no site...'); return reply('accepted');
 }
 async function readJson(file) { try { return JSON.parse(await readFile(file, 'utf8')); } catch (error) { if (error.code === 'ENOENT') return undefined; throw error; } }
 async function lock(directory) {
@@ -201,7 +246,8 @@ async function main() {
   try {
     if (process.argv.includes('--setup') || !await readJson(path.join(directory, 'config.json'))) await setup(directory);
     const config = await readJson(path.join(directory, 'config.json')), api = client(config);
-    const journal = path.join(directory, 'journal.json'), pdf = path.join(directory, 'label.pdf');
+    const journal = path.join(directory, 'journal.json'), pdf = path.join(directory, 'label.pdf'), raster = path.join(directory, 'raster');
+    const clean = async () => { await rm(pdf, { force: true }); await rm(raster, { force: true, recursive: true }); };
     let state = await readJson(journal), printerList = [], executable, lastHeartbeat = 0, busyHeartbeat = false;
     const heartbeat = async () => {
       if (busyHeartbeat) return; busyHeartbeat = true;
@@ -220,7 +266,7 @@ async function main() {
     for (;;) {
       try {
         if (!state || state.phase === 'acked') { state = { claimToken: randomBytes(32).toString('hex'), phase: 'new' }; await atomicJson(journal, state); }
-        let paper;
+        let profile, bitmap;
         const result = await processTask(state, {
           api, save: value => atomicJson(journal, value),
           report: (stage, message) => console.error('Falha de impressao [' + stage + ']: ' + message),
@@ -228,16 +274,17 @@ async function main() {
           preflight: async printer => {
             if (!printerList.includes(printer)) { await heartbeat(); if (!printerList.includes(printer)) throw new Error('Impressora não instalada.'); }
             await access(executable);
-            if (engine.thermal) paper = await windowsPaper(printer);
+            console.log('Impressora selecionada: ' + printer);
+            if (engine.thermal) { profile = await windowsPrinterProfile(printer); console.log('Papel: ' + profile.width + 'x' + profile.height + ' pixels; ' + profile.dpiX + 'x' + profile.dpiY + ' DPI.'); }
             return pdf;
           },
-          storePdf: async (file, bytes) => { const handle = await open(file, 'w', 0o600); try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); } },
-          print: (printer, file) => execute(executable, engine.args(printer, file, paper), { windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 }),
-          clean: () => rm(pdf, { force: true }),
+          storePdf: async (file, bytes) => { const handle = await open(file, 'w', 0o600); try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); } if (engine.thermal) bitmap = await renderMonoLabel(executable, file, raster, profile); },
+          print: async (printer, file, job) => { if (engine.thermal) return windowsSubmitMono(printer, bitmap, job, profile); await execute(executable, engine.args(printer, file), { windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 }); },
+          clean,
         });
         if (result === 'idle' && state.id) {
           // A manager may have resolved the previous task while this agent was disconnected.
-          await atomicJson(journal, { ...state, phase: 'acked' }); state.phase = 'acked'; await rm(pdf, { force: true });
+          await atomicJson(journal, { ...state, phase: 'acked' }); state.phase = 'acked'; await clean();
         }
         if (Date.now() - lastHeartbeat > 45000) console.log('Aguardando conexão com a loja…');
       } catch (error) {
@@ -246,7 +293,7 @@ async function main() {
         // Explicit manager resolution makes the old receipt obsolete; never reprint it.
         if (error.status === 409 && ['submitted', 'failed', 'uncertain', 'submitting'].includes(state?.phase)) {
           const current = await api('next', { claimToken: state.claimToken }).catch(() => ({ blocked: true }));
-          if (!current.blocked && !current.job) { state.phase = 'acked'; await atomicJson(journal, state); await rm(pdf, { force: true }); }
+          if (!current.blocked && !current.job) { state.phase = 'acked'; await atomicJson(journal, state); await clean(); }
         }
       }
       await new Promise(resolve => setTimeout(resolve, 1500));

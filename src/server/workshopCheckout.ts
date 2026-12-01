@@ -1,3 +1,4 @@
+import { windowsSpoolReceipt } from '../lib/workshopPrintReceipt.js';
 import express from 'express';
 import { WORKSHOP_PRINT_AGENT_PACKAGE } from './workshopPrintAgentPackage.js';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
@@ -485,20 +486,21 @@ export function workshopCheckoutService(deps: Dependencies) {
   async function finish(id: string, input: any) {
     if (!['accepted', 'failed', 'uncertain'].includes(input.outcome) || (input.receipt !== undefined && (typeof input.receipt !== 'string' || input.receipt.length > 200))) fail('Resultado de impressão inválido.');
     const previous = await ownedJob(id, input), refs = labelRefs(previous.label);
-    await db().runTransaction(async tx => {
+    return db().runTransaction(async tx => {
       const [doc, device, sessionDoc, orderDoc, parent, page, locked] = await Promise.all([
         tx.get(jobRef(input.id)), tx.get(stationRef(id)), tx.get(sessionRef(previous.sessionId)), tx.get(orderRef(previous.orderId)), tx.get(refs.parent), tx.get(refs.page), tx.get(lockRef(previous.orderId)),
       ]);
       const job = doc.data(), value = sessionDoc.data() as CheckoutSession, order = orderDoc.data() as ProductionOrder;
       if (!device.data()?.enabled || job?.claimDigest !== hash(input.claimToken)) fail('Tarefa não autorizada.', 403);
-      if (['accepted', 'failed', 'cancelled'].includes(job.state)) return;
+      if (['accepted', 'failed', 'cancelled'].includes(job.state)) return { outcome: job.state };
       if (!['claimed', 'printing', 'uncertain'].includes(job.state)) fail('Esta tarefa já foi resolvida. Não imprima novamente.', 409);
       if (input.outcome === 'accepted' && !job.startedAt) fail('A impressão não foi iniciada pelo agente.', 409);
       const valid = parent.data()?.state === 'ready' && parent.data()?.revision === job.label.revision && page.data()?.state === 'ready' && !page.data()?.excluded &&
         page.data()?.label?.tracking?.barcode === job.barcode && trackedOrder(order) && !order.cancelled && sourceMatches(order, page.data()) && fingerprint(order) === (value as any).fingerprint;
-      const outcome = input.outcome === 'accepted' && !valid ? 'uncertain' : input.outcome;
-      const error = outcome === 'failed' ? 'A etiqueta não foi enviada à impressora. Confira o agente e tente novamente.' : outcome === 'uncertain' ? 'Confira fisicamente a impressão antes de tentar novamente. O pedido não foi marcado como embalado.' : '';
-      tx.update(jobRef(input.id), { state: outcome, error, finishedAt: now(), ...(input.receipt ? { receipt: input.receipt } : {}) });
+      const spool = windowsSpoolReceipt(input.spool, { id: input.id, printer: job.printer });
+      const outcome = input.outcome === 'accepted' && (!valid || !spool) ? 'uncertain' : input.outcome;
+      const error = input.outcome === 'accepted' && !spool ? 'O agente nao confirmou uma tarefa na fila do Windows. Atualize o agente e confira fisicamente a impressao. O pedido nao foi marcado como embalado.' : outcome === 'failed' ? 'A etiqueta não foi enviada à impressora. Confira o agente e tente novamente.' : outcome === 'uncertain' ? 'Confira fisicamente a impressão antes de tentar novamente. O pedido não foi marcado como embalado.' : '';
+      tx.update(jobRef(input.id), { state: outcome, error, finishedAt: now(), ...(input.receipt ? { receipt: input.receipt } : {}), ...(spool ? { spool } : {}) });
       tx.update(sessionRef(job.sessionId), { status: outcome === 'accepted' ? 'packed' : outcome, ...(outcome === 'accepted' ? { previouslyPacked: true } : {}), error, expiresAt: now() + SESSION_TTL, updatedAt: now(), version: value.version + 1 });
       if (outcome === 'accepted') {
         tx.update(orderRef(job.orderId), packedUpdate(order, input.id, job.ownerId, now()));
@@ -506,6 +508,7 @@ export function workshopCheckoutService(deps: Dependencies) {
       } else if (outcome === 'failed' && locked.data()?.sessionId === job.sessionId) tx.update(lockRef(job.orderId), { jobId: null, expiresAt: now() + SESSION_TTL });
       if (outcome !== 'uncertain' && device.data()?.activeJobId === input.id) tx.update(stationRef(id), { activeJobId: null });
       audit(tx, 'print.' + outcome, job.ownerId, job.sessionId, { jobId: input.id, stationId: id });
+      return { outcome };
     });
   }
   return { settings, password, bypass, pair, revoke, scan, preview, quantities, confirm, print, refresh, cancel, resolve, pairAgent, authenticate, heartbeat, next, file, start, finish };

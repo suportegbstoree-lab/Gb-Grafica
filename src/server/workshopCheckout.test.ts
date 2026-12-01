@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { createServer } from 'node:http';
-import { checkoutFixture, checkoutActor as actor } from '../../test/helpers/workshopCheckoutFixture';
+import { checkoutFixture, checkoutActor as actor, testSpoolReceipt } from '../../test/helpers/workshopCheckoutFixture';
 import { workshopCheckoutRouter, workshopPrintAgentRouter } from './workshopCheckout';
 const claimToken = 'c'.repeat(64);
 
@@ -32,7 +32,7 @@ test('aceite do agente atualiza embalados uma vez, preserva envio e reimpressão
   const f = await checkoutFixture(), task = await f.queued(), id = f.paired.stationId;
   const next = await f.service.next(id, { claimToken }); assert.equal(next.job?.id, task.jobId);
   assert.equal((await f.service.next(id, { claimToken: 'd'.repeat(64) })).blocked, true);
-  const input = { id: task.jobId, claimToken, outcome: 'accepted' };
+  const input = { id: task.jobId, claimToken, outcome: 'accepted', spool: testSpoolReceipt(task.jobId) };
   await assert.rejects(() => f.service.finish(id, input), /não foi iniciada/);
   const source = await f.service.file(id, input); assert.equal(new URL(source.url).hostname, 'storage.googleapis.com'); assert.equal(new URL(source.url).searchParams.get('generation'), '123');
   await f.service.start(id, input); await f.service.finish(id, input);
@@ -43,7 +43,7 @@ test('aceite do agente atualiza embalados uma vez, preserva envio e reimpressão
   f.advance(86400000); await f.service.heartbeat(id, { printers: ['Térmica USB'] });
   const reprint = await f.service.print(actor, { id: task.value.id, requestId: randomUUID(), label: f.label, reprint: true });
   await f.service.next(id, { claimToken }); await f.service.start(id, { id: reprint.jobId, claimToken });
-  await f.service.finish(id, { id: reprint.jobId, claimToken, outcome: 'accepted' });
+  await f.service.finish(id, { id: reprint.jobId, claimToken, outcome: 'accepted', spool: testSpoolReceipt(reprint.jobId) });
   assert.equal(f.order().packedDay, packedDay); assert.equal(f.order().shippedDay, null);
 });
 
@@ -148,7 +148,7 @@ test('responsável libera a estação após cancelar um pedido que tinha impress
   await f.service.resolve(actor, { id: task.value.id, printed: false, reason: 'Conferi: não saiu, pedido cancelado' });
   assert.equal(f.current(task.value.id).status, 'cancelled'); assert.equal(f.order().packedDay, null);
   assert.equal(f.docs.get('_workshopPrintStations/' + id)!.activeJobId, null);
-  await f.service.finish(id, { id: task.jobId, claimToken, outcome: 'accepted' });
+  await f.service.finish(id, { id: task.jobId, claimToken, outcome: 'accepted', spool: testSpoolReceipt(task.jobId) });
   assert.equal(f.order().packedDay, null, 'Recibo antigo não desfaz resolução humana nem reembala cancelado');
 });
 
@@ -166,20 +166,33 @@ test('agente completa o protocolo HTTP real e somente o recibo posterior à impr
   const api = client({ server: base, development: true, token: f.paired.token }, realFetch);
   let prints = 0; const journal = { claimToken, phase: 'new' } as any;
   try {
-    await processTask(journal, { api, save: async () => {}, preflight: async () => '/tmp/label.pdf', storePdf: async () => {}, print: async () => { assert.equal(f.order().packedDay, null); prints++; } });
+    await processTask(journal, { api, save: async () => {}, preflight: async () => '/tmp/label.pdf', storePdf: async () => {}, print: async (_printer, _file, job) => { assert.equal(f.order().packedDay, null); prints++; return testSpoolReceipt(job.id, job.printer); } });
     assert.equal(prints, 1); assert.equal(journal.phase, 'acked'); assert.equal(f.current(task.value.id).status, 'packed'); assert.ok(f.order().packedDay); assert.equal(f.order().shippedDay, null);
     await processTask(journal, { api }); assert.equal(prints, 1);
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
-test('pacote autenticado contém somente os quatro arquivos públicos do agente e corresponde às fontes revisadas', async () => {
+test('pacote autenticado contém somente os cinco arquivos públicos do agente e corresponde às fontes revisadas', async () => {
   const { WORKSHOP_PRINT_AGENT_PACKAGE } = await import('./workshopPrintAgentPackage');
   const { unzipSync } = await import('fflate'); const { readFileSync } = await import('node:fs');
   const contents = unzipSync(Buffer.from(WORKSHOP_PRINT_AGENT_PACKAGE, 'base64'));
-  assert.deepEqual(Object.keys(contents).sort(), ['Instalar.cmd', 'Instalar.ps1', 'LEIA-ME.md', 'agent.mjs'].sort());
+  assert.deepEqual(Object.keys(contents).sort(), ['Instalar.cmd', 'Instalar.ps1', 'LEIA-ME.md', 'agent.mjs', 'windows-spool.ps1'].sort());
   for (const [name, data] of Object.entries(contents)) {
     let expected = readFileSync(new URL('../../tools/print-agent/' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     if (/\.(ps1|cmd)$/.test(name)) expected = expected.replace(/\n/g, '\r\n');
     assert.equal(Buffer.from(data).toString(), expected);
+  }
+});
+
+test('aceite antigo ou com recibo de outra tarefa/impressora não embala e permite somente resolução explícita', async () => {
+  for (const patch of [undefined, { jobId: 0 }, { document: 'GB-' + 'f'.repeat(32) }, { printer: 'Outra impressora' }, { pages: 2 }, { queueStatus: 0x40 }]) {
+    const f = await checkoutFixture(), task = await f.queued(), id = f.paired.stationId;
+    await f.service.next(id, { claimToken }); await f.service.start(id, { id: task.jobId, claimToken });
+    const result = await f.service.finish(id, { id: task.jobId, claimToken, outcome: 'accepted', ...(patch ? { spool: { ...testSpoolReceipt(task.jobId), ...patch } } : {}) });
+    assert.equal(result.outcome, 'uncertain'); assert.equal(f.current(task.value.id).status, 'uncertain'); assert.equal(f.order().packedDay, null);
+    assert.match(f.current(task.value.id).error, /fila do Windows/);
+    assert.equal((await f.service.next(id, { claimToken })).job?.state, 'uncertain');
+    await f.service.resolve(actor, { id: task.value.id, printed: false, reason: 'Conferida a fila: nenhum papel impresso' });
+    assert.equal(f.order().packedDay, null);
   }
 });

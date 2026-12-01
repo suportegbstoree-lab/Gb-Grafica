@@ -82,6 +82,7 @@ if (!$ghostscript) {
 }
 Write-Host ('Ghostscript encontrado: ' + $ghostscript)
 Copy-Item (Join-Path $PSScriptRoot 'agent.mjs') (Join-Path $root 'agent.mjs') -Force
+Copy-Item (Join-Path $PSScriptRoot 'windows-spool.ps1') (Join-Path $root 'windows-spool.ps1') -Force
 if (!$existingConfig) {
   & $node (Join-Path $root 'agent.mjs') --setup
   if ($LASTEXITCODE -ne 0) { throw 'Pareamento não concluído. Execute Instalar.cmd novamente.' }

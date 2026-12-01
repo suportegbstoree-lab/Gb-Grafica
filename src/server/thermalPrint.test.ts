@@ -6,31 +6,34 @@ import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
-import { thermalPrintArguments, windowsPaper, THERMAL_PAGE_SETUP, ghostscriptPath, supportedGhostscriptVersion, printEngine } from '../../tools/print-agent/agent.mjs';
+import { monoRenderArguments, windowsPrinterProfile, windowsSubmitMono, verifyMonoBitmap, renderMonoLabel, THERMAL_PAGE_SETUP, ghostscriptPath, supportedGhostscriptVersion, printEngine } from '../../tools/print-agent/agent.mjs';
 const execute = promisify(execFile);
 
-test('saída térmica é 1 bit, sem suavização, sem shell, com uma cópia e caminho literal', () => {
-  const printer = 'USB "nome" & $(literal)', file = path.resolve('/tmp/etiqueta (1).pdf');
-  const args = thermalPrintArguments(printer, file, { width: 288, height: 432 });
+const profile = { width: 812, height: 1218, dpiX: 203, dpiY: 203, offsetX: 0, offsetY: 0 };
+test('renderizacao usa BMP de 1 bit no DPI real sem abrir a impressora ou interpolar caminhos', () => {
+  const file = path.resolve('/tmp/etiqueta (1).pdf'), output = path.resolve('/tmp/page-%03d.bmp');
+  const args = monoRenderArguments(file, output, profile);
   assert.equal(args.at(-1), file); assert.equal(args[args.indexOf('-f') + 1], file);
-  assert.ok(args.includes('-sOutputFile=%printer%' + printer)); assert.ok(args.includes('-sDEVICE=mswinpr2'));
+  assert.ok(args.includes('-sDEVICE=bmpmono')); assert.ok(args.includes('-sOutputFile=' + output));
+  assert.ok(!args.some(arg => arg.includes('mswinpr2') || arg.includes('%printer%')));
+  assert.ok(args.includes('-r203x203')); assert.ok(args.includes('-g812x1218'));
   assert.ok(args.includes('-dSAFER')); assert.ok(args.includes('-dTextAlphaBits=1')); assert.ok(args.includes('-dGraphicsAlphaBits=1'));
-  assert.equal(args[args.indexOf('-c') + 1], THERMAL_PAGE_SETUP);
-  assert.match(THERMAL_PAGE_SETUP, /\/NumCopies 1/); assert.match(THERMAL_PAGE_SETUP, /\/Duplex false/);
-  assert.match(THERMAL_PAGE_SETUP, /\/BitsPerPixel 1/); assert.match(THERMAL_PAGE_SETUP, /settransfer/);
-  assert.throws(() => thermalPrintArguments('USB\n', file, { width: 288, height: 432 })); assert.throws(() => thermalPrintArguments('USB', 'relative.pdf', { width: 288, height: 432 }));
-  assert.throws(() => thermalPrintArguments('USB', file, undefined));
+  assert.equal(args[args.indexOf('-c') + 1], THERMAL_PAGE_SETUP); assert.match(THERMAL_PAGE_SETUP, /settransfer/);
+  assert.throws(() => monoRenderArguments('relative.pdf', output, profile)); assert.throws(() => monoRenderArguments(file, output, { ...profile, width: -1 }));
 });
-test('papel vem do driver do Windows e nome da impressora não é interpolado no PowerShell', async () => {
-  const printer = 'USB " $(literal)';
-  const paper = await windowsPaper(printer, (async (_exe, args, options) => {
-    assert.ok(!args.at(-1).includes(printer)); assert.equal(options.env.GB_PRINT_PRINTER, printer);
-    return { stdout: '{"width":400,"height":600,"landscape":false}' };
-  }) as any);
-  assert.deepEqual(paper, { width: 288, height: 432 });
-  const landscape = await windowsPaper(printer, (async () => ({ stdout: '{"width":400,"height":600,"landscape":true}' })) as any);
-  assert.deepEqual(landscape, { width: 432, height: 288 });
-  await assert.rejects(() => windowsPaper(printer, (async () => ({ stdout: '{"width":0,"height":600,"landscape":false}' })) as any), /tamanho real/);
+test('perfil e envio nativo usam o nome literal e exigem ID da fila, destino e documento correspondentes', async () => {
+  const printer = 'USB " $(literal)', job = { id: 'a'.repeat(32), printer };
+  const result = await windowsPrinterProfile(printer, (async (_exe, args, options) => {
+    assert.ok(args.includes('-File')); assert.equal(args.at(-1), 'profile'); assert.ok(!args.join(' ').includes(printer));
+    assert.equal(options.env.GB_PRINT_PRINTER, printer); return { stdout: JSON.stringify(profile) };
+  }) as any); assert.deepEqual(result, profile);
+  const receipt = { version: 1, jobId: 42, printer, document: 'GB-' + job.id, pages: 1, queueStatus: 0 };
+  const run = async (_exe, args, options) => { assert.equal(args.at(-1), 'print'); assert.equal(options.env.GB_PRINT_DOCUMENT, receipt.document); assert.equal(options.env.GB_PRINT_BITMAP, path.resolve('/tmp/page-001.bmp')); return { stdout: JSON.stringify(receipt) }; };
+  assert.deepEqual(await windowsSubmitMono(printer, path.resolve('/tmp/page-001.bmp'), job, profile, run as any), receipt);
+  for (const patch of [{ jobId: 0 }, { document: 'another' }, { printer: 'Outra USB' }, { pages: 0 }, { queueStatus: 0x40 }]) {
+    await assert.rejects(() => windowsSubmitMono(printer, path.resolve('/tmp/page-001.bmp'), job, profile, (async () => ({ stdout: JSON.stringify({ ...receipt, ...patch }) })) as any), /nao confirmou/);
+  }
+  await assert.rejects(() => windowsPrinterProfile(printer, (async () => ({ stdout: JSON.stringify({ ...profile, dpiX: 0 }) })) as any), /invalidos/);
 });
 test('descoberta usa a instalação recente e a versão é validada antes de receber tarefas', async () => {
   const calls: any[] = [];
@@ -44,20 +47,6 @@ test('descoberta usa a instalação recente e a versão é validada antes de rec
   assert.equal(supportedGhostscriptVersion('10.08.0\r\n'), true);
   await assert.rejects(() => printEngine({ printEngine: 'arbitrary-command' }), /inválido/);
 });
-function bitmap(bytes: Buffer) {
-  let offset = 0;
-  const token = () => {
-    while (/\s/.test(String.fromCharCode(bytes[offset]))) offset++;
-    while (bytes[offset] === 35) { while (bytes[offset++] !== 10) {} while (/\s/.test(String.fromCharCode(bytes[offset]))) offset++; }
-    const start = offset; while (offset < bytes.length && !/\s/.test(String.fromCharCode(bytes[offset]))) offset++;
-    return bytes.subarray(start, offset).toString();
-  };
-  assert.equal(token(), 'P4'); const width = Number(token()), height = Number(token());
-  if (bytes[offset] === 13) offset++; assert.equal(bytes[offset++], 10);
-  const data = bytes.subarray(offset), stride = Math.ceil(width / 8);
-  assert.equal(data.length, stride * height);
-  return { width, height, black: (x: number, y: number) => Boolean(data[y * stride + (x >> 3)] & (128 >> (x % 8))) };
-}
 const hasGs = spawnSync('gs', ['--version']).status === 0;
 test('renderizador real elimina retícula do fundo e mantém barras pretas em duas páginas a 203 DPI', { skip: !hasGs }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'gb-thermal-'));
@@ -70,24 +59,26 @@ test('renderizador real elimina retícula do fundo e mantém barras pretas em du
       for (let i = 0; i < 20; i++) page.drawRectangle({ x: 100 + i * 4, y: 20, width: 2, height: 50, color: rgb(0, 0, 0) });
       page.drawText('BR000000000007X - Pagina ' + (index + 1), { x: 20, y: 200, size: 12, font });
     }
-    const source = path.join(directory, 'source.pdf'), output = path.join(directory, 'page-%d.pbm');
+    const source = path.join(directory, 'source.pdf'), output = path.join(directory, 'page-%03d.bmp');
     await writeFile(source, await pdf.save());
-    const args = thermalPrintArguments('not-a-real-printer', source, { width: 288, height: 432 }).map(arg => arg === '-sDEVICE=mswinpr2' ? '-sDEVICE=pbmraw' : arg.startsWith('-sOutputFile=') ? '-sOutputFile=' + output : arg);
-    args.splice(args.indexOf('-c'), 0, '-r203', '-g812x1218');
+    const args = monoRenderArguments(source, output, profile);
     await execute('gs', args, { timeout: 20000 });
     for (const number of [1, 2]) {
-      const image = bitmap(await readFile(path.join(directory, `page-${number}.pbm`)));
+      const image = verifyMonoBitmap(await readFile(path.join(directory, `page-${String(number).padStart(3, '0')}.bmp`)), profile);
       assert.equal(image.width, 812); assert.equal(image.height, 1218);
       // A large near-white area must have zero isolated black dots, on both pages.
       let stray = 0;
-      for (let y = 20; y < 500; y++) for (let x = 20; x < image.width - 20; x++) if (image.black(x, y)) stray++;
+      for (let y = 20; y < 500; y++) for (let x = 20; x < image.width - 20; x++) if (image.blackAt(x, y)) stray++;
       assert.equal(stray, 0, 'O fundo quase branco sai branco, sem dithering');
-      const point = (x: number, y: number) => image.black(Math.round(x * 203 / 72), image.height - Math.round(y * 203 / 72));
+      const point = (x: number, y: number) => image.blackAt(Math.round(x * 203 / 72), image.height - Math.round(y * 203 / 72));
       assert.equal(point(40, 40), true, 'Cinza escuro sai preto sólido');
       for (let i = 0; i < 20; i++) {
         assert.equal(point(101 + i * 4, 40), true, 'Barra de código preservada');
         assert.equal(point(103 + i * 4, 40), false, 'Espaço entre barras preservado');
       }
     }
+    await assert.rejects(() => renderMonoLabel('gs', source, path.join(directory, 'two-pages'), profile, execute), /exatamente uma pagina/);
+    const blank = await PDFDocument.create(); blank.addPage([288, 432]); const blankFile = path.join(directory, 'blank.pdf'); await writeFile(blankFile, await blank.save());
+    await assert.rejects(() => renderMonoLabel('gs', blankFile, path.join(directory, 'blank'), profile, execute), /ficou em branco/);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
