@@ -119,6 +119,14 @@ service cloud.firestore {
       allow read: if can('production.view') || can('production.manage') || can('documents.generate');
       allow write: if false;
     }
+    match /_workshopCheckoutSessions/{id} {
+      allow read: if (can('checkout.operate') && resource.data.ownerId == request.auth.uid) || can('checkout.manage');
+      allow write: if false;
+    }
+    match /_workshopPrintStationViews/{id} {
+      allow read: if can('checkout.operate') || can('checkout.manage');
+      allow write: if false;
+    }
 
     function allowedProductFields() {
       return (staffCan('products.images') ? ['imagem', 'imagens', 'imagensPorCombinacao', 'modelosPdf'] : []).concat(

@@ -4,8 +4,11 @@ import { allowedPanelSections, mayEnterPanel, type PanelSection } from './panelA
 import { ALL_STAFF_PERMISSIONS, DEFAULT_ROLE_PERMISSIONS, type StaffPermission } from './staffAccess';
 test('each permission exposes only its own administrative section; order artwork/fulfillment alone do not grant order reads', () => {
   const expected: Record<StaffPermission, PanelSection[]> = {
+    'checkout.operate':['checkout-orders'],
+    'checkout.bypass':['checkout-orders'],
+    'checkout.manage':['checkout-orders'],
     'documents.templates.manage':['documents'],
-    'documents.generate':['documents','imported-labels','production'],
+    'documents.generate':['documents','free-pdf','imported-labels','production'],
     'production.view':['production'],
     'production.manage':['production'],
     'operations.self':['operations'],

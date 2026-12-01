@@ -462,3 +462,36 @@ test("staff document paths reject traversal and controls but support legitimate 
     `staff-documents/user-x_1/${"a".repeat(32)}/document.pdf`,
   );
 });
+
+test('editor livre gera sem produto ou molde, publica no histórico e preserva acesso da equipe e sanitização', async () => {
+  const { createHash } = await import('node:crypto');
+  await scenario(async s => {
+    const bytes = await pdfBytes(1), original = await PDFDocument.load(bytes), size = original.getPage(0).getSize();
+    const freePdf = { schemaVersion: 1, outputName: 'Arte manual', sha256: createHash('sha256').update(bytes).digest('hex'), pages: [size] };
+    const payload = { requestId: '92345678-1234-4234-8234-123456789012', freePdf, ownerId: 'forjado' };
+    const response = await s.call('', payload); assert.equal(response.status, 201, await response.clone().text()); const created = await response.json();
+    assert.equal(created.document.ownerId, 'ana'); await s.put(created, bytes);
+    const result = await s.call('/' + created.document.id + '/finalize', {}); assert.equal(result.status, 200, await result.clone().text());
+    const file = s.storage.objects.get(staffDocumentPath('ana', created.document.id)), sanitized = await PDFDocument.load(file.bytes);
+    assert.equal(sanitized.getPageCount(), 1); assert.equal(sanitized.catalog.has(PDFName.of('Names')), false);
+    const again = await s.call('', payload); assert.equal((await again.json()).document.status, 'ready');
+    const member = await s.call('/' + created.document.id + '/file?mode=view', undefined, 'outro'); assert.equal(member.status, 200);
+    const denied = await s.call('', { ...payload, requestId: '82345678-1234-4234-8234-123456789012' }, 'no-permission'); assert.equal(denied.status, 403);
+  });
+});
+
+test('editor livre recusa mudança de bytes, tamanho, quantidade de páginas e reaproveitamento de requisição para outra arte', async () => {
+  const { createHash } = await import('node:crypto');
+  await scenario(async s => {
+    const bytes = await pdfBytes(1), sha256 = createHash('sha256').update(bytes).digest('hex');
+    const freePdf = { schemaVersion: 1, outputName: 'Arte manual', sha256, pages: [{ width: 595.28, height: 841.89 }] };
+    const requestId = '72345678-1234-4234-8234-123456789012';
+    const response = await s.call('', { requestId, freePdf }); const created = await response.json();
+    assert.equal((await s.call('', { requestId, freePdf: { ...freePdf, sha256: 'b'.repeat(64) } })).status, 409);
+    await s.put(created, await pdfBytes(2)); const mismatch = await s.call('/' + created.document.id + '/finalize', {}); assert.equal(mismatch.status, 422); assert.match((await mismatch.json()).error, /não corresponde/);
+    const changed = await s.call('', { requestId: '62345678-1234-4234-8234-123456789012', freePdf: { ...freePdf, pages: [{ width: 240, height: 360 }] } }); const next = await changed.json(); await s.put(next, bytes);
+    const dimensions = await s.call('/' + next.document.id + '/finalize', {}); assert.equal(dimensions.status, 422); assert.match((await dimensions.json()).error, /tamanho/);
+    assert.equal((await s.call('', { requestId: '52345678-1234-4234-8234-123456789012', freePdf: { ...freePdf, pages: [] } })).status, 422);
+    assert.equal((await s.call('', { requestId: '42345678-1234-4234-8234-123456789012', freePdf, staffJob: {} })).status, 422);
+  });
+});

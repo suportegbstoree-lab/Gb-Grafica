@@ -95,3 +95,12 @@ test("o vínculo da base distingue variações do mesmo SKU e mantém a identida
     (await identifyProduct({ ...product, variation: "Azul" })).key,
   );
 });
+
+test('quantidade é preservada para conferência sem alterar a identidade do produto ou seus vínculos', async () => {
+  const product = { sku: 'A001', description: 'Caderneta', variation: 'Azul' };
+  const single = await identifyProduct({ ...product, quantity: 1 });
+  const double = await identifyProduct({ ...product, quantity: 2 });
+  assert.equal(single.key, double.key);
+  assert.equal(double.quantity, 2);
+  assert.equal((await identifyProduct({ ...product, quantity: 0 })).quantity, undefined);
+});

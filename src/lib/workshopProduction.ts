@@ -12,6 +12,7 @@ export interface ProductionImportOrder {
 export interface ProductionOrder {
   id: string; barcode: string; reference: string; marketplace?: StaffPdfMarketplace;
   dueDay: string | null; required: string[]; completed: Record<string, number>;
+  unitTitles?: Record<string, string>;
   imported: boolean; productionComplete: boolean; producedAt: number | null;
   packedDay: string | null; shippedDay: string | null;
   cancelled: boolean; labels: LabelReference[]; excludedLabels: string[];

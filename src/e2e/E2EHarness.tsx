@@ -3,6 +3,8 @@ import { createSalesAdminApi } from '../services/salesService';
 import PersonalizationFontLoader from '../components/PersonalizationFontLoader';
 import { fixtureWorkApi,fixtureDocumentApi,emptyPdfLibrary } from './workClient';
 import StaffPdfFixture, { StaffLabelFixture, useStaffPdfFixture } from './StaffPdfFixture';
+import FreePdfFixture from './FreePdfFixture';
+import { CheckoutFixture } from './checkoutClient';
 import { ProductionFixture, productionFixtureClient } from './productionClient';
 import type { StaffPdfApi } from '../services/staffPdfService';
 import { currentWorkTask } from '../services/workContext';
@@ -527,7 +529,9 @@ export default function E2EHarness() {
     <BrowserRouter>
       <StoreThemeProvider><Routes>
         <Route path="/__e2e/imported-labels" element={<StaffLabelFixture />} />
+        <Route path="/__e2e/checkout" element={<CheckoutFixture />} />
         <Route path="/__e2e/production" element={<ProductionFixture />} />
+        <Route path="/__e2e/free-pdf" element={<FreePdfFixture />} />
         <Route path="/__e2e/staff-pdf" element={<StaffPdfFixture />} />
         <Route path="/__e2e/store" element={<StoreFixture />} />
         <Route path="/__e2e/admin" element={<AdminFixtureRedirect />} />

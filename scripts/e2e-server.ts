@@ -1,4 +1,5 @@
 import { mountE2EOperations } from './e2e-operations.js';
+import { mountE2EWorkshopCheckout } from './e2e-workshop-checkout.js';
 import { mountE2EWorkshopProduction } from './e2e-workshop-production.js';
 import express from 'express';
 import { memoryFirestore } from '../test/helpers/memoryFirestore.js';
@@ -66,6 +67,7 @@ async function startE2EServer() {
   });
   mountE2EOperations(app);
   mountE2EWorkshopProduction(app);
+  mountE2EWorkshopCheckout(app);
   process.env.EMAIL_BANNER_URL = `http://${HOST}:${PORT}/email/gb-grafica-banner.png`;
   app.post('/__e2e/email-preview', (request, response) => {
     try { response.json(previewEmailCampaign(request.body)); }

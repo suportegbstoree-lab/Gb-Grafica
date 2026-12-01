@@ -45,7 +45,12 @@ export async function importProductionOrders(db: Firestore, input: unknown, now 
     const saved = await Promise.all(refs.map(ref => tx.get(ref)));
     orders.forEach((input, index) => {
       const old = saved[index].data() as Omit<ProductionOrder, 'id'> | undefined;
+      const unitTitles = { ...(old?.unitTitles ?? {}) };
+      for (const key of input.units) {
+        try { const title = JSON.parse(key)?.[0]; if (typeof title === 'string' && title.trim()) unitTitles[hash(key)] = title.trim().slice(0, 500); } catch { /* Old imports need their original worksheet to identify units. */ }
+      }
       const order = { ...(old ?? initialOrder(input.barcode, now)), reference: input.reference,
+        unitTitles,
         dueDay: input.dueDay, imported: true,
         required: [...new Set([...(old?.required ?? []), ...input.units.map(hash)])],
         ...(input.marketplace ? { marketplace: input.marketplace } : {}),
@@ -54,7 +59,8 @@ export async function importProductionOrders(db: Firestore, input: unknown, now 
       if (labels[input.barcode].length) { order.labels = labels[input.barcode]; order.cancelled = false; }
       if (old?.imported && old.reference === order.reference && old.dueDay === order.dueDay &&
         old.marketplace === order.marketplace && old.cancelled === order.cancelled &&
-        JSON.stringify(old.required) === JSON.stringify(order.required) && JSON.stringify(old.labels) === JSON.stringify(order.labels)) return;
+        JSON.stringify(old.required) === JSON.stringify(order.required) && JSON.stringify(old.labels) === JSON.stringify(order.labels) &&
+        JSON.stringify(old.unitTitles ?? {}) === JSON.stringify(unitTitles)) return;
       tx.set(refs[index], finishOrder(order, now));
     });
   });

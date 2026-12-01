@@ -53,10 +53,12 @@ function pageLabel(input: any): ImportedLabel {
     )
       throw invalid();
     const { sku, description, variation } = product;
+    if (product.quantity !== undefined && (!Number.isSafeInteger(product.quantity) || product.quantity < 1 || product.quantity > 10000)) throw invalid();
     return {
       sku,
       description,
       variation,
+      ...(product.quantity !== undefined ? { quantity: product.quantity } : {}),
       key: createHash("sha256").update(labelProductIdentity(product)).digest("hex"),
     };
   });

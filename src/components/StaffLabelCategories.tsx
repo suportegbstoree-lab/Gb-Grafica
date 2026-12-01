@@ -62,7 +62,7 @@ function IdentifyLabel({
   busy: boolean;
   save: (products: ImportedProduct[]) => Promise<void>;
 }) {
-  const newRow = () => ({ id: crypto.randomUUID(), sku: "", description: "", variation: "" });
+  const newRow = () => ({ id: crypto.randomUUID(), sku: "", description: "", variation: "", quantity: undefined as number | undefined });
   const [rows, setRows] = React.useState(() =>
     products.length
       ? products.map(product => ({ ...product, id: crypto.randomUUID() }))
@@ -89,6 +89,7 @@ function IdentifyLabel({
                   sku: row.sku.trim(),
                   description: row.description.trim(),
                   variation: row.variation.trim(),
+                  quantity: row.quantity,
                 }),
               ),
             ),

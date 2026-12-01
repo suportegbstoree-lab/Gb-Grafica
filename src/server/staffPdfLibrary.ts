@@ -14,6 +14,7 @@ import {
 } from "../lib/staffPdfCategory.js";
 import { createStaffPdfBatchRouter } from "./staffPdfBatches.js";
 import { workshopProductionRouter } from './workshopProduction.js';
+import { workshopCheckoutRouter } from './workshopCheckout.js';
 import { createHash, randomUUID } from "node:crypto";
 import { sanitizeStaffPdfBase } from "./staffPdfSanitize.js";
 export { sanitizeStaffPdfBase } from "./staffPdfSanitize.js";
@@ -160,6 +161,7 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
           !actor.permissions?.some((p) =>
             ["documents.generate", STAFF_PDF_LAYOUT_PERMISSION,
               ...(req.path === '/production' || req.path.startsWith('/production/') ? ['production.view', 'production.manage'] : []),
+              ...(req.path === '/checkout' || req.path.startsWith('/checkout/') ? ['checkout.operate', 'checkout.bypass', 'checkout.manage'] : []),
             ].includes(p),
           )
         )
@@ -169,7 +171,7 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
           );
         res.locals.user = actor;
         res.setHeader("Cache-Control", "private,no-store");
-        deps.limit?.(`pdf-library:${actor.uid}`, 90, 60000);
+        deps.limit?.(req.path.startsWith('/checkout/') ? `checkout:${actor.uid}` : `pdf-library:${actor.uid}`, req.path.startsWith('/checkout/') ? 600 : 90, 60000);
         next();
       })
       .catch(next);
@@ -196,6 +198,7 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
   router.use("/label-categories", staffLabelCategoryRouter(() => services().db, () => services().bucket, id => resolveStaffPdfBase(services(), id),now));
   router.use("/batches", createStaffPdfBatchRouter(deps));
   router.use('/production', workshopProductionRouter(() => services().db, now));
+  router.use('/checkout', workshopCheckoutRouter({ db: () => services().db, bucket: () => services().bucket, now, limit: deps.limit }));
   const markerSettings = () => services().db.collection("_staffPdfSettings").doc("compound-marker");
   router.post("/compound-marker", action(async (req, res) => {
     manage(res);

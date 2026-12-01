@@ -4,6 +4,9 @@ export const STAFF_EPOCH_CLAIM = 'gbStaffEpoch';
 export const STAFF_ROLE_CLAIM = 'staffRole';
 
 export const STAFF_PERMISSIONS = [
+  { id:'checkout.operate',label:'Conferir pedidos por código de barras e imprimir etiquetas no checkout' },
+  { id:'checkout.bypass',label:'Pular a conferência de itens com senha de autorização' },
+  { id:'checkout.manage',label:'Configurar estações, senha e resolver impressões incertas do checkout' },
   { id:'production.view',label:'Consultar o painel de produção em tempo real' },
   { id:'production.manage',label:'Registrar e corrigir embalagem e envio dos pedidos de marketplaces' },
   { id:'documents.templates.manage',label:'Cadastrar PDFs internos e criar, editar e excluir moldes JSON' },
@@ -56,6 +59,9 @@ export interface StaffOverview { notifications?: Array<{ id: string; email: stri
 
 export function isStaffRoleId(value: unknown): value is StaffRoleId { return typeof value === 'string' && /^[a-z][a-z0-9-]{1,63}$/.test(value) && !['admin', 'administrator', 'administrador', 'none', 'owner', 'root', 'constructor', 'prototype'].includes(value); }
 export const STAFF_PERMISSION_DEPENDENCIES: Partial<Record<StaffPermission, StaffPermission[]>> = {
+  'checkout.operate': ['production.view'],
+  'checkout.bypass': ['checkout.operate', 'production.view'],
+  'checkout.manage': ['checkout.operate', 'production.view'],
   'production.manage': ['production.view'],
   'orders.artwork': ['orders.read'],
   'orders.fulfillment': ['orders.read'],

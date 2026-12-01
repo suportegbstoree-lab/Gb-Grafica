@@ -1,0 +1,41 @@
+import express from 'express';
+import { checkoutFixture, checkoutActor, checkoutBarcode } from '../test/helpers/workshopCheckoutFixture.js';
+import { workshopCheckoutRouter, workshopPrintAgentRouter } from '../src/server/workshopCheckout.js';
+import { CHECKOUT_SESSIONS, PRINT_STATION_VIEWS } from '../src/lib/workshopCheckout.js';
+import { PRODUCTION_ORDERS } from '../src/lib/workshopProduction.js';
+export function mountE2EWorkshopCheckout(app: express.Express) {
+  const stores = new Map<string, ReturnType<typeof checkoutFixture>>();
+  app.use('/__e2e/checkout-api/:store', (req, res, next) => {
+    const store = req.params.store;
+    if (!stores.has(store)) stores.set(store, checkoutFixture());
+    void stores.get(store)!.then(f => {
+      const listeners: Set<express.Response> = (f as any).listeners ??= new Set();
+      const snapshot = () => ({
+        stations: [...f.docs].filter(([path]) => path.startsWith(PRINT_STATION_VIEWS + '/')).map(([, data]) => data),
+        sessions: [...f.docs].filter(([path]) => path.startsWith(CHECKOUT_SESSIONS + '/')).map(([, data]) => data),
+        orders: [...f.docs].filter(([path]) => path.startsWith(PRODUCTION_ORDERS + '/')).map(([path, data]) => ({ ...data, id: path.split('/').at(-1) })),
+        jobCount: [...f.docs.keys()].filter(path => path.startsWith('_workshopPrintJobs/')).length,
+      });
+      const publish = () => { const data = 'data: ' + JSON.stringify(snapshot()) + '\n\n'; for (const listener of listeners) listener.write(data); };
+      res.locals.user = req.get('x-e2e-checkout-role') === 'operator' ? { uid: 'operator', admin: false, permissions: ['checkout.operate'] } : checkoutActor;
+      if (req.path === '/live') { res.setHeader('Content-Type', 'text/event-stream'); res.setHeader('Cache-Control', 'no-store'); res.flushHeaders(); listeners.add(res); publish(); req.on('close', () => listeners.delete(res)); return; }
+      res.on('finish', publish);
+      if (req.path === '/state') { res.json(snapshot()); return; }
+      if (req.path === '/seed') { res.json({ stationId: f.paired.stationId, barcode: checkoutBarcode }); return; }
+      if (req.path === '/mock-agent') {
+        void (async () => {
+          const claimToken = 'c'.repeat(64), id = f.paired.stationId;
+          const result = await f.service.next(id, { claimToken });
+          if (result.job) {
+            if (req.body.outcome !== 'failed') await f.service.start(id, { id: result.job.id, claimToken });
+            await f.service.finish(id, { id: result.job.id, claimToken, outcome: req.body.outcome || 'accepted' });
+          }
+          res.json(snapshot());
+        })().catch(next); return;
+      }
+      if (req.path.startsWith('/agent/')) { req.url = req.url.slice('/agent'.length); workshopPrintAgentRouter(f.deps)(req, res, next); return; }
+      workshopCheckoutRouter(f.deps)(req, res, next);
+    }).catch(next);
+  });
+  app.use('/__e2e/checkout-api/:store', (error: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => { res.status(error.status || 500).json({ error: error.message }); });
+}

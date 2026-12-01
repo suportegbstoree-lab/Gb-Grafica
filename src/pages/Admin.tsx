@@ -6,6 +6,7 @@ import StaffDocuments from '../components/StaffDocuments';
 import StaffLabelCategories from '../components/StaffLabelCategories';
 import { staffPdfApi } from '../services/staffPdfService';
 import WorkshopProduction from '../components/WorkshopProduction';
+import WorkshopCheckout from '../components/WorkshopCheckout';
 import StaffPdfQueueProgress, { type StaffPdfQueueProgressValue } from '../components/StaffPdfQueueProgress';
 import type { StaffPdfApi } from '../services/staffPdfService';
 import WorkdayBar from '../components/WorkdayBar';
@@ -50,6 +51,7 @@ import PersonalizationViewer from '../components/PersonalizationViewer';
 import type { PersonalizationDocument } from '../services/personalizationExport';
 import { loadOrderPersonalizationDocument } from '../services/personalizationDocumentService';
 import React, { useState } from 'react';
+const FreePdfEditor = React.lazy(() => import('../components/FreePdfEditor'));
 import ProductShippingEditor, { EMPTY_SHIPPING_PROFILE, ShippingProfileFields } from '../components/ProductShippingEditor';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { Plus, Trash2, Edit2, Save, X, ArrowLeft, ArrowUp, ArrowDown, ChevronDown, ChevronUp, Package, Settings, LogOut, Upload, Loader2, Sparkles, CheckCircle2, Tag, QrCode, CreditCard, Image, Type } from 'lucide-react';
@@ -1392,12 +1394,14 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
             </React.Fragment>
           </div>
         )}
+        {activeTab === 'free-pdf' && tabAllowed('free-pdf') && <React.Fragment key={pdfStorageOwner}><React.Suspense fallback={<p role="status">Abrindo editor livre…</p>}><FreePdfEditor owner={pdfStorageOwner} fonts={config.fontes_personalizacao || []} api={pdfLibraryApi ?? staffPdfApi} /></React.Suspense></React.Fragment>}
         {activeTab === 'imported-labels' && tabAllowed('imported-labels') && (
           <section key={pdfStorageOwner} className="space-y-5">
             <h2 className="text-2xl font-bold">Etiquetas importadas</h2>
             <StaffLabelCategories owner={pdfStorageOwner} api={(pdfLibraryApi ?? staffPdfApi).labelCategories!} library={pdfLibraryApi ?? staffPdfApi} />
           </section>
         )}
+        {activeTab === 'checkout-orders' && tabAllowed('checkout-orders') && <React.Fragment key={pdfStorageOwner}><WorkshopCheckout owner={pdfStorageOwner} api={(pdfLibraryApi ?? staffPdfApi).checkout} canManage={fullAdmin || can('checkout.manage')} canBypass={fullAdmin || can('checkout.bypass')} /></React.Fragment>}
         {activeTab === 'production' && tabAllowed('production') && <WorkshopProduction
           api={(pdfLibraryApi ?? staffPdfApi).production} canManage={fullAdmin || can('production.manage')} />}
         {activeTab === 'bundles' && tabAllowed('bundles') && <BundleManagement products={products} categories={categories} persistence={persistence} />}

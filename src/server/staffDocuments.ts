@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from "node:crypto";
+import { freePdfManifest } from '../lib/freePdf.js';
 import { PDFDocument } from "pdf-lib";
 import { resendEmailContent } from "./resendEmailTemplates.js";
 import { staffDocumentEmailMessage } from "./emailMessages.js";
@@ -41,6 +42,7 @@ export async function sanitizeStaffPdf(
   title: string,
   createdAt: string,
   expectedPageCount = 2,
+  expectedSizes?: { width: number; height: number }[],
 ) {
   if (
     bytes.length < 8 ||
@@ -61,7 +63,7 @@ export async function sanitizeStaffPdf(
   result.setAuthor("GB Gráfica");
   result.setCreationDate(new Date(createdAt));
   result.setModificationDate(new Date(createdAt));
-  for (const page of source.getPages()) {
+  for (const [index, page] of source.getPages().entries()) {
     const { x, y, width, height } = page.getCropBox();
     if (
       ![x, y, width, height].every(Number.isFinite) ||
@@ -72,6 +74,7 @@ export async function sanitizeStaffPdf(
       page.getRotation().angle % 360 !== 0
     )
       throw new OperationsError("Formato do PDF inválido.");
+    if (expectedSizes && (!expectedSizes[index] || Math.abs(width - expectedSizes[index].width) > .1 || Math.abs(height - expectedSizes[index].height) > .1)) throw new OperationsError('O tamanho da página difere do projeto enviado.');
     const sheet = result.addPage([width, height]);
     if (page.node.Contents()) {
       const embedded = await result.embedPage(page, { left: x, bottom: y, right: x + width, top: y + height });
@@ -286,7 +289,7 @@ export function createStaffDocumentRouters(deps: StaffDocumentDeps) {
     action(async (req, res) => {
       const user = res.locals.user as WorkActor;
       deps.limit?.(`staff-document-generate:${user.uid}`, 20, 60000);
-      let { productId, templateId, customization, requestId, staffJob } =
+      let { productId, templateId, customization, requestId, staffJob, freePdf } =
         req.body || {};
       if (typeof requestId !== "string" || !/^[a-f0-9-]{36}$/.test(requestId))
         throw new OperationsError("Identificador da geração inválido.");
@@ -294,7 +297,11 @@ export function createStaffDocumentRouters(deps: StaffDocumentDeps) {
           await services().db.collection("config").doc("main").get()
         ).data();
       let t: any, text: any, expectedPageCount = 2, canonicalJob: any;
-      if (staffJob !== undefined) {
+      if (freePdf !== undefined) {
+        if (staffJob !== undefined || customization !== undefined) throw new OperationsError('Escolha apenas um modo de geração.');
+        try { text = freePdfManifest(freePdf); } catch (error) { throw new OperationsError((error as Error).message); }
+        expectedPageCount = text.pages.length; t = { name: text.outputName + '.pdf', path: '' }; productId = ''; templateId = '';
+      } else if (staffJob !== undefined) {
         try { canonicalJob = normalizeStaffPdfJob(staffJob, normalizePersonalizationFonts(config?.fontes_personalizacao)); }
         catch (error) { throw new OperationsError((error as Error).message); }
         const base = await resolveStaffPdfBase(services(), canonicalJob.baseId);
@@ -337,6 +344,7 @@ export function createStaffDocumentRouters(deps: StaffDocumentDeps) {
           productId,
           templateId,
           templateName: t.name,
+          ...(freePdf !== undefined ? { freePdf: true, outputName: text.outputName } : {}),
           ...(canonicalJob?.outputName ? { outputName: canonicalJob.outputName } : {}),
           templatePath: t.path,
           customization: text,
@@ -428,11 +436,13 @@ export function createStaffDocumentRouters(deps: StaffDocumentDeps) {
             generation: String(meta.generation),
           }),
           [bytes] = await source.download();
+        if (data.freePdf && createHash('sha256').update(bytes).digest('hex') !== data.customization.sha256) throw new OperationsError('O PDF enviado não corresponde ao projeto reservado. Gere uma nova versão.');
         const output = await sanitizeStaffPdf(
             bytes,
             data.templateName,
             data.createdAt,
             data.expectedPageCount || 2,
+            data.freePdf ? data.customization.pages : undefined,
           ),
           digest = createHash("sha256").update(output).digest("hex"),
           file = services().bucket.file(staffDocumentPath(data.ownerId, id));

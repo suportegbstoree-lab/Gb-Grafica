@@ -15,6 +15,7 @@ import { defaultProductArtwork, productCustomerImage } from './pdfTemplates.js';
 import { cleanupStaffPdfBatches } from './staffPdfBatches.js';
 import { maintenanceWithLabelRetention } from './staffLabelMaintenance.js';
 import { createStaffPdfLibraryRouter } from './staffPdfLibrary.js';
+import { workshopPrintAgentRouter } from './workshopCheckout.js';
 import { workRequestContext } from './workTracking.js';
 import { createWorkRouter,type WorkActor } from './workRouter.js';
 import { createCustomerAccountRouters } from './customerAccount.js';
@@ -3050,6 +3051,8 @@ async function requireWorkActor(req:express.Request):Promise<WorkActor> {
 const staffDocumentRouters=createStaffDocumentRouters({services:getAdminServices,authorize:requireWorkActor,origin:req=>getPublicAppUrl(req),limit:enforceRateLimit});
 app.use('/api/admin/documents',requireAppCheck,staffDocumentRouters.admin);
 app.use('/api/admin/pdf-library',requireAppCheck,createStaffPdfLibraryRouter({services:getAdminServices,authorize:requireWorkActor,origin:req=>getPublicAppUrl(req),limit:enforceRateLimit}));
+// Desktop agents use a revocable, station-scoped secret. They do not receive Firebase credentials.
+app.use('/api/print-agent',workshopPrintAgentRouter({db:()=>getAdminServices().db,bucket:()=>getAdminServices().bucket,limit:enforceRateLimit}));
 // Explicitly shared documents use a short-lived, revocable bearer link, including outside signed-in sessions.
 app.use('/api/documents/shared',staffDocumentRouters.shared);
 app.use('/api/admin/work',requireAppCheck,createWorkRouter({db:()=>getAdminServices().db,authorize:requireWorkActor,limit:enforceRateLimit}));

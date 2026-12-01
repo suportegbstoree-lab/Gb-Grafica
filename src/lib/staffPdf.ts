@@ -497,7 +497,7 @@ export function staffPdfLayoutLines(
   ];
 }
 
-function normalizeStaffPdfLine(line: unknown, fonts?: PersonalizationFont[]): StaffPdfLine {
+export function normalizeStaffPdfLine(line: unknown, fonts?: PersonalizationFont[]): StaffPdfLine {
   if (
     !object(line) ||
     typeof line.id !== "string" ||

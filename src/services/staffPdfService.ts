@@ -11,6 +11,8 @@ import { uploadStaffPdfBase } from "./staffPdfBaseUpload";
 import { excludeLabelPages } from "./staffLabelExclusion";
 import { workshopProductionApi } from './workshopProductionService';
 import type { WorkshopProductionApi } from '../lib/workshopProduction';
+import { workshopCheckoutApi } from './workshopCheckoutService';
+import type { CheckoutApi } from '../lib/workshopCheckout';
 import {
   STAFF_DOCUMENT_MAX_BYTES,
   staffDocumentPath,
@@ -39,6 +41,8 @@ export interface StaffPdfLibrary {
   compoundMarker?: StaffPdfCompoundMarker;
 }
 export interface StaffPdfApi {
+  generateFree?(manifest: import('../lib/freePdf').FreePdfManifest, pdf: Blob, requestId: string): Promise<StaffDocumentView>;
+  checkout?: CheckoutApi;
   production?: WorkshopProductionApi;
   labelCategories?: LabelCategoryApi;
   batches?: StaffPdfBatchApi;
@@ -185,6 +189,7 @@ export function labelCategoryClient(
 }
 
 export const staffPdfApi: StaffPdfApi = {
+  checkout: workshopCheckoutApi,
   production: workshopProductionApi,
   labelCategories: labelCategoryClient(staffPdfRequest, () => workshopProductionApi.reconcile()),
   saveCompoundMarker: (marker) => staffPdfRequest("/compound-marker", { marker }),
@@ -314,7 +319,10 @@ export const staffPdfApi: StaffPdfApi = {
       throw e;
     }
   },
-  generate: async (staffJob, pdf, requestId) => {
+  generateFree: async (freePdf, pdf, requestId) => uploadGeneratedPdf({ freePdf }, pdf, requestId),
+  generate: async (staffJob, pdf, requestId) => uploadGeneratedPdf({ staffJob }, pdf, requestId),
+};
+async function uploadGeneratedPdf(mode: object, pdf: Blob, requestId: string): Promise<StaffDocumentView> {
     const user = auth.currentUser;
     if (!user) throw new Error("Entre novamente.");
     if (
@@ -323,7 +331,7 @@ export const staffPdfApi: StaffPdfApi = {
       pdf.size > STAFF_DOCUMENT_MAX_BYTES
     )
       throw new Error("O PDF gerado excede o limite permitido.");
-    const created = await staffPdfRequest("", { staffJob, requestId }, true);
+    const created = await staffPdfRequest("", { ...mode, requestId }, true);
     if (created.document.status === "ready") return created.document;
     if (created.path !== staffDocumentPath(user.uid, created.document.id, true))
       throw new Error("Destino inválido.");
@@ -338,5 +346,4 @@ export const staffPdfApi: StaffPdfApi = {
       });
     return (await staffPdfRequest(`/${created.document.id}/finalize`, {}, true))
       .document;
-  },
-};
+}

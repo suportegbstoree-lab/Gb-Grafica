@@ -8,7 +8,8 @@
   },
   "scripts": {
     "dev": "tsx server.ts --mode development",
-    "build": "vite build",
+    "build": "node scripts/package-print-agent.mjs && vite build",
+    "print-agent:package": "node scripts/package-print-agent.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "start": "tsx server.ts --mode production",

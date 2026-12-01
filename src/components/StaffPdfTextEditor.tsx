@@ -139,7 +139,7 @@ function TextEffects({
 }
 
 export default function StaffPdfTextEditor({
-  lines, selected, fonts, disabled, onSelect, onChange, allowTextEditing = true, editMainStyle = false,
+  lines, selected, fonts, disabled, onSelect, onChange, allowTextEditing = true, editMainStyle = false, lineLabels,
 }: {
   lines: StaffPdfLine[];
   selected?: string;
@@ -149,6 +149,7 @@ export default function StaffPdfTextEditor({
   onChange: (id: string, patch: Partial<StaffPdfLine>) => void;
   allowTextEditing?: boolean;
   editMainStyle?: boolean;
+  lineLabels?: Record<string, string>;
 }) {
   const line = lines.find((item) => item.id === selected) ?? lines[0];
   if (!line) return null;
@@ -171,7 +172,7 @@ export default function StaffPdfTextEditor({
             className="w-[min(8rem,44%)]" disabled={disabled}
             options={lines.map((item, index) => ({
               value: item.id,
-              label: index ? `Linha extra ${index}` : "Texto principal",
+              label: lineLabels?.[item.id] ?? (index ? `Linha extra ${index}` : "Texto principal"),
             }))} />
         )}
         <StaffPdfTextSelect label="Fonte" value={line.fontId} searchable onChange={(fontId) => change({ fontId })}

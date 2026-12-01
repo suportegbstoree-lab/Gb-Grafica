@@ -158,6 +158,7 @@ export interface LabelCategoryApi {
 type ProductIdentityFields = Pick<LabelProduct, "sku" | "description" | "variation">;
 export interface ImportedProduct extends ProductIdentityFields {
   key: string;
+  quantity?: number;
 }
 export const LABEL_PARSER_VERSION = 1;
 export interface ImportedLabel {
@@ -192,7 +193,7 @@ export async function labelDigest(bytes: Uint8Array<ArrayBuffer>) {
 }
 
 export async function identifyProduct(
-  product: ProductIdentityFields,
+  product: ProductIdentityFields & { quantity?: number },
   cache = new Map<string, string>(),
 ): Promise<ImportedProduct> {
   const identity = labelProductIdentity(product);
@@ -201,7 +202,9 @@ export async function identifyProduct(
     key = await labelDigest(new TextEncoder().encode(identity));
     cache.set(identity, key);
   }
-  return { sku: product.sku, description: product.description, variation: product.variation, key };
+  return { sku: product.sku, description: product.description, variation: product.variation, key,
+    ...(Number.isSafeInteger(product.quantity) && product.quantity! > 0 && product.quantity! <= 10000 ? { quantity: product.quantity } : {}),
+  };
 }
 export function missingLabelCategories(pages: ImportedLabel[], assignments: Record<string, string>) {
   return pages.filter(page => !page.excluded && page.products.some(p => !assignments[p.key])).length;

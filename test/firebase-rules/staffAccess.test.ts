@@ -76,6 +76,27 @@ test('production listeners deliver a server update to two employees without relo
   } finally { if (timer) clearTimeout(timer); a.stop(); b.stop(); }
 });
 
+test('checkout sessions are private to the operator, managers resolve others, secrets and direct writes stay denied', async () => {
+  const own = '_workshopCheckoutSessions/own', other = '_workshopCheckoutSessions/other', station = '_workshopPrintStationViews/station';
+  const privatePaths = ['_workshopPrintStations/station', '_workshopPrintJobs/job', '_workshopCheckoutSettings/main', '_workshopPrintPairings/code', '_workshopCheckoutGrants/grant', '_workshopCheckoutAudit/event'];
+  await seed([[own, { ownerId: 'designer', status: 'checking' }], [other, { ownerId: 'another', status: 'uncertain' }], [station, { enabled: true, name: 'USB', printers: ['Térmica'] }], ...privatePaths.map(path => [path, { secret: 'private' }] as [string, Record<string, unknown>])]);
+  const db = designer().firestore();
+  await assertFails(db.doc(own).get());
+  await seed([['_staffRoles/designer', { ...policy, permissions: ['checkout.operate', 'production.view'] }]]);
+  await assertSucceeds(db.doc(own).get()); await assertSucceeds(db.collection('_workshopPrintStationViews').get());
+  await assertFails(db.doc(other).get()); await assertFails(db.collection('_workshopCheckoutSessions').get());
+  for (const path of [own, station, ...privatePaths]) await assertFails(db.doc(path).set({ forged: true }));
+  for (const path of privatePaths) await assertFails(db.doc(path).get());
+  await seed([['_staffRoles/designer', { ...policy, permissions: ['checkout.operate', 'checkout.manage', 'production.view'] }]]);
+  await assertSucceeds(db.collection('_workshopCheckoutSessions').where('status', '==', 'uncertain').get());
+  await seed([['_staffRoles/designer', { ...policy, enabled: false, permissions: ['checkout.operate'] }]]);
+  await assertFails(db.doc(own).get());
+  await seed([['_adminAccess/admin', { schemaVersion: 1, enabled: true, epoch: 'legacy' }]]);
+  const root = env.authenticatedContext('admin', { admin: true }).firestore();
+  for (const path of privatePaths) await assertFails(root.doc(path).get());
+  await assertFails(root.doc(own).set({ forged: true }));
+});
+
 test('direct catalog writes are denied even for the designer; mutations use the authenticated API', async () => {
   const db = designer().firestore(), ref = db.doc('anuncios/product');
   await assertFails(ref.update({ imagem: '/changed.png', imagens: ['/gallery.png'] }));
