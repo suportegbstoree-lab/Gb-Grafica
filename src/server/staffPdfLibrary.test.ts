@@ -1894,3 +1894,57 @@ test("vínculos de etiquetas guardam apenas o ID da base, são compartilhados e 
   assert.equal(downloads.length,0,"o vínculo consulta somente os metadados das bases");
   for(const path of docs.keys()) assert.ok(!/^_staff(Documents|PdfBatches)\//.test(path));
 }));
+
+test("consolidados PDF e ZIP ordenam 0–9/A–Z antes de dividir partes, preservam frente/verso e substituem caches antigos", async () =>
+  scenario(async ({ request, docs, objects, downloads }) => {
+    const names = ['0 Capa', '2 Capa', '10 Capa', 'Ágata', 'alvaro', 'Ana 2', 'Ana 10', 'bia',
+      ...Array.from({ length: 50 }, (_, index) => `Zélia ${index + 1}`)];
+    const { batch } = await (await request('/library/batches', 'generator', { requestId: 'e'.repeat(36), name: 'Lote alfabético' })).json();
+    const files = new Map<string, Buffer>();
+    for (let position = 0; position < names.length; position++) {
+      const index = names.length - position - 1, name = names[index];
+      const id = position.toString(16).padStart(32, '0');
+      const document = await PDFDocument.create();
+      document.addPage([500 + index, 700]);
+      document.addPage([500 + index, 701]);
+      const bytes = Buffer.from(await document.save());
+      files.set(name, bytes);
+      docs.set(`_staffPdfBatchItems/${id}`, {
+        batchId: batch.id, ownerId: 'generator', position: position + 1,
+        job: { outputName: name }, status: 'ready',
+        pdf: { bytes: bytes.length, crc32: crc32(bytes), generation: '10' },
+      });
+      objects.set(staffPdfBatchFilePath(batch.id, id), { bytes, meta: { generation: '10' } });
+    }
+    // The previous version's cached downloads must not keep serving arrival order.
+    const previous = { version: 2, fileCount: names.length, fingerprint: 'a'.repeat(64) };
+    Object.assign(docs.get(`_staffPdfBatches/${batch.id}`)!, {
+      fileCount: names.length, itemCount: names.length, archive: previous, consolidatedArchive: previous,
+    });
+    const endpoint = `/library/batches/${batch.id}/archive`;
+    let result = await (await request(endpoint, 'generator', { format: 'pdf' })).json();
+    assert.equal(result.progress.stage, 'merge', 'A ordenação cobre o lote inteiro, inclusive partes retomadas');
+    for (let i = 0; result.progress && i < 5; i++)
+      result = await (await request(endpoint, 'generator', { ...result.progress, format: 'pdf' })).json();
+    assert.equal(result.name, 'Lote alfabético.pdf');
+    assert.ok(!result.url.includes(previous.fingerprint));
+    const combined = objects.get(new URL(result.url).pathname.slice(1))!.bytes;
+    const pdf = await PDFDocument.load(combined);
+    assert.equal(pdf.getPageCount(), names.length * 2);
+    names.forEach((_, index) => {
+      assert.deepEqual(pdf.getPage(index * 2).getSize(), { width: 500 + index, height: 700 });
+      assert.deepEqual(pdf.getPage(index * 2 + 1).getSize(), { width: 500 + index, height: 701 });
+    });
+    const reads = downloads.filter((path: string) => path.includes('/files/')).length;
+    assert.equal(reads, names.length);
+    const zipped = await (await request(endpoint, 'generator', {})).json();
+    const archive = unzipSync(objects.get(new URL(zipped.url).pathname.slice(1))!.bytes);
+    assert.deepEqual(Object.keys(archive), ['Lote completo.pdf', ...names.map(name => name + '.pdf')]);
+    assert.deepEqual(Buffer.from(archive['Lote completo.pdf']), combined);
+    for (const name of names) assert.deepEqual(Buffer.from(archive[name + '.pdf']), files.get(name));
+    assert.equal(downloads.filter((path: string) => path.includes('/files/')).length, reads, 'O ZIP reutiliza o consolidado pronto');
+    const before = downloads.length;
+    assert.equal((await (await request(endpoint, 'generator', { format: 'pdf' })).json()).url, result.url);
+    assert.equal((await (await request(endpoint, 'generator', {})).json()).url, zipped.url);
+    assert.equal(downloads.length, before, 'Downloads seguintes continuam usando cache');
+  }));

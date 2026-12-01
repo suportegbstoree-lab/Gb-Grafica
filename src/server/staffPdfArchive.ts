@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { staffPdfOutputName } from "../lib/staffPdf.js";
+import { compareStaffPdfNames, staffPdfOutputName } from "../lib/staffPdf.js";
 import type { StaffPdfArchiveFormat, StaffPdfArchiveProgress } from "../lib/staffPdfBatch.js";
 import type { StaffDocumentDeps } from "./staffDocuments.js";
 import { finishStaffPdfMerge, writeStaffPdfMergePart, type StaffPdfMergePart } from "./staffPdfConsolidated.js";
@@ -15,7 +15,7 @@ export interface StaffPdfArchiveEntry {
 }
 type StoredPdf = StaffPdfArchiveEntry & { id: string };
 
-export const STAFF_PDF_ARCHIVE_VERSION = 2;
+export const STAFF_PDF_ARCHIVE_VERSION = 3;
 const CONSOLIDATED_NAME = "Lote completo";
 const MERGE_PART_FILES = 12;
 const MERGE_PART_BYTES = 64 * 1024 * 1024;
@@ -250,10 +250,13 @@ async function prepareConsolidatedPdf(
 export async function composeStaffPdfArchive(
   bucket: StorageBucket,
   batchId: string,
-  entries: StoredPdf[],
+  inputEntries: StoredPdf[],
   format: StaffPdfArchiveFormat,
   progress?: StaffPdfArchiveProgress,
 ): Promise<{ file: StorageFile; fingerprint: string } | { progress: StaffPdfArchiveProgress }> {
+  // Sort once before fingerprinting and splitting merge parts. Each source PDF keeps all its pages together.
+  // Stable ties retain the existing order of files with equivalent names.
+  const entries = [...inputEntries].sort((a, b) => compareStaffPdfNames(a.name, b.name));
   const fingerprint = createHash("sha256").update(JSON.stringify([STAFF_PDF_ARCHIVE_VERSION, entries])).digest("hex");
   const archive = bucket.file(staffPdfBatchArchivePath(batchId, fingerprint));
   const prefix = archive.name.slice(0, -4);
