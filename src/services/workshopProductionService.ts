@@ -8,12 +8,14 @@ export const workshopProductionApi: WorkshopProductionApi = {
     for (let start = 0; start < orders.length; start += 25)
       await staffPdfRequest('/production/import', { orders: orders.slice(start, start + 25) });
   },
+  syncLabels: (input = {}) => staffPdfRequest('/production/sync-labels', input),
   reconcile: () => staffPdfRequest('/production/reconcile', {}),
   mark: (id, version, stage, day) => staffPdfRequest('/production/mark', { id, version, stage, day }),
   watch(day, next, error) {
     const source = collection(db, PRODUCTION_ORDERS), { start } = productionPeriod(day);
     const queries = [query(source, where('open', '==', true)), query(source, where('lastEventDay', '>=', start)), query(source, where('dueDay', '==', day))];
     const parts = new Map<number, { orders: ProductionOrder[]; cached: boolean }>();
+    let syncing = false, linkOffset = 0;
     let live = true, pending = false, running = false, retry: ReturnType<typeof setTimeout> | undefined;
     const failed = (failure: { code?: string }) => {
       if (live) error(new Error(failure.code === 'permission-denied'
@@ -28,6 +30,19 @@ export const workshopProductionApi: WorkshopProductionApi = {
       const orders = [...merged.values()];
       next({ orders, pending, fromCache: [...parts.values()].some(part => part.cached) });
     };
+    const syncLinks = async () => {
+      if (!live || syncing || parts.size !== queries.length) return;
+      syncing = true;
+      try {
+        const barcodes = [...new Set([...parts.values()].flatMap(part => part.orders.map(order => order.barcode)))];
+        if (linkOffset >= barcodes.length) linkOffset = 0;
+        const selection = barcodes.slice(linkOffset, linkOffset + 100); linkOffset += selection.length;
+        for (let i = 0; live && i < selection.length; i += 25) await workshopProductionApi.syncLabels!({ barcodes: selection.slice(i, i + 25) });
+      } catch { /* The explicit repair button reports failures and can retry. */ }
+      finally { syncing = false; }
+    };
+    const firstSync = setTimeout(() => void syncLinks(), 1500);
+    const linksTimer = setInterval(() => void syncLinks(), 60000);
     const recover = async () => {
       if (!live || running || !pending) return;
       running = true;
@@ -49,6 +64,6 @@ export const workshopProductionApi: WorkshopProductionApi = {
       if (retry) { clearTimeout(retry); retry = undefined; }
       void recover();
     }, failed));
-    return () => { live = false; if (retry) clearTimeout(retry); stops.forEach(stop => stop()); };
+    return () => { live = false; clearTimeout(firstSync); clearInterval(linksTimer); if (retry) clearTimeout(retry); stops.forEach(stop => stop()); };
   },
 };

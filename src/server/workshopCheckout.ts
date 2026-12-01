@@ -9,7 +9,8 @@ import { CHECKOUT_SESSIONS, PRINT_STATION_VIEWS, type CheckoutSession, type Prin
 import { PRODUCTION_ORDERS, productionDay, type ProductionOrder } from '../lib/workshopProduction.js';
 import { labelBarcode, type LabelReference } from '../lib/staffLabelTracking.js';
 import { matchLabelBarcodes } from './staffLabelTracking.js';
-import { productionOrderId } from './workshopProduction.js';
+import { labelCheckoutManifest, labelCheckoutUnits } from './workshopCheckoutLabels.js';
+import { initialOrder, productionOrderId } from './workshopProduction.js';
 
 const STATIONS = '_workshopPrintStations', JOBS = '_workshopPrintJobs', LOCKS = '_workshopCheckoutLocks';
 const SETTINGS = '_workshopCheckoutSettings', PAIRS = '_workshopPrintPairings', GRANTS = '_workshopCheckoutGrants', AUDIT = '_workshopCheckoutAudit';
@@ -24,7 +25,18 @@ const requirePermission = (actor: WorkActor, permission: string) => { if (!can(a
 const digestPassword = (password: string, salt: string) => new Promise<Buffer>((resolve, reject) => {
   scrypt(password, salt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (error, result) => error ? reject(error) : resolve(result));
 });
-const fingerprint = (order: ProductionOrder) => hash(JSON.stringify([...order.required].sort()));
+const unitsOf = (order: ProductionOrder) => order.imported
+  ? order.required.map(id => ({ id, title: order.unitTitles?.[id] || '' })) : order.labelCheckout?.units ?? [];
+const fingerprint = (order: ProductionOrder) => hash(JSON.stringify(order.imported
+  ? [...order.required].sort() : ['label', order.labelCheckout?.manifest, order.labelCheckout?.reviewed, unitsOf(order)]));
+const trackedOrder = (order: any) => Boolean(order && (order.imported || order.labelCheckout));
+const sourceMatches = (order: ProductionOrder, page: any) => order.imported || order.labelCheckout?.manifest === labelCheckoutManifest(page?.label).manifest;
+// Packaging is committed only on a print receipt (or a manager's physical confirmation).
+// Keeping this policy here lets a future scan-based mode change without rewriting generation.
+const packedUpdate = (order: ProductionOrder, jobId: string, uid: string, at: number) => ({
+  packedDay: order.packedDay ?? productionDay(at), packedPrintJobId: jobId,
+  updatedBy: uid, updatedAt: at, lastEventDay: productionDay(at), version: order.version + 1,
+});
 const sameLabel = (a: LabelReference, b: LabelReference) => a.importId === b.importId && a.revision === b.revision && a.number === b.number;
 function validLabel(value: any): value is LabelReference {
   return value && /^[a-f0-9]{64}$/.test(value.importId) && /^[a-f0-9]{32}$/.test(value.revision) && Number.isSafeInteger(value.number) && value.number > 0 && value.number <= 100000;
@@ -55,7 +67,7 @@ export function workshopCheckoutService(deps: Dependencies) {
   }
   function currentOrder(value: any, expected: any) {
     if (!expected) fail('Conferência indisponível. Consulte o responsável.', 409);
-    if (!value?.imported || value.cancelled) fail('Pedido indisponível ou cancelado. Confira a planilha e a etiqueta.', 409);
+    if (!trackedOrder(value) || value.cancelled) fail('Pedido indisponível ou cancelado. Confira o rastreio e a etiqueta.', 409);
     if (fingerprint(value) !== expected.fingerprint) fail('Os itens deste pedido mudaram. Abra uma nova conferência.', 409);
     if (value.shippedDay && !expected.previouslyPacked) fail('O envio deste pedido já foi registrado. Use a reimpressão explícita.', 409);
     return value as ProductionOrder;
@@ -146,16 +158,29 @@ export function workshopCheckoutService(deps: Dependencies) {
     const station = (await stationRef(input.stationId).get()).data(); stationReady(station, input.printer);
     let ref = orderRef(productionOrderId(input.code));
     let saved = (await ref.get()).data();
-    if (!saved?.imported) {
+    // Exact tracking takes precedence; order-reference lookup remains available for worksheets.
+    const exactBarcode = labelBarcode(input.code);
+    let matches = exactBarcode ? (await matchLabelBarcodes(db(), [exactBarcode]))[exactBarcode] : [];
+    if (!saved && !matches.length) {
       const found = await db().collection(PRODUCTION_ORDERS).where('reference', '==', input.code.trim()).limit(2).get();
       if (found.size > 1) fail('Este número identifica mais de um pedido. Bipe o código de rastreio completo.', 409);
       if (found.size) { ref = found.docs[0].ref; saved = found.docs[0].data(); }
     }
-    if (!saved?.imported || saved.cancelled || !saved.required?.length) fail('Pedido não encontrado na planilha ou cancelado. Importe o XLSX/CSV e confira o rastreio.', 404);
-    const order = saved as ProductionOrder;
-    const matches = (await matchLabelBarcodes(db(), [order.barcode]))[order.barcode];
-    if (!matches.length) fail('Nenhuma etiqueta ativa corresponde a este rastreio. Importe as etiquetas antes do checkout.', 409);
-    if (order.required.some(id => !order.unitTitles?.[id])) fail('Este pedido possui dados antigos. Reimporte o XLSX/CSV para identificar cada item da conferência.', 409);
+    if (saved?.cancelled) fail('Este pedido foi cancelado. Confira a etiqueta antes de continuar.', 409);
+    const barcode = saved?.barcode || exactBarcode;
+    if (barcode !== exactBarcode) matches = (await matchLabelBarcodes(db(), [barcode]))[barcode];
+    if (!matches.length && saved?.packedDay) fail('A embalagem continua no histórico, mas não há etiqueta ativa para reimprimir. Importe o PDF de etiquetas novamente.', 409);
+    if (!matches.length) fail('Nenhum pedido com etiqueta ativa ou etiqueta avulsa corresponde a este código. Confira o rastreio completo e as importações.', 404);
+    let order = { ...saved } as ProductionOrder;
+    if (!saved?.imported) {
+      const manifests = await Promise.all(matches.map(async label => labelCheckoutManifest((await labelRefs(label).page.get()).data()?.label)));
+      if (manifests.some(item => item.manifest !== manifests[0].manifest)) fail('Há etiquetas com produtos ou quantidades diferentes para este rastreio. Confira as importações antes de embalar.', 409);
+      const parsed = manifests[0];
+      const checkout = saved?.labelCheckout?.manifest === parsed.manifest ? saved.labelCheckout : parsed;
+      order = { ...(saved ?? initialOrder(barcode, now())), labelCheckout: checkout } as ProductionOrder;
+    } else if (!order.required.length || order.required.some(id => !order.unitTitles?.[id])) {
+      fail('Este pedido possui dados antigos. Reimporte o XLSX/CSV para identificar cada item da conferência.', 409);
+    }
     const id = hash(actor.uid + ':' + input.requestId).slice(0, 32), dest = sessionRef(id);
     return db().runTransaction(async tx => {
       const [existing, current, locked] = await Promise.all([tx.get(dest), tx.get(ref), tx.get(lockRef(ref.id))]);
@@ -164,8 +189,8 @@ export function workshopCheckoutService(deps: Dependencies) {
         if (previous.orderId !== ref.id || previous.stationId !== input.stationId || previous.printer !== input.printer) fail('A requisição da conferência mudou.', 409);
         return previous;
       }
-      const value = current.data() as ProductionOrder;
-      if (!value?.imported || value.cancelled || fingerprint(value) !== fingerprint(order)) fail('O pedido mudou. Bipe novamente.', 409);
+      const currentValue = current.data();
+      if (Boolean(currentValue) !== Boolean(saved) || currentValue?.version !== saved?.version || currentValue?.cancelled) fail('O pedido mudou. Bipe novamente.', 409);
       const active = locked.data();
       if (active?.jobId || (active?.expiresAt ?? 0) > now()) {
         if (active.ownerId === actor.uid && active.stationId === input.stationId) {
@@ -174,15 +199,63 @@ export function workshopCheckoutService(deps: Dependencies) {
         }
         fail('Este pedido já está em conferência ou impressão em outra estação.', 409);
       }
-      const data = { id, ownerId: actor.uid, orderId: ref.id, reference: value.reference, barcode: value.barcode,
-        stationId: input.stationId, printer: input.printer, fingerprint: fingerprint(value),
-        units: value.required.map(unitId => ({ id: unitId, title: value.unitTitles![unitId] })), confirmed: [], labels: matches,
-        status: value.packedDay ? 'packed' : 'checking', previouslyPacked: Boolean(value.packedDay),
+      // Recheck the source inside the transaction before creating a label-only order.
+      if (!order.imported) {
+        const source = labelRefs(matches[0]);
+        const [parent, page] = await Promise.all([tx.get(source.parent), tx.get(source.page)]);
+        labelReady(parent.data(), page.data(), matches[0], barcode);
+        if (!sourceMatches(order, page.data())) fail('Os produtos da etiqueta mudaram. Bipe novamente.', 409);
+      }
+      const labelsChanged = JSON.stringify(order.labels) !== JSON.stringify(matches);
+      order = { ...order, labels: matches };
+      const review = !order.imported && !order.labelCheckout!.reviewed;
+      const data = { id, ownerId: actor.uid, orderId: ref.id, reference: order.reference, barcode: order.barcode,
+        stationId: input.stationId, printer: input.printer, fingerprint: fingerprint(order),
+        units: unitsOf(order), source: order.imported ? 'worksheet' : 'label',
+        ...(review ? { quantityReview: order.labelCheckout!.items } : {}), confirmed: [], labels: matches,
+        status: order.packedDay ? 'packed' : 'checking', previouslyPacked: Boolean(order.packedDay),
         expiresAt: now() + SESSION_TTL, version: 1, createdAt: now(), updatedAt: now() };
+      if (!order.imported || labelsChanged) tx.set(ref, { ...order, version: order.version + 1 });
       tx.create(dest, data);
-      if (!value.packedDay) tx.set(lockRef(ref.id), { sessionId: id, ownerId: actor.uid, stationId: input.stationId, expiresAt: data.expiresAt });
-      audit(tx, 'checkout.opened', actor.uid, id, { orderId: ref.id });
+      if (!order.packedDay) tx.set(lockRef(ref.id), { sessionId: id, ownerId: actor.uid, stationId: input.stationId, expiresAt: data.expiresAt });
+      audit(tx, 'checkout.opened', actor.uid, id, { orderId: ref.id, source: data.source });
       return data as CheckoutSession;
+    });
+  }
+  async function preview(actor: WorkActor, input: any) {
+    requirePermission(actor, 'checkout.operate');
+    if (!validId(input.id) || !validLabel(input.label)) fail('Etiqueta inválida.');
+    const value = session((await sessionRef(input.id).get()).data(), actor);
+    if (!value.labels.some(label => sameLabel(label, input.label))) fail('A etiqueta não pertence a esta conferência.', 403);
+    const source = labelRefs(input.label);
+    const [parent, page] = await Promise.all([source.parent.get(), source.page.get()]);
+    labelReady(parent.data(), page.data(), input.label, value.barcode);
+    const file = deps.bucket().file(`staff-label-imports/${input.label.importId}/${input.label.revision}/${input.label.number}.pdf`);
+    const [meta] = await file.getMetadata().catch(() => fail('O arquivo da etiqueta não está mais disponível. Importe o PDF novamente.', 409));
+    if (meta.contentType !== 'application/pdf' || Number(meta.size) < 8 || Number(meta.size) > MAX_PDF || !/^\d+$/.test(String(meta.generation))) fail('O arquivo da etiqueta não é válido.', 409);
+    const [url] = await file.getSignedUrl({ action: 'read', version: 'v4', expires: now() + 60000, queryParams: { generation: String(meta.generation) } });
+    return { url };
+  }
+  async function quantities(actor: WorkActor, input: any) {
+    requirePermission(actor, 'checkout.operate');
+    if (!validId(input.id) || !Array.isArray(input.items) || !input.items.length || input.items.length > 300 ||
+        input.items.some((item: any) => !item || typeof item.id !== 'string' || !Number.isSafeInteger(item.quantity)) ||
+        new Set(input.items.map((item: any) => item.id)).size !== input.items.length) fail('Informe a quantidade de cada produto da etiqueta.');
+    await db().runTransaction(async tx => {
+      const value = session((await tx.get(sessionRef(input.id))).data(), actor);
+      const [orderDoc, locked] = await Promise.all([tx.get(orderRef(value.orderId)), tx.get(lockRef(value.orderId))]);
+      const order = currentOrder(orderDoc.data(), value);
+      if (value.status !== 'checking' || value.expiresAt <= now() || locked.data()?.sessionId !== value.id || order.imported || !value.quantityReview?.length)
+        fail('A revisão das quantidades expirou ou já foi concluída. Bipe novamente.', 409);
+      const checkout = order.labelCheckout!;
+      if (input.items.length !== checkout.items.length || checkout.items.some(item => !input.items.some((given: any) => given.id === item.id))) fail('Os produtos da etiqueta mudaram. Bipe novamente.', 409);
+      const items = checkout.items.map(item => ({ ...item, quantity: input.items.find((given: any) => given.id === item.id).quantity }));
+      const units = labelCheckoutUnits(items);
+      const updated = { ...order, labelCheckout: { ...checkout, items, units, reviewed: true } };
+      tx.update(orderRef(value.orderId), { labelCheckout: updated.labelCheckout, version: order.version + 1 });
+      tx.update(sessionRef(value.id), { units, confirmed: [], quantityReview: [], fingerprint: fingerprint(updated), version: value.version + 1, expiresAt: now() + SESSION_TTL, updatedAt: now() });
+      tx.update(lockRef(value.orderId), { expiresAt: now() + SESSION_TTL });
+      audit(tx, 'quantities.reviewed', actor.uid, value.id, { items });
     });
   }
   async function confirm(actor: WorkActor, input: any) {
@@ -192,6 +265,7 @@ export function workshopCheckoutService(deps: Dependencies) {
       const value = session((await tx.get(sessionRef(input.id))).data(), actor);
       const [order, locked] = await Promise.all([tx.get(orderRef(value.orderId)), tx.get(lockRef(value.orderId))]);
       currentOrder(order.data(), value);
+      if (value.quantityReview?.length) fail('Confira as quantidades da etiqueta antes de confirmar as unidades.', 409);
       if (value.status !== 'checking' || value.expiresAt <= now() || locked.data()?.sessionId !== value.id) fail('A conferência expirou ou não pode mais ser alterada.', 409);
       if (!value.units.some(unit => unit.id === input.unitId)) fail('Esta unidade não pertence ao pedido.');
       if (value.confirmed.includes(input.unitId)) return;
@@ -223,6 +297,8 @@ export function workshopCheckoutService(deps: Dependencies) {
       ]);
       if (existing.exists) return { jobId: id };
       const order = currentOrder(orderDoc.data(), value);
+      if (value.quantityReview?.length || (!order.imported && !order.labelCheckout?.reviewed)) fail('Confira as quantidades da etiqueta antes de imprimir.', 409);
+      if (!sourceMatches(order, page.data())) fail('Os produtos da etiqueta mudaram. Abra uma nova conferência.', 409);
       stationReady(station.data(), value.printer); labelReady(parent.data(), page.data(), input.label, value.barcode);
       const bypass = grant?.data();
       const skipped = Boolean(input.grantId && can(actor, 'checkout.bypass') && bypass?.ownerId === actor.uid && bypass.stationId === value.stationId && bypass.expiresAt > now() && bypass.settingsVersion === config.data()?.version);
@@ -283,11 +359,15 @@ export function workshopCheckoutService(deps: Dependencies) {
       const order = orderDoc.data() as ProductionOrder;
       if (input.printed) {
         currentOrder(order, value);
-        tx.update(orderRef(value.orderId), { packedDay: order.packedDay ?? productionDay(now()), packedPrintJobId: value.jobId, updatedBy: actor.uid, updatedAt: now(), version: order.version + 1 });
+        const source = labelRefs(job.data()!.label);
+        const [parent, page] = await Promise.all([tx.get(source.parent), tx.get(source.page)]);
+        labelReady(parent.data(), page.data(), job.data()!.label, value.barcode);
+        if (!sourceMatches(order, page.data())) fail('Os produtos da etiqueta mudaram. Confira a importação antes de embalar.', 409);
+        tx.update(orderRef(value.orderId), packedUpdate(order, value.jobId, actor.uid, now()));
         tx.update(sessionRef(value.id), { status: 'packed', previouslyPacked: true, error: '', updatedAt: now(), version: value.version + 1 });
         if (locked.data()?.sessionId === value.id) tx.delete(lockRef(value.orderId));
       } else {
-        const retryable = order?.imported && !order.cancelled && fingerprint(order) === value.fingerprint;
+        const retryable = trackedOrder(order) && !order.cancelled && fingerprint(order) === value.fingerprint;
         tx.update(sessionRef(value.id), { status: retryable ? 'failed' : 'cancelled', error: retryable ? 'Impressão não realizada, confirmada pelo responsável. Pode tentar novamente.' : 'Conferência cancelada: o pedido mudou ou foi excluído.', expiresAt: now() + SESSION_TTL, updatedAt: now(), version: value.version + 1 });
         if (locked.data()?.sessionId === value.id) {
           if (retryable) tx.update(lockRef(value.orderId), { jobId: null, expiresAt: now() + SESSION_TTL });
@@ -395,7 +475,9 @@ export function workshopCheckoutService(deps: Dependencies) {
       const [doc, station, value, parent, page, orderDoc] = await Promise.all([tx.get(jobRef(input.id)), tx.get(stationRef(id)), tx.get(sessionRef(previous.sessionId)), tx.get(refs.parent), tx.get(refs.page), tx.get(orderRef(previous.orderId))]);
       const job = doc.data();
       if (!station.data()?.enabled || job?.claimDigest !== hash(input.claimToken) || !['claimed', 'printing'].includes(job.state)) fail('A tarefa foi revogada ou não está liberada.', 409);
-      labelReady(parent.data(), page.data(), job.label, job.barcode); currentOrder(orderDoc.data(), value.data());
+      labelReady(parent.data(), page.data(), job.label, job.barcode);
+      const order = currentOrder(orderDoc.data(), value.data());
+      if (!sourceMatches(order, page.data())) fail('Os produtos da etiqueta mudaram. Abra uma nova conferência.', 409);
       if (job.leaseExpiresAt <= now()) fail('A autorização da impressora expirou. Confira a tarefa no painel.', 409);
       tx.update(jobRef(input.id), { state: 'printing', leaseExpiresAt: now() + LEASE, startedAt: job.startedAt ?? now() });
     });
@@ -413,20 +495,20 @@ export function workshopCheckoutService(deps: Dependencies) {
       if (!['claimed', 'printing', 'uncertain'].includes(job.state)) fail('Esta tarefa já foi resolvida. Não imprima novamente.', 409);
       if (input.outcome === 'accepted' && !job.startedAt) fail('A impressão não foi iniciada pelo agente.', 409);
       const valid = parent.data()?.state === 'ready' && parent.data()?.revision === job.label.revision && page.data()?.state === 'ready' && !page.data()?.excluded &&
-        page.data()?.label?.tracking?.barcode === job.barcode && order && !order.cancelled && fingerprint(order) === (value as any).fingerprint;
+        page.data()?.label?.tracking?.barcode === job.barcode && trackedOrder(order) && !order.cancelled && sourceMatches(order, page.data()) && fingerprint(order) === (value as any).fingerprint;
       const outcome = input.outcome === 'accepted' && !valid ? 'uncertain' : input.outcome;
       const error = outcome === 'failed' ? 'A etiqueta não foi enviada à impressora. Confira o agente e tente novamente.' : outcome === 'uncertain' ? 'Confira fisicamente a impressão antes de tentar novamente. O pedido não foi marcado como embalado.' : '';
       tx.update(jobRef(input.id), { state: outcome, error, finishedAt: now(), ...(input.receipt ? { receipt: input.receipt } : {}) });
       tx.update(sessionRef(job.sessionId), { status: outcome === 'accepted' ? 'packed' : outcome, ...(outcome === 'accepted' ? { previouslyPacked: true } : {}), error, expiresAt: now() + SESSION_TTL, updatedAt: now(), version: value.version + 1 });
       if (outcome === 'accepted') {
-        tx.update(orderRef(job.orderId), { packedDay: order.packedDay ?? productionDay(now()), packedPrintJobId: input.id, updatedBy: job.ownerId, updatedAt: now(), version: order.version + 1 });
+        tx.update(orderRef(job.orderId), packedUpdate(order, input.id, job.ownerId, now()));
         if (locked.data()?.sessionId === job.sessionId) tx.delete(lockRef(job.orderId));
       } else if (outcome === 'failed' && locked.data()?.sessionId === job.sessionId) tx.update(lockRef(job.orderId), { jobId: null, expiresAt: now() + SESSION_TTL });
       if (outcome !== 'uncertain' && device.data()?.activeJobId === input.id) tx.update(stationRef(id), { activeJobId: null });
       audit(tx, 'print.' + outcome, job.ownerId, job.sessionId, { jobId: input.id, stationId: id });
     });
   }
-  return { settings, password, bypass, pair, revoke, scan, confirm, print, refresh, cancel, resolve, pairAgent, authenticate, heartbeat, next, file, start, finish };
+  return { settings, password, bypass, pair, revoke, scan, preview, quantities, confirm, print, refresh, cancel, resolve, pairAgent, authenticate, heartbeat, next, file, start, finish };
 }
 
 export function workshopCheckoutRouter(deps: Dependencies) {
@@ -434,7 +516,7 @@ export function workshopCheckoutRouter(deps: Dependencies) {
   router.get('/agent-download', (_req, res, next) => {
     try { requirePermission(res.locals.user, 'checkout.manage'); res.type('application/zip').attachment('gb-print-agent-windows.zip').send(Buffer.from(WORKSHOP_PRINT_AGENT_PACKAGE, 'base64')); } catch (error) { next(error); }
   });
-  for (const name of ['settings', 'password', 'bypass', 'pair', 'revoke', 'scan', 'confirm', 'print', 'refresh', 'cancel', 'resolve'] as const)
+  for (const name of ['settings', 'password', 'bypass', 'pair', 'revoke', 'scan', 'preview', 'quantities', 'confirm', 'print', 'refresh', 'cancel', 'resolve'] as const)
     router.post('/' + name, (req, res, next) => { void service[name](res.locals.user, req.body ?? {}).then(result => res.json(result ?? { ok: true })).catch(next); });
   return router;
 }

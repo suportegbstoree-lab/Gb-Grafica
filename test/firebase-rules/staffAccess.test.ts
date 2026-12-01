@@ -298,3 +298,18 @@ test('order owners, fiscal staff and admins cannot bypass the API to read fiscal
     }
   }
 });
+
+test('packed history query shares shipped and label-only receipts with checkout staff, but cannot expose print secrets or accept writes', async () => {
+  await seed([['_staffRoles/designer', { ...policy, permissions: ['checkout.operate', 'production.view'] }],
+    ['_workshopProductionOrders/label-only', { barcode: 'BR000000000007X', packedDay: '2026-12-01', imported: false, open: false }],
+    ['_workshopProductionOrders/worksheet', { barcode: 'BR123456789012A', packedDay: '2026-11-30', imported: true, open: true }],
+    ['_workshopProductionOrders/unpacked', { barcode: 'BR000000000008X', packedDay: null, open: true }]]);
+  const db = designer().firestore();
+  const history = db.collection('_workshopProductionOrders').where('packedDay', '>', '').orderBy('packedDay', 'desc').limit(101);
+  const result = await assertSucceeds(history.get());
+  assert.deepEqual(result.docs.map(doc => doc.id), ['label-only', 'worksheet']);
+  await assertFails(db.doc('_workshopProductionOrders/label-only').update({ packedDay: null }));
+  await seed([['_staffRoles/designer', { ...policy, enabled: false, permissions: ['checkout.operate', 'production.view'] }]]);
+  await assertFails(history.get());
+  await assertFails(env.unauthenticatedContext().firestore().collection('_workshopProductionOrders').where('packedDay', '>', '').get());
+});

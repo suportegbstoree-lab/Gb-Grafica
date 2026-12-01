@@ -1,3 +1,4 @@
+import type { LabelCheckout } from './workshopCheckout.js';
 import { labelBarcode, type LabelReference } from './staffLabelTracking.js';
 import { staffPdfDeadline } from './staffPdfCsv.js';
 import { staffPdfMarketplace, type StaffPdfMarketplace } from './staffPdfMarketplace.js';
@@ -13,6 +14,7 @@ export interface ProductionOrder {
   id: string; barcode: string; reference: string; marketplace?: StaffPdfMarketplace;
   dueDay: string | null; required: string[]; completed: Record<string, number>;
   unitTitles?: Record<string, string>;
+  labelCheckout?: LabelCheckout;
   imported: boolean; productionComplete: boolean; producedAt: number | null;
   packedDay: string | null; shippedDay: string | null;
   cancelled: boolean; labels: LabelReference[]; excludedLabels: string[];
@@ -23,6 +25,7 @@ export interface ProductionSnapshot { orders: ProductionOrder[]; pending: boolea
 export interface WorkshopProductionApi {
   importOrders(orders: ProductionImportOrder[]): Promise<void>;
   reconcile(): Promise<void>;
+  syncLabels?(input?: { barcodes?: string[]; cursor?: string }): Promise<{ checked: number; linked: number; missing: number; next?: string }>;
   watch(day: string, next: (snapshot: ProductionSnapshot) => void, error: (error: Error) => void): () => void;
   mark(id: string, version: number, stage: ProductionStage, day: string | null): Promise<void>;
 }
@@ -87,16 +90,17 @@ export function readProductionCsv(
 }
 export function productionMetrics(orders: ProductionOrder[], day: string) {
   const { week, month } = productionPeriod(day);
-  const active = orders.filter(order => order.imported && !order.cancelled);
+  const tracked = orders.filter(order => (order.imported || order.labelCheckout) && !order.cancelled);
+  const active = tracked.filter(order => order.imported);
   const due = active.filter(order => order.dueDay === day);
   const produced = active.filter(order => order.producedAt !== null && productionDay(order.producedAt) === day).length;
   return {
     today: due.length, designed: produced, printed: produced,
     pendingDesign: due.filter(order => !order.productionComplete).length,
-    packed: active.filter(order => order.packedDay === day).length,
+    packed: tracked.filter(order => order.packedDay === day).length,
     overdue: active.filter(order => order.dueDay && order.dueDay < day && !order.shippedDay).length,
-    week: active.filter(order => order.shippedDay && order.shippedDay >= week && order.shippedDay <= day).length,
-    month: active.filter(order => order.shippedDay && order.shippedDay >= month && order.shippedDay <= day).length,
+    week: tracked.filter(order => order.shippedDay && order.shippedDay >= week && order.shippedDay <= day).length,
+    month: tracked.filter(order => order.shippedDay && order.shippedDay >= month && order.shippedDay <= day).length,
     missingDates: active.filter(order => !order.dueDay && !order.shippedDay).length,
   };
 }

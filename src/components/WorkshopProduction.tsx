@@ -1,14 +1,20 @@
 import React from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { productionDay, productionMetrics, type ProductionOrder, type ProductionSnapshot, type ProductionStage, type WorkshopProductionApi } from '../lib/workshopProduction';
+import type { LabelCategoryApi } from '../lib/staffLabelImport';
+import { retryStaffPdfRateLimit } from '../services/staffPdfBatchService';
+import { findStaffLabelMatches } from '../services/staffLabelMatches';
 import ConfirmDialog from './ConfirmDialog';
 
 const button = 'rounded-lg border border-gray-700 px-3 py-2 text-sm hover:border-pink-400 disabled:opacity-40';
 const dateLabel = (day: string | null) => day ? day.split('-').reverse().join('/') : 'Sem prazo';
-export default function WorkshopProduction({ api, canManage = false }: { api?: WorkshopProductionApi; canManage?: boolean }) {
+export default function WorkshopProduction({ api, canManage = false, labelCategories }: { api?: WorkshopProductionApi; canManage?: boolean; labelCategories?: LabelCategoryApi }) {
   const [day, setDay] = React.useState(() => productionDay());
   const [snapshot, setSnapshot] = React.useState<ProductionSnapshot>();
   const [error, setError] = React.useState(''), [message, setMessage] = React.useState('');
+  const [linkStatus, setLinkStatus] = React.useState('');
+  const linkController = React.useRef<AbortController>();
+  React.useEffect(() => () => linkController.current?.abort(), []);
   const [revision, setRevision] = React.useState(0), [busy, setBusy] = React.useState(false);
   const [presentation, setPresentation] = React.useState(false), [filter, setFilter] = React.useState('open');
   const [search, setSearch] = React.useState(''), [page, setPage] = React.useState(0);
@@ -34,7 +40,7 @@ export default function WorkshopProduction({ api, canManage = false }: { api?: W
     document.addEventListener('fullscreenchange', changed);
     return () => document.removeEventListener('fullscreenchange', changed);
   }, []);
-  const orders = snapshot?.orders.filter(order => order.imported) ?? [];
+  const orders = snapshot?.orders.filter(order => order.imported || order.labelCheckout) ?? [];
   const metrics = productionMetrics(orders, day);
   const cards: [string, number, string][] = [
     ['Pedidos para hoje', metrics.today, 'Prazo de envio para hoje'],
@@ -75,6 +81,31 @@ export default function WorkshopProduction({ api, canManage = false }: { api?: W
       if (mounted.current) { setBusy(false); setAction(undefined); }
     }
   }
+  async function repairLabels() {
+    if (!api?.syncLabels || lock.current) return;
+    lock.current = true; setBusy(true); setError(''); setMessage('');
+    const controller = new AbortController(); linkController.current = controller;
+    let checked = 0, linked = 0, failed = 0;
+    try {
+      if (labelCategories) {
+        const result = await findStaffLabelMatches(labelCategories, [], controller.signal, setLinkStatus);
+        failed = result.failed;
+      }
+      let cursor: string | undefined;
+      do {
+        controller.signal.throwIfAborted();
+        const result = await retryStaffPdfRateLimit(() => api.syncLabels!(cursor ? { cursor } : {}), () => !controller.signal.aborted);
+        checked += result.checked; linked += result.linked; cursor = result.next;
+        if (mounted.current) setLinkStatus(`Conferindo etiquetas existentes · ${checked} pedido(s)…`);
+      } while (cursor);
+      if (mounted.current) setMessage(`${linked} de ${checked} pedido(s) com etiqueta ativa vinculada. ${checked - linked} sem correspondência ativa.${failed ? ' Não foi possível ler ' + failed + ' etiqueta(s) antiga(s); tente atualizar novamente.' : ''}`);
+    } catch (failure) {
+      if (!controller.signal.aborted && mounted.current) setError((failure as Error).message);
+    } finally {
+      lock.current = false;
+      if (mounted.current) { setBusy(false); setLinkStatus(''); }
+    }
+  }
   async function togglePresentation() {
     if (presentation) { if (document.fullscreenElement) await document.exitFullscreen(); setPresentation(false); }
     else {
@@ -91,9 +122,12 @@ export default function WorkshopProduction({ api, canManage = false }: { api?: W
         <span role="status" className={`text-sm ${snapshot?.fromCache ? 'text-amber-200' : 'text-pink-200'}`}>
           {!snapshot ? 'Conectando…' : snapshot.fromCache ? 'Dados locais · aguardando conexão' : 'Atualizações em tempo real'}
         </span>
+        {!presentation && api?.syncLabels && <button className={button} disabled={busy || snapshot?.fromCache} onClick={() => void repairLabels()}>Atualizar vínculos de etiquetas</button>}
         <button className={button} onClick={() => void togglePresentation()}>{presentation ? <Minimize2 className="mr-2 inline" size={16} /> : <Maximize2 className="mr-2 inline" size={16} />}{presentation ? 'Sair da apresentação' : 'Modo apresentação'}</button>
       </div>
     </header>
+    {linkStatus && <p role="status" className="text-sm text-pink-200">{linkStatus}</p>}
+    {message && <p role="status" className="text-sm text-pink-200">{message}</p>}
     {!api && <p role="alert">O serviço de produção não está disponível nesta sessão.</p>}
     {error && <div role="alert" className="rounded-xl border border-red-400/40 bg-red-400/5 p-4 text-red-200">{error}<button className={button + ' ml-3'} onClick={() => setRevision(value => value + 1)}>Reconectar painel</button></div>}
     {snapshot?.pending && <p role="status" className="rounded-lg border border-amber-400/40 p-3 text-sm text-amber-200">Há registros de produção com atualização pendente. Recuperando as alterações automaticamente.</p>}
@@ -127,7 +161,6 @@ export default function WorkshopProduction({ api, canManage = false }: { api?: W
         <button className={button} disabled={busy || !chosen.length || !recordDay || recordDay > day || snapshot?.fromCache} onClick={() => setAction({ rows: chosen, stage: 'packed', day: recordDay })}>Marcar selecionados como embalados</button>
         <button className={button} disabled={busy || !chosen.length || !recordDay || recordDay > day || snapshot?.fromCache} onClick={() => setAction({ rows: chosen, stage: 'shipped', day: recordDay })}>Marcar selecionados como enviados</button>
       </div>}
-      {message && <p role="status" className="mb-3 text-sm text-pink-200">{message}</p>}
       <p className="mb-2 text-xs text-gray-400 md:hidden">Deslize a tabela para ver todas as etapas e ações.</p>
       <div className="max-w-full overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-gray-400"><tr>
         {canManage && <th className="p-3"><input aria-label="Selecionar pedidos desta página" type="checkbox" disabled={busy || !rows.some(row => !row.cancelled)} checked={rows.some(row => !row.cancelled) && rows.filter(row => !row.cancelled).every(row => selected.has(row.id))} onChange={event => rows.filter(row => !row.cancelled).forEach(row => select(row.id, event.target.checked))} /></th>}
@@ -136,7 +169,7 @@ export default function WorkshopProduction({ api, canManage = false }: { api?: W
         {canManage && <td className="p-3"><input type="checkbox" aria-label={'Selecionar ' + order.barcode} disabled={busy || order.cancelled} checked={selected.has(order.id)} onChange={event => select(order.id, event.target.checked)} /></td>}
         <td className="p-3"><strong className="block">{order.reference}</strong><span className="block font-mono text-xs text-gray-400">{order.barcode}</span><span className="text-xs text-gray-400">{order.marketplace === 'tiktok' ? 'TikTok' : order.marketplace === 'shopee' ? 'Shopee' : 'Origem não informada'} · {order.labels.length ? 'Etiqueta vinculada' : 'Sem etiqueta ativa vinculada'}</span></td>
         <td className="p-3">{dateLabel(order.dueDay)}{order.cancelled ? <span className="block text-gray-400">Cancelado</span> : order.dueDay && order.dueDay < day && !order.shippedDay && <span className="block text-red-300">Atrasado</span>}</td>
-        <td className="p-3">{order.productionComplete ? 'Design e impressão concluídos' : 'Aguardando consolidado'}<span className="block text-xs text-gray-400">{order.required.filter(key => Number.isFinite(order.completed[key])).length}/{order.required.length} itens</span></td>
+        <td className="p-3">{!order.imported ? 'Produção personalizada · sem planilha' : order.productionComplete ? 'Design e impressão concluídos' : 'Aguardando consolidado'}<span className="block text-xs text-gray-400">{order.imported ? `${order.required.filter(key => Number.isFinite(order.completed[key])).length}/${order.required.length} itens` : `${order.labelCheckout?.units.length || '—'} unidade(s) na etiqueta`}</span></td>
         {(['packed', 'shipped'] as const).map(stage => { const value = stage === 'packed' ? order.packedDay : order.shippedDay; return <td key={stage} className="p-3">
           <span className="block">{value ? dateLabel(value) : 'Pendente'}</span>
           {canManage && !order.cancelled && <button className={button + ' mt-2 whitespace-nowrap'} disabled={busy || (!value && (!recordDay || recordDay > day)) || snapshot?.fromCache} onClick={() => setAction({ rows: [order], stage, day: value ? null : recordDay })}>{value ? 'Desfazer registro' : stage === 'packed' ? 'Marcar embalado' : 'Marcar enviado'}</button>}

@@ -8,7 +8,7 @@ test('each permission exposes only its own administrative section; order artwork
     'checkout.bypass':['checkout-orders'],
     'checkout.manage':['checkout-orders'],
     'documents.templates.manage':['documents'],
-    'documents.generate':['documents','free-pdf','imported-labels','production'],
+    'documents.generate':['documents','imported-labels','production'],
     'production.view':['production'],
     'production.manage':['production'],
     'operations.self':['operations'],

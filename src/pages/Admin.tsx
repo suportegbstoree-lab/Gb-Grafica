@@ -51,7 +51,6 @@ import PersonalizationViewer from '../components/PersonalizationViewer';
 import type { PersonalizationDocument } from '../services/personalizationExport';
 import { loadOrderPersonalizationDocument } from '../services/personalizationDocumentService';
 import React, { useState } from 'react';
-const FreePdfEditor = React.lazy(() => import('../components/FreePdfEditor'));
 import ProductShippingEditor, { EMPTY_SHIPPING_PROFILE, ShippingProfileFields } from '../components/ProductShippingEditor';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { Plus, Trash2, Edit2, Save, X, ArrowLeft, ArrowUp, ArrowDown, ChevronDown, ChevronUp, Package, Settings, LogOut, Upload, Loader2, Sparkles, CheckCircle2, Tag, QrCode, CreditCard, Image, Type } from 'lucide-react';
@@ -242,7 +241,9 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
   const [savingHighlight, setSavingHighlight] = useState<string | null>(null);
   const adminLocation = useLocation();
   const navigate = useNavigate();
-  const activeTab = (/^\/admin\/([^/]+)/.exec(adminLocation.pathname)?.[1] || 'products') as AdminTab;
+  const routeTab = /^\/admin\/([^/]+)/.exec(adminLocation.pathname)?.[1] || 'products';
+  // Existing bookmarks still open the same editor inside the workshop.
+  const activeTab = (routeTab === 'free-pdf' ? 'documents' : routeTab) as AdminTab;
   const staffRoles = /^\/admin\/staff\/cargos\/?$/.test(adminLocation.pathname);
   const [menuLayout, setMenuLayout] = useState<AdminMenuLayout>(() => {
     try { return localStorage.getItem(ADMIN_MENU_STORAGE_KEY) === 'classic' ? 'classic' : 'organized'; }
@@ -1390,11 +1391,10 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
         {(activeTab === 'documents' || pdfOpened) && tabAllowed('documents') && (
           <div hidden={activeTab !== 'documents'}>
             <React.Fragment key={pdfStorageOwner}>
-              <StaffDocuments storageOwner={pdfStorageOwner} fonts={config.fontes_personalizacao||[]} api={documentApi} timingApi={workClient} libraryApi={pdfLibraryApi} canGenerate={can('documents.generate')} canManageTemplates={can('documents.templates.manage')} visible={activeTab === 'documents'} onProgress={setPdfProgress} />
+              <StaffDocuments startInFreeEditor={routeTab === 'free-pdf'} storageOwner={pdfStorageOwner} fonts={config.fontes_personalizacao||[]} api={documentApi} timingApi={workClient} libraryApi={pdfLibraryApi} canGenerate={can('documents.generate')} canManageTemplates={can('documents.templates.manage')} visible={activeTab === 'documents'} onProgress={setPdfProgress} />
             </React.Fragment>
           </div>
         )}
-        {activeTab === 'free-pdf' && tabAllowed('free-pdf') && <React.Fragment key={pdfStorageOwner}><React.Suspense fallback={<p role="status">Abrindo editor livre…</p>}><FreePdfEditor owner={pdfStorageOwner} fonts={config.fontes_personalizacao || []} api={pdfLibraryApi ?? staffPdfApi} /></React.Suspense></React.Fragment>}
         {activeTab === 'imported-labels' && tabAllowed('imported-labels') && (
           <section key={pdfStorageOwner} className="space-y-5">
             <h2 className="text-2xl font-bold">Etiquetas importadas</h2>
@@ -1403,7 +1403,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
         )}
         {activeTab === 'checkout-orders' && tabAllowed('checkout-orders') && <React.Fragment key={pdfStorageOwner}><WorkshopCheckout owner={pdfStorageOwner} api={(pdfLibraryApi ?? staffPdfApi).checkout} canManage={fullAdmin || can('checkout.manage')} canBypass={fullAdmin || can('checkout.bypass')} /></React.Fragment>}
         {activeTab === 'production' && tabAllowed('production') && <WorkshopProduction
-          api={(pdfLibraryApi ?? staffPdfApi).production} canManage={fullAdmin || can('production.manage')} />}
+          labelCategories={can('documents.generate') ? (pdfLibraryApi ?? staffPdfApi).labelCategories : undefined} api={(pdfLibraryApi ?? staffPdfApi).production} canManage={fullAdmin || can('production.manage')} />}
         {activeTab === 'bundles' && tabAllowed('bundles') && <BundleManagement products={products} categories={categories} persistence={persistence} />}
         {activeTab === 'operations' && tabAllowed('operations') && <OperationsWorkbench client={operationsClient} workClient={workClient} fullAdmin={fullAdmin} />}
         {activeTab === 'variation-types' && tabAllowed('variation-types') && <VariationTypesPanel api={salesApi}

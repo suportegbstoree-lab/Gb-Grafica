@@ -13,6 +13,9 @@ export function checkoutFixtureClient(store: string, role: string): CheckoutApi 
   };
   return {
     downloadAgent: async () => {},
+    preview: (id, label) => post('preview', { id, label }),
+    quantities: (id, items) => post('quantities', { id, items }),
+    packed: (count, next, error) => live(value => next(value.orders.filter(order => order.packedDay).sort((a, b) => b.packedDay.localeCompare(a.packedDay) || b.id.localeCompare(a.id)).slice(0, count)), error),
     stations: (next, error) => live(value => next(value.stations), error),
     watch: (id, next, error) => live(value => { const session = value.sessions.find((session: CheckoutSession) => session.id === id); if (session) next(session); }, error),
     pending: (next, error) => live(value => next(value.sessions.filter(session => session.status === 'uncertain')), error),

@@ -1,10 +1,9 @@
 import type { StaffPermission } from './staffAccess';
 
-export type PanelSection = 'products' | 'categories' | 'orders' | 'shipment-labels' | 'promotions' | 'branding' | 'fonts' | 'config' | 'staff' | 'operations' | 'email' | 'bundles' | 'documents' | 'imported-labels' | 'production' | 'checkout-orders' | 'free-pdf' | 'variation-types' | 'coupons';
+export type PanelSection = 'products' | 'categories' | 'orders' | 'shipment-labels' | 'promotions' | 'branding' | 'fonts' | 'config' | 'staff' | 'operations' | 'email' | 'bundles' | 'documents' | 'imported-labels' | 'production' | 'checkout-orders' | 'variation-types' | 'coupons';
 const SECTION_PERMISSIONS: Record<PanelSection, readonly StaffPermission[]> = {
   operations: ['operations.manage','operations.self'],
   documents:['documents.generate','documents.templates.manage'],
-  'free-pdf': ['documents.generate'],
   'imported-labels':['documents.generate'],
   production: ['documents.generate', 'production.view', 'production.manage'],
   'checkout-orders': ['checkout.operate', 'checkout.bypass', 'checkout.manage'],

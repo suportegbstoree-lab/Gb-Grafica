@@ -23,7 +23,7 @@ test('menu organizado abre áreas antigas e volta ao clássico sem sair da tela'
   await page.getByRole('button', { name: 'Voltar ao menu clássico' }).click();
   await expect(page).toHaveURL(/\/admin\/config$/);
   await expect(nav.getByRole('button', { name: 'Configurações', exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(nav.getByRole('button')).toHaveCount(19);
+  await expect(nav.getByRole('button')).toHaveCount(18);
   await expect(page.getByLabel('Razão social ou nome completo')).toHaveValue('Rascunho preservado');
   await page.getByRole('button', { name: 'Salvar Todas as Configurações' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Configurações salvas' })).toBeVisible();
@@ -121,14 +121,23 @@ test("etiquetas têm página própria no grupo Gerar PDF e saem das abas da ofic
   );
 });
 
-test('editor livre abre no grupo Gerar PDF e permanece restrito à permissão de geração', async ({ page }) => {
+test('editor livre fica dentro da oficina e mantém edição, fila e permissão', async ({ page }) => {
   await page.goto('/__e2e/admin');
   const nav = page.getByRole('navigation', { name: 'Seções administrativas' });
   await nav.getByRole('button', { name: 'Gerar PDF', exact: true }).click();
-  await nav.getByRole('button', { name: 'Editor livre', exact: true }).click();
+  await expect(nav.getByRole('button', { name: 'Editor livre', exact: true })).toHaveCount(0);
+  await nav.getByRole('button', { name: 'Oficina de PDFs', exact: true }).click();
+  const tools = page.getByRole('navigation', { name: 'Ferramentas PDF da equipe' });
+  await tools.getByRole('button', { name: 'Editor livre', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Editor livre', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Adicionar texto', exact: true }).click();
   await expect(page.getByLabel('Texto do elemento', { exact: true })).toBeVisible();
+  await tools.getByRole('button', { name: 'Edição e fila', exact: true }).click();
+  await expect(page.getByText('Configuração do pedido', { exact: true })).toBeVisible();
+  await tools.getByRole('button', { name: 'Editor livre', exact: true }).click();
+  await expect(page.getByLabel('Texto do elemento', { exact: true })).toBeVisible();
+  await page.goto('/admin/free-pdf');
+  await expect(page.getByRole('heading', { name: 'Editor livre', exact: true })).toBeVisible();
   await page.goto('/__e2e/admin?role=designer');
-  await expect(nav.getByRole('button', { name: 'Editor livre', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Editor livre', exact: true })).toHaveCount(0);
 });

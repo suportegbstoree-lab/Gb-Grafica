@@ -16,7 +16,6 @@ type Entry = { id: PanelSection; label: string; group: Group; order: number; Ico
 const entries: Entry[] = [
   { id: 'operations', label: 'Operações', group: 'team', order: 1, Icon: Layout, organizedLabel: 'Produtividade' },
   { id: 'documents', label: 'Gerar PDF', group: 'pdf', order: 0, Icon: FileText, organizedLabel: 'Oficina de PDFs' },
-  { id: 'free-pdf', label: 'Editor livre', group: 'pdf', order: 0.5, Icon: Image },
   { id: 'imported-labels', label: 'Etiquetas importadas', group: 'pdf', order: 1, Icon: Tag },
   { id: 'production', label: 'Painel de produção', group: 'pdf', order: 2, Icon: Layout },
   { id: 'checkout-orders', label: 'Checkout de pedidos', group: 'pdf', order: 3, Icon: Package },

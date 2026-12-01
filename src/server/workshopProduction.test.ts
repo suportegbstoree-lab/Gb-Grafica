@@ -119,3 +119,44 @@ test('API separa consulta, importação e registros manuais, rejeita versões an
     assert.equal(memory.docs.get(orderPath)!.open, true);
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
+
+test('vínculo retroativo encontra etiquetas já ativas, atualiza só referências e preserva produção e embalagem', async () => {
+  const { syncProductionLabels } = await import('./workshopProduction');
+  const memory = memoryFirestore();
+  await importProductionOrders(memory.db, [row], now);
+  await event(memory, 'produzido-antes-da-etiqueta', [first, second]);
+  memory.docs.get(orderPath)!.packedDay = '2026-11-30';
+  const before = { ...memory.docs.get(orderPath)! };
+  const id = 'a'.repeat(64), revision = 'b'.repeat(32);
+  const label = { importId: id, revision, number: 1, name: 'semana antiga.pdf' };
+  memory.docs.set('_staffLabelImports/' + id, { state: 'ready', revision, name: label.name });
+  memory.docs.set(`_staffLabelImports/${id}/versions/${revision}/pages/1`, { state: 'ready', label: { tracking: { barcode } } });
+  memory.docs.set('_staffLabelBarcodeIndex/old-active', { ...label, barcode });
+  const result = await syncProductionLabels(memory.db);
+  assert.deepEqual(result, { checked: 1, linked: 1, missing: 0 });
+  const after = memory.docs.get(orderPath)!;
+  assert.deepEqual(after, { ...before, labels: [label], version: (before.version as number) + 1, open: true, cancelled: false });
+  const version = after.version;
+  await syncProductionLabels(memory.db, { barcodes: [barcode] });
+  assert.equal(memory.docs.get(orderPath)!.version, version, 'Repetir não produz atualizações vazias');
+  memory.docs.get(`_staffLabelImports/${id}/versions/${revision}/pages/1`)!.excluded = true;
+  assert.equal((await syncProductionLabels(memory.db)).missing, 1);
+  assert.deepEqual(memory.docs.get(orderPath)!.labels, []);
+  assert.equal(memory.docs.get(orderPath)!.packedDay, before.packedDay);
+  assert.equal(memory.docs.get(orderPath)!.productionComplete, true);
+});
+test('correspondência retroativa pagina pedidos antigos, ignora rastreios parciais e não desfaz cancelamento sem nova etiqueta', async () => {
+  const { syncProductionLabels } = await import('./workshopProduction');
+  const memory = memoryFirestore();
+  const entries = Array.from({ length: 28 }, (_, i) => ({ ...row, barcode: 'BR' + String(i).padStart(12, '0') + 'A' }));
+  await importProductionOrders(memory.db, entries.slice(0, 25), now);
+  await importProductionOrders(memory.db, entries.slice(25), now);
+  const firstPage = await syncProductionLabels(memory.db); assert.equal(firstPage.checked, 25); assert.ok(firstPage.next);
+  const secondPage = await syncProductionLabels(memory.db, { cursor: firstPage.next }); assert.equal(secondPage.checked, 3); assert.equal(secondPage.next, undefined);
+  const ref = memory.docs.get(PRODUCTION_ORDERS + '/' + productionOrderId(entries[0].barcode))!;
+  ref.cancelled = true;
+  await syncProductionLabels(memory.db, { barcodes: [entries[0].barcode] });
+  assert.equal(memory.docs.get(PRODUCTION_ORDERS + '/' + productionOrderId(entries[0].barcode))!.cancelled, true);
+  await assert.rejects(() => syncProductionLabels(memory.db, { cursor: '../other' }));
+  await assert.rejects(() => syncProductionLabels(memory.db, { barcodes: Array(26).fill(barcode) }));
+});

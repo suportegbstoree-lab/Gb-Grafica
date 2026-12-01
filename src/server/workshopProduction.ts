@@ -11,7 +11,7 @@ import type { WorkActor } from './workRouter.js';
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 export const productionOrderId = (barcode: string) => hash(labelBarcode(barcode));
 export const productionLabelKey = (ref: Pick<LabelReference, 'importId' | 'revision' | 'number'>) => JSON.stringify([ref.importId, ref.revision, ref.number]);
-function initialOrder(barcode: string, now: number): Omit<ProductionOrder, 'id'> {
+export function initialOrder(barcode: string, now: number): Omit<ProductionOrder, 'id'> {
   return { barcode, reference: barcode, dueDay: null, required: [], completed: {}, imported: false,
     productionComplete: false, producedAt: null, packedDay: null, shippedDay: null, cancelled: false,
     labels: [], excludedLabels: [], open: true, lastEventDay: productionDay(now), version: 0 };
@@ -130,6 +130,39 @@ export async function prepareProductionExclusions(tx: Transaction, db: Firestore
     tx.set(db.collection(PRODUCTION_ORDERS).doc(id), finishOrder({ ...old, excludedLabels, cancelled }, now));
   });
 }
+/** Refreshes only live label references; production, dates and packing receipts are untouched. */
+export async function syncProductionLabels(db: Firestore, input: any = {}) {
+  if (input.cursor !== undefined && (typeof input.cursor !== 'string' || !/^[a-f0-9]{64}$/.test(input.cursor))) throw new OperationsError('Cursor de etiquetas inválido.');
+  if (input.barcodes !== undefined && (!Array.isArray(input.barcodes) || !input.barcodes.length || input.barcodes.length > 25 || input.barcodes.some((code: any) => typeof code !== 'string' || !labelBarcode(code)))) throw new OperationsError('Consulta de etiquetas inválida.');
+  let page = db.collection(PRODUCTION_ORDERS).orderBy('__name__').limit(25);
+  if (input.cursor) page = page.startAfter(db.collection(PRODUCTION_ORDERS).doc(input.cursor));
+  const source = input.barcodes ? await Promise.all([...new Set<string>(input.barcodes.map(labelBarcode))].map(code => db.collection(PRODUCTION_ORDERS).doc(productionOrderId(code)).get())) : (await page.get()).docs;
+  const orders = source.map(doc => doc.data()).filter(order => order?.barcode) as Omit<ProductionOrder, 'id'>[];
+  const matches = await matchLabelBarcodes(db, orders.map(order => order.barcode));
+  let linked = 0, missing = 0;
+  await db.runTransaction(async tx => {
+    linked = 0; missing = 0;
+    const refs = orders.map(order => db.collection(PRODUCTION_ORDERS).doc(productionOrderId(order.barcode)));
+    const current = await Promise.all(refs.map(ref => tx.get(ref)));
+    // Exclusion/retention may run during lookup. Check each active source again in this transaction.
+    const valid = new Map<string, string>();
+    await Promise.all(Object.values(matches).flat().map(async label => {
+      const parent = db.collection('_staffLabelImports').doc(label.importId);
+      const [header, page] = await Promise.all([tx.get(parent), tx.get(parent.collection('versions').doc(label.revision).collection('pages').doc(String(label.number)))]);
+      if (header.data()?.state === 'ready' && header.data()?.revision === label.revision && page.data()?.state === 'ready' && !page.data()?.excluded)
+        valid.set(productionLabelKey(label), page.data()?.label?.tracking?.barcode ?? '');
+    }));
+    orders.forEach((_, index) => {
+      const old = current[index].data() as Omit<ProductionOrder, 'id'> | undefined;
+      if (!old) return;
+      const labels = matches[old.barcode].filter(label => valid.get(productionLabelKey(label)) === old.barcode && !old.excludedLabels.includes(productionLabelKey(label)));
+      if (labels.length) linked++; else missing++;
+      if (JSON.stringify(old.labels) === JSON.stringify(labels)) return;
+      tx.update(refs[index], { labels, ...(labels.length ? { cancelled: false, open: !old.shippedDay } : {}), version: old.version + 1 });
+    });
+  });
+  return { checked: orders.length, linked, missing, ...(!input.barcodes && source.length === 25 ? { next: source.at(-1)!.id } : {}) };
+}
 export function workshopProductionRouter(database: () => Firestore, now = () => Date.now()) {
   const router = express.Router();
   router.use((req, res, next) => {
@@ -140,6 +173,9 @@ export function workshopProductionRouter(database: () => Firestore, now = () => 
   });
   const post = (path: string, handler: (req: express.Request, actor: WorkActor) => Promise<void>) => router.post(path, (req, res, next) => {
     void handler(req, res.locals.user).then(() => res.json({ ok: true })).catch(next);
+  });
+  router.post('/sync-labels', (req, res, next) => {
+    void syncProductionLabels(database(), req.body ?? {}).then(value => res.json(value)).catch(next);
   });
   post('/import', async (req, actor) => {
     if (!actor.admin && !actor.permissions?.includes('documents.generate')) throw new OperationsError('Sem permissão para importar pedidos.', 403);
@@ -154,7 +190,7 @@ export function workshopProductionRouter(database: () => Firestore, now = () => 
     const db = database(), ref = db.collection(PRODUCTION_ORDERS).doc(id);
     await db.runTransaction(async tx => {
       const old = (await tx.get(ref)).data() as Omit<ProductionOrder, 'id'> | undefined;
-      if (!old || !old.imported) throw new OperationsError('Pedido não encontrado.', 404);
+      if (!old || (!old.imported && !old.labelCheckout)) throw new OperationsError('Pedido não encontrado.', 404);
       if (old.version !== version) throw new OperationsError('Este pedido foi atualizado por outra pessoa. Confira os dados e tente novamente.', 409);
       if (old.cancelled) throw new OperationsError('Este pedido foi cancelado.', 409);
       tx.set(ref, { ...finishOrder({ ...old, [stage === 'packed' ? 'packedDay' : 'shippedDay']: day }, now()),

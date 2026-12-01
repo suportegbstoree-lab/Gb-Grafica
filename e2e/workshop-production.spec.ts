@@ -107,3 +107,18 @@ test('o painel abre no submenu Gerar PDF e a oficina continua acessível', async
   await expect(link).toBeVisible();
   await expect(link).toHaveAttribute('aria-current', 'page');
 });
+
+test('painel vincula retroativamente etiquetas já enviadas sem reimportar a planilha nem alterar indicadores', async ({ page }) => {
+  const store = randomUUID(), base = '/__e2e/production-api/' + store;
+  await page.request.post(base + '/import', { data: { orders: [{ barcode: code, reference: 'Pedido antigo', dueDay: today(), units: ['["modelo",0]'] }] } });
+  await page.goto('/__e2e/production?production-store=' + store);
+  const row = page.getByRole('row').filter({ hasText: code });
+  await expect(row).toContainText('Sem etiqueta ativa vinculada');
+  await page.request.post(base + '/seed-label', { data: { barcode: code } });
+  await page.getByRole('button', { name: 'Atualizar vínculos de etiquetas', exact: true }).click();
+  await expect(row).toContainText('Etiqueta vinculada');
+  await expect(page.getByRole('status').filter({ hasText: '1 de 1 pedido(s) com etiqueta ativa vinculada' })).toBeVisible();
+  await expect(metric(page, 'Pedidos para hoje')).toHaveText('1');
+  await expect(metric(page, 'Pedidos embalados')).toHaveText('0');
+  await expect(metric(page, 'Pedidos impressos')).toHaveText('0');
+});

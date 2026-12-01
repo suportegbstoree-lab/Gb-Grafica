@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { randomUUID } from 'node:crypto';
 async function start(page: Page, store: string, role = 'admin') {
   const seed = await (await page.request.post('/__e2e/checkout-api/' + store + '/seed')).json();
@@ -81,4 +82,58 @@ test('operador não tem gestão nem bypass e a conferência cabe na tela do celu
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('button', { name: 'Confirmar unidade 1', exact: true }).click();
   expect((await state(page, store)).jobCount).toBe(0);
+});
+
+test('etiqueta avulsa sem CSV embala no painel e fica no histórico compartilhado para reimpressão', async ({ page, context }) => {
+  const store = randomUUID(), seed = await start(page, store), viewer = await context.newPage();
+  await viewer.goto('/__e2e/checkout?store=' + store + '&role=operator');
+  await viewer.getByRole('button', { name: 'Embalados', exact: true }).click();
+  await scan(page, seed.labelOnlyBarcode);
+  await expect(page.getByText('Etiqueta avulsa · conferência sem XLSX/CSV', { exact: true })).toBeVisible();
+  await expect(page.getByText('0/2 unidades conferidas')).toBeVisible();
+  for (const n of [1, 2]) await page.getByRole('button', { name: 'Confirmar unidade ' + n, exact: true }).click();
+  await expect.poll(async () => (await state(page, store)).jobCount).toBe(1);
+  expect((await state(page, store)).orders.find(order => order.barcode === seed.labelOnlyBarcode).packedDay).toBeNull();
+  await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: {} });
+  await expect(viewer.getByRole('region', { name: 'Histórico de embalados' })).toContainText(seed.labelOnlyBarcode);
+  await page.getByRole('button', { name: 'Próximo pedido' }).click();
+  await page.getByRole('button', { name: 'Embalados', exact: true }).click();
+  await page.reload();
+  await page.getByRole('button', { name: 'Embalados', exact: true }).click();
+  const history = page.getByRole('region', { name: 'Histórico de embalados' });
+  await expect(history).toContainText('Etiqueta avulsa');
+  await history.getByRole('button', { name: 'Abrir para reimprimir' }).click();
+  await expect(page.getByRole('button', { name: 'Conferência', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Reimprimir etiqueta', exact: true }).click();
+  expect((await state(page, store)).jobCount).toBe(1);
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect.poll(async () => (await state(page, store)).jobCount).toBe(2);
+  await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: {} });
+  const orders = (await state(page, store)).orders;
+  expect(orders.filter(order => order.packedDay)).toHaveLength(1);
+  await viewer.goto('/__e2e/checkout?dashboard&store=' + store);
+  await expect(viewer.getByRole('article', { name: 'Pedidos embalados', exact: true }).getByTestId('metric-value')).toHaveText('1');
+  await expect(viewer.getByRole('row').filter({ hasText: seed.labelOnlyBarcode })).toContainText('Produção personalizada');
+});
+test('etiqueta antiga sem quantidade exige informá-la antes das confirmações e da impressão', async ({ page }) => {
+  const store = randomUUID(), seed = await start(page, store);
+  await scan(page, seed.legacyLabelBarcode);
+  await expect(page.getByText(/A quantidade não foi lida com segurança/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Imprimir etiqueta', exact: true })).toBeDisabled();
+  const pdf = await PDFDocument.create(), font = await pdf.embedFont(StandardFonts.Helvetica);
+  pdf.addPage([300, 400]).drawText('3 unidades - Caderno com foto', { x: 20, y: 300, size: 12, font });
+  await page.route('https://storage.googleapis.com/test/**', route => route.fulfill({ contentType: 'application/pdf', body: Buffer.from(pdfBytes) }));
+  const pdfBytes = await pdf.save();
+  await page.getByRole('button', { name: 'Visualizar etiqueta aqui', exact: true }).click();
+  const preview = page.getByRole('dialog', { name: 'Etiqueta em conferência', exact: true });
+  await expect(preview.getByAltText('Etiqueta do pedido em conferência')).toBeVisible();
+  expect((await state(page, store)).jobCount).toBe(0);
+  await preview.getByRole('button', { name: 'Voltar à conferência', exact: true }).click();
+  await page.getByLabel(/Quantidade · Caderno personalizado/).fill('3');
+  await page.getByRole('button', { name: 'Salvar quantidades para conferência', exact: true }).click();
+  await expect(page.getByText('0/3 unidades conferidas')).toBeVisible();
+  for (const n of [1, 2]) await page.getByRole('button', { name: 'Confirmar unidade ' + n, exact: true }).click();
+  expect((await state(page, store)).jobCount).toBe(0);
+  await page.getByRole('button', { name: 'Confirmar unidade 3', exact: true }).click();
+  await expect.poll(async () => (await state(page, store)).jobCount).toBe(1);
 });

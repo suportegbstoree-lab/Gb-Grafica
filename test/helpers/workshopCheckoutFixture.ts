@@ -5,6 +5,8 @@ import { importProductionOrders, productionOrderId } from '../../src/server/work
 import { CHECKOUT_SESSIONS } from '../../src/lib/workshopCheckout';
 import { PRODUCTION_ORDERS } from '../../src/lib/workshopProduction';
 export const checkoutBarcode = 'BR123456789012A';
+export const labelOnlyBarcode = 'BR000000000007X';
+export const legacyLabelBarcode = 'BR000000000008X';
 export const checkoutActor = { uid: 'admin', admin: true, permissions: [] } as any;
 export async function checkoutFixture() {
   let clock = Date.now(), downloads = 0;
@@ -14,6 +16,10 @@ export async function checkoutFixture() {
   memory.docs.set('_staffLabelImports/' + label.importId, { state: 'ready', revision: label.revision, name: label.name });
   memory.docs.set(pagePath, { state: 'ready', label: { tracking: { barcode: checkoutBarcode }, products: [{ sku: 'A', quantity: 2 }] } });
   memory.docs.set('_staffLabelBarcodeIndex/checkout', { ...label, barcode: checkoutBarcode });
+  for (const [number, barcode, quantity] of [[2, labelOnlyBarcode, 2], [3, legacyLabelBarcode, undefined]] as const) {
+    memory.docs.set(`_staffLabelImports/${label.importId}/versions/${label.revision}/pages/${number}`, { state: 'ready', label: { tracking: { barcode }, products: [{ sku: 'FOTO', description: 'Caderno personalizado com foto', variation: 'Azul', ...(quantity ? { quantity } : {}) }] } });
+    memory.docs.set('_staffLabelBarcodeIndex/avulsa-' + number, { ...label, number, barcode });
+  }
   await importProductionOrders(memory.db, [{ barcode: checkoutBarcode, reference: 'Pedido teste', dueDay: '2026-11-30', units: [JSON.stringify(['Caderneta Azul', 0]), JSON.stringify(['Caderneta Azul', 1])] }], clock);
   const bytes = Buffer.from('%PDF-1.7\nPDF de etiqueta para teste'), bucket = { file: (name: string, options?: any) => ({ name, getMetadata: async () => [{ size: bytes.length, contentType: 'application/pdf', generation: '123' }], getSignedUrl: async (settings: any) => ['https://storage.googleapis.com/test/' + name + '?generation=' + settings.queryParams.generation], download: async () => { downloads++; if (options?.generation !== '123') throw new Error('Generation required'); return [bytes]; } }) } as any;
   const deps = { db: () => memory.db, bucket: () => bucket, now: () => clock };

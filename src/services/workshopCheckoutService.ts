@@ -1,4 +1,5 @@
-import { collection, doc, onSnapshot, query, where, limit } from 'firebase/firestore';
+import { PRODUCTION_ORDERS, type ProductionOrder } from '../lib/workshopProduction';
+import { collection, doc, onSnapshot, query, where, orderBy, limit } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { apiFetch } from './apiClient';
 import { staffPdfRequest } from './staffPdfRequest';
@@ -15,6 +16,9 @@ export const workshopCheckoutApi: CheckoutApi = {
   },
   stations: (next, error) => onSnapshot(collection(db, PRINT_STATION_VIEWS), snapshot => next(snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as PrintStationView))),
     () => error(new Error('Não foi possível acompanhar as estações. Confira sua permissão e as regras do Firestore.'))),
+  packed: (count, next, error) => onSnapshot(query(collection(db, PRODUCTION_ORDERS), where('packedDay', '>', ''), orderBy('packedDay', 'desc'), limit(Math.max(50, count))), snapshot => next(snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as ProductionOrder))), () => error(new Error('Não foi possível acompanhar os embalados. Confira a conexão e a permissão de produção.'))),
+  preview: (id, label) => request('preview', { id, label }),
+  quantities: (id, items) => request('quantities', { id, items }),
   pending: (next, error) => onSnapshot(query(collection(db, CHECKOUT_SESSIONS), where('status', '==', 'uncertain'), limit(100)), snapshot => next(snapshot.docs.map(doc => doc.data() as CheckoutSession)), () => error(new Error('Não foi possível carregar impressões pendentes.'))),
   watch: (id, next, error) => onSnapshot(doc(db, CHECKOUT_SESSIONS, id), snapshot => {
     if (!snapshot.exists()) error(new Error('A conferência não foi encontrada. Bipe o pedido novamente.'));

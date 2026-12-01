@@ -25,6 +25,14 @@ export function mountE2EWorkshopProduction(app: express.Express) {
       req.on('close', () => memory.listeners.delete(res)); return;
     }
     res.on('finish', publish);
+    if (req.path === '/seed-label') {
+      if (role !== 'admin') { res.sendStatus(403); return; }
+      const importId = 'a'.repeat(64), revision = 'b'.repeat(32), barcode = String(req.body.barcode);
+      memory.docs.set('_staffLabelImports/' + importId, { state: 'ready', revision, name: 'Anterior.pdf' });
+      memory.docs.set(`_staffLabelImports/${importId}/versions/${revision}/pages/1`, { state: 'ready', label: { tracking: { barcode } } });
+      memory.docs.set('_staffLabelBarcodeIndex/active', { importId, revision, number: 1, barcode });
+      res.json({ ok: true }); return;
+    }
     if (req.path === '/consolidate') {
       if (!['admin', 'generate'].includes(role)) { res.sendStatus(403); return; }
       void (async () => {

@@ -31,6 +31,7 @@ export default function StaffDocuments({
   visible = true,
   onProgress,
   storageOwner,
+  startInFreeEditor = false,
 }: {
   fonts: PersonalizationFont[];
   api?: StaffDocumentApi;
@@ -41,6 +42,7 @@ export default function StaffDocuments({
   visible?: boolean;
   onProgress?: (value: StaffPdfQueueProgressValue) => void;
   storageOwner?: string;
+  startInFreeEditor?: boolean;
 }) {
   const [rows, setRows] = React.useState<StaffDocumentView[]>([]),
     [next, setNext] = React.useState<string>(),
@@ -136,7 +138,7 @@ export default function StaffDocuments({
         </p>
       </header>
       <React.Fragment key={String(canGenerate)}>
-        <StaffPdfWorkspace storageOwner={storageOwner} fonts={fonts} canGenerate={canGenerate} canManage={canManageTemplates} onGenerated={load} timingApi={timingApi} api={libraryApi} visible={visible} onProgress={onProgress}/>
+        <StaffPdfWorkspace startInFreeEditor={startInFreeEditor} storageOwner={storageOwner} fonts={fonts} canGenerate={canGenerate} canManage={canManageTemplates} onGenerated={load} timingApi={timingApi} api={libraryApi} visible={visible} onProgress={onProgress}/>
       </React.Fragment>
       {error && (
         <p role="alert" className="rounded-xl bg-red-950 p-4 text-red-200">

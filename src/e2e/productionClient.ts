@@ -13,6 +13,7 @@ export function productionFixtureClient(store: string, role = 'admin'): Workshop
   return {
     async importOrders(orders) { for (let start = 0; start < orders.length; start += 25) await post('/import', { orders: orders.slice(start, start + 25) }); },
     reconcile: () => post('/reconcile', {}),
+    syncLabels: (input = {}) => post('/sync-labels', input),
     mark: (id, version, stage, day) => post('/mark', { id, version, stage, day }),
     consolidated: (batchId, units) => post('/consolidate', { batchId, units }),
     watch(_day, next, error) {

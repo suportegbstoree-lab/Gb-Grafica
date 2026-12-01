@@ -72,6 +72,7 @@ import ConfirmDialog from "./ConfirmDialog";
 import EditorModal from "./EditorModal";
 import { useStaffPdfInitial } from "./useStaffPdfInitial";
 import { beginWorkTask, workApi, type WorkApi } from "../services/workService";
+const FreePdfEditor = React.lazy(() => import("./FreePdfEditor"));
 const QUEUE_PAGE_SIZE = 50;
 interface QueueItem {
   id: string;
@@ -122,6 +123,7 @@ export default function StaffPdfWorkspace({
   visible = true,
   onProgress,
   storageOwner,
+  startInFreeEditor = false,
 }: {
   fonts: PersonalizationFont[];
   canManage?: boolean;
@@ -132,6 +134,7 @@ export default function StaffPdfWorkspace({
   visible?: boolean;
   onProgress?: (value: StaffPdfQueueProgressValue) => void;
   storageOwner?: string;
+  startInFreeEditor?: boolean;
 }) {
   const { queue, current: savedQueue, update: setQueue, flush: flushQueue, ready: queueReady, error: queueError } =
     useStaffPdfQueue<QueueItem>(canGenerate ? storageOwner : undefined);
@@ -142,12 +145,14 @@ export default function StaffPdfWorkspace({
       layouts: [],
       truncated: false,
     }),
-    [tab, setTab] = React.useState<"edit" | "library" | "csv" | "observations">(canGenerate ? "edit" : "library"),
+    [tab, setTab] = React.useState<"edit" | "library" | "csv" | "observations" | "free">(canGenerate ? (startInFreeEditor ? "free" : "edit") : "library"),
     [busy, setBusy] = React.useState(false),
     [error, setError] = React.useState(""),
     [message, setMessage] = React.useState(""),
     [picker, setPicker] = React.useState<"base" | "layout">(),
     [autoTemplate, setAutoTemplate] = React.useState(true);
+  const [freeOpened, setFreeOpened] = React.useState(startInFreeEditor && canGenerate);
+  React.useEffect(() => { if (startInFreeEditor && canGenerate) { setTab("free"); setFreeOpened(true); } }, [startInFreeEditor, canGenerate]);
   const data = React.useMemo(
     () => ({
       ...library,
@@ -1274,10 +1279,14 @@ export default function StaffPdfWorkspace({
           aria-pressed={tab === "observations"} className="rounded-lg border border-gray-700 px-4 py-2">
           Pedidos em Observação
         </button>}
+        {canGenerate && <button type="button" disabled={busy} onClick={() => { setFreeOpened(true); setTab("free"); }}
+          aria-pressed={tab === "free"} className="ml-auto rounded-lg border border-gray-700 px-4 py-2">
+          Editor livre
+        </button>}
         <button
           disabled={busy}
           onClick={() => void reload().catch((e) => setError(e.message))}
-          className="ml-auto rounded-lg border border-gray-700 px-4 py-2"
+          className="rounded-lg border border-gray-700 px-4 py-2"
         >
           Atualizar biblioteca
         </button>
@@ -1299,6 +1308,11 @@ export default function StaffPdfWorkspace({
         </p>
       )}
       {progress && <StaffPdfQueueProgress value={progress} />}
+      {freeOpened && canGenerate && (
+        <div hidden={!visible || tab !== "free"}><React.Suspense fallback={<p role="status">Abrindo editor livre…</p>}>
+          <FreePdfEditor owner={storageOwner} fonts={fonts} api={api} />
+        </React.Suspense></div>
+      )}
       {visible && tab === "library" && canManage && (
         <StaffPdfLibraryEditor
           data={data}

@@ -1,5 +1,5 @@
 import express from 'express';
-import { checkoutFixture, checkoutActor, checkoutBarcode } from '../test/helpers/workshopCheckoutFixture.js';
+import { checkoutFixture, checkoutActor, checkoutBarcode, labelOnlyBarcode, legacyLabelBarcode } from '../test/helpers/workshopCheckoutFixture.js';
 import { workshopCheckoutRouter, workshopPrintAgentRouter } from '../src/server/workshopCheckout.js';
 import { CHECKOUT_SESSIONS, PRINT_STATION_VIEWS } from '../src/lib/workshopCheckout.js';
 import { PRODUCTION_ORDERS } from '../src/lib/workshopProduction.js';
@@ -21,7 +21,7 @@ export function mountE2EWorkshopCheckout(app: express.Express) {
       if (req.path === '/live') { res.setHeader('Content-Type', 'text/event-stream'); res.setHeader('Cache-Control', 'no-store'); res.flushHeaders(); listeners.add(res); publish(); req.on('close', () => listeners.delete(res)); return; }
       res.on('finish', publish);
       if (req.path === '/state') { res.json(snapshot()); return; }
-      if (req.path === '/seed') { res.json({ stationId: f.paired.stationId, barcode: checkoutBarcode }); return; }
+      if (req.path === '/seed') { res.json({ stationId: f.paired.stationId, barcode: checkoutBarcode, labelOnlyBarcode, legacyLabelBarcode }); return; }
       if (req.path === '/mock-agent') {
         void (async () => {
           const claimToken = 'c'.repeat(64), id = f.paired.stationId;
