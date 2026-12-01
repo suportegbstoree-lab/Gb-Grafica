@@ -72,6 +72,7 @@ import ConfirmDialog from "./ConfirmDialog";
 import EditorModal from "./EditorModal";
 import { useStaffPdfInitial } from "./useStaffPdfInitial";
 import { beginWorkTask, workApi, type WorkApi } from "../services/workService";
+const WorkshopManualOrders = React.lazy(() => import("./WorkshopManualOrders"));
 const FreePdfEditor = React.lazy(() => import("./FreePdfEditor"));
 const QUEUE_PAGE_SIZE = 50;
 interface QueueItem {
@@ -145,12 +146,13 @@ export default function StaffPdfWorkspace({
       layouts: [],
       truncated: false,
     }),
-    [tab, setTab] = React.useState<"edit" | "library" | "csv" | "observations" | "free">(canGenerate ? (startInFreeEditor ? "free" : "edit") : "library"),
+    [tab, setTab] = React.useState<"edit" | "library" | "csv" | "observations" | "free" | "manual">(canGenerate ? (startInFreeEditor ? "free" : "edit") : "library"),
     [busy, setBusy] = React.useState(false),
     [error, setError] = React.useState(""),
     [message, setMessage] = React.useState(""),
     [picker, setPicker] = React.useState<"base" | "layout">(),
     [autoTemplate, setAutoTemplate] = React.useState(true);
+  const [manualOpened, setManualOpened] = React.useState(false);
   const [freeOpened, setFreeOpened] = React.useState(startInFreeEditor && canGenerate);
   React.useEffect(() => { if (startInFreeEditor && canGenerate) { setTab("free"); setFreeOpened(true); } }, [startInFreeEditor, canGenerate]);
   const data = React.useMemo(
@@ -1279,6 +1281,8 @@ export default function StaffPdfWorkspace({
           aria-pressed={tab === "observations"} className="rounded-lg border border-gray-700 px-4 py-2">
           Pedidos em Observação
         </button>}
+        {canGenerate && <button type="button" disabled={busy} onClick={() => { setManualOpened(true); setTab("manual"); }}
+          aria-pressed={tab === "manual"} className="rounded-lg border border-gray-700 px-4 py-2">Pedidos manuais</button>}
         {canGenerate && <button type="button" disabled={busy} onClick={() => { setFreeOpened(true); setTab("free"); }}
           aria-pressed={tab === "free"} className="ml-auto rounded-lg border border-gray-700 px-4 py-2">
           Editor livre
@@ -1308,6 +1312,9 @@ export default function StaffPdfWorkspace({
         </p>
       )}
       {progress && <StaffPdfQueueProgress value={progress} />}
+      {manualOpened && canGenerate && <div hidden={!visible || tab !== "manual"}>
+        <React.Suspense fallback={<p role="status">Abrindo pedidos manuais…</p>}><WorkshopManualOrders active={visible && tab === "manual"} api={api} fonts={fonts} owner={storageOwner} onGenerated={async () => { setBatchRevision(n => n + 1); await onGenerated(); }} /></React.Suspense>
+      </div>}
       {freeOpened && canGenerate && (
         <div hidden={!visible || tab !== "free"}><React.Suspense fallback={<p role="status">Abrindo editor livre…</p>}>
           <FreePdfEditor owner={storageOwner} fonts={fonts} api={api} />

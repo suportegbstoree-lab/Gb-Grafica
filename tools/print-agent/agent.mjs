@@ -8,6 +8,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline/promises';
 const execute = promisify(execFile), MAX_PDF = 50 * 1024 * 1024;
+export const AGENT_VERSION = '2026.12.01.2';
 export const digest = value => createHash('sha256').update(value).digest('hex');
 export function serverOrigin(value, development = false) {
   const url = new URL(value);
@@ -108,10 +109,25 @@ export function client(config, fetcher = fetch) {
 export function verifyPdf(bytes, job) {
   if (!Number.isSafeInteger(job.bytes) || job.bytes < 8 || job.bytes > MAX_PDF || !/^[a-f0-9]{64}$/.test(job.sha256) || bytes.length !== job.bytes || bytes.subarray(0, 5).toString() !== '%PDF-' || digest(bytes) !== job.sha256) throw new Error('O PDF recebido não corresponde à tarefa autorizada.');
 }
+/** Print failures used to be acknowledged without showing their cause in the terminal. */
+export function printFailureSummary(error) {
+  const clean = value => String(value ?? '').replace(/https?:\/\/[^\s]+/gi, '[URL omitida]').replace(/Bearer\s+[^\s]+/gi, 'Bearer [omitido]').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trim().slice(0, 1400);
+  const details = [error?.stderr, error?.stdout].map(clean).filter(Boolean);
+  if (details.length) return details.join(' | ');
+  if (error?.code === 'ENOENT') return 'Programa de impressao nao encontrado. Execute o instalador atualizado do agente.';
+  if (error?.killed || error?.signal === 'SIGTERM') return 'Tempo limite do renderizador excedido. Confira fisicamente a impressao antes de tentar outra copia.';
+  return clean(error?.message || 'Falha sem detalhes no renderizador.');
+}
+async function reportPrintStatus(deps, message) {
+  try { await deps.status?.(message); } catch { /* Status messages never change the printing receipt. */ }
+}
+async function reportPrintFailure(deps, stage, error) {
+  try { await deps.report?.(stage, printFailureSummary(error)); } catch { /* Diagnostics never change the printing receipt. */ }
+}
 /** All external operations are injectable, including the durable journal, for crash tests. */
 export async function processTask(state, deps) {
   const save = async patch => { Object.assign(state, patch); await deps.save(state); };
-  const reply = async outcome => { await deps.api('finish', { id: state.id, claimToken: state.claimToken, outcome, receipt: state.id + ':' + state.sha256 }); await save({ phase: 'acked' }); await deps.clean?.(); return 'done'; };
+  const reply = async outcome => { await deps.api('finish', { id: state.id, claimToken: state.claimToken, outcome, receipt: state.id + ':' + state.sha256 }); await save({ phase: 'acked' }); await deps.clean?.(); await reportPrintStatus(deps, 'Recibo confirmado: ' + ({ accepted: 'aceite do Windows', failed: 'falha antes da impressao', uncertain: 'impressao incerta' }[outcome] || outcome)); return 'done'; };
   if (state.phase === 'submitted') return reply('accepted');
   if (['submitting', 'uncertain'].includes(state.phase)) { await save({ phase: 'uncertain' }); return reply('uncertain'); }
   if (state.phase === 'failed') return reply('failed');
@@ -125,22 +141,26 @@ export async function processTask(state, deps) {
   if (job.state === 'uncertain' || (job.state === 'printing' && !['authorizing', 'downloaded'].includes(state.phase))) {
     await save({ phase: 'uncertain' }); return reply('uncertain');
   }
+  await reportPrintStatus(deps, 'Tarefa recebida ' + job.id.slice(0, 8) + '. Conferindo impressora e PDF.');
   let file;
   try {
     file = await deps.preflight(job.printer);
     const bytes = await deps.api('file', { id: job.id, claimToken: state.claimToken }, true);
     verifyPdf(bytes, job); await deps.storePdf(file, bytes); await save({ phase: 'downloaded' });
+    await reportPrintStatus(deps, 'PDF validado.');
   } catch (error) {
     // No OS printing call has happened in this branch. A retry can be safely authorized.
+    await reportPrintFailure(deps, 'Preparacao', error);
     await save({ phase: 'failed' }); return reply('failed');
   }
   await save({ phase: 'authorizing' });
   // A lost start acknowledgement may be repeated: it has no printing side effect.
   await deps.api('start', { id: job.id, claimToken: state.claimToken });
   await save({ phase: 'submitting' });
+  await reportPrintStatus(deps, 'Enviando etiqueta ao Windows...');
   try { await deps.print(job.printer, file); }
-  catch (error) { await save({ phase: 'uncertain' }); return reply('uncertain'); }
-  await save({ phase: 'submitted' }); return reply('accepted');
+  catch (error) { await reportPrintFailure(deps, 'Envio ao Windows', error); await save({ phase: 'uncertain' }); return reply('uncertain'); }
+  await save({ phase: 'submitted' }); await reportPrintStatus(deps, 'Arquivo entregue ao Windows. Confirmando recibo no site...'); return reply('accepted');
 }
 async function readJson(file) { try { return JSON.parse(await readFile(file, 'utf8')); } catch (error) { if (error.code === 'ENOENT') return undefined; throw error; } }
 async function lock(directory) {
@@ -174,6 +194,7 @@ async function setup(directory) {
 }
 async function main() {
   if (process.platform !== 'win32') throw new Error('Este agente foi preparado para Windows.');
+  console.log('Agente GB ' + AGENT_VERSION);
   const directory = path.join(process.env.LOCALAPPDATA || os.homedir(), 'GBGrafica', 'PrintAgent');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const release = await lock(directory);
@@ -191,6 +212,9 @@ async function main() {
     const engine = await printEngine(config); executable = engine.executable; await heartbeat();
     const timer = setInterval(() => void heartbeat(), 20000);
     console.log('Modo de impressão: ' + engine.name);
+    console.log('Renderizador: ' + executable);
+    console.log('Impressoras disponiveis: ' + (printerList.join(', ') || 'nenhuma; confira o driver no Windows'));
+    console.log('Aguardando tarefa do checkout do site.');
     console.log('Agente GB conectado. Mantenha esta janela aberta ou minimizada. Ctrl+C para sair.');
     process.once('SIGINT', () => { clearInterval(timer); void release().finally(() => process.exit(0)); });
     for (;;) {
@@ -199,6 +223,8 @@ async function main() {
         let paper;
         const result = await processTask(state, {
           api, save: value => atomicJson(journal, value),
+          report: (stage, message) => console.error('Falha de impressao [' + stage + ']: ' + message),
+          status: message => console.log(message),
           preflight: async printer => {
             if (!printerList.includes(printer)) { await heartbeat(); if (!printerList.includes(printer)) throw new Error('Impressora não instalada.'); }
             await access(executable);

@@ -1,3 +1,4 @@
+import { addManualBatchItem } from './workshopManualBatch.js';
 import express from "express";
 import { createHash } from "node:crypto";
 import {
@@ -129,6 +130,7 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
     data: any,
     expiresAt: string,
   ) {
+    if (data.job?.kind === 'manual') throw new OperationsError('Este pedido manual já possui um PDF salvo. Use o download do arquivo no lote.', 409);
     const expiry = Math.min(now() + 300000, Date.parse(expiresAt));
     const url = async (key: string) => {
       if (!/^[a-f0-9]{64}$/.test(key))
@@ -317,6 +319,10 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
       });
     }),
   );
+  router.post('/:batchId/manual-items', action(async (req, res) => {
+    const item = await addManualBatchItem(services(), req.params.batchId, req.body?.documentId, actor(res), now());
+    res.json({ item: itemView(item.id, item) });
+  }));
   router.post(
     "/:batchId/items",
     action(async (req, res) => {

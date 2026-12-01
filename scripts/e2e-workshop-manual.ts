@@ -1,0 +1,64 @@
+import express from 'express';
+import { createHash } from 'node:crypto';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { memoryFirestore } from '../test/helpers/memoryFirestore.js';
+import { createStaffPdfLibraryRouter } from '../src/server/staffPdfLibrary.js';
+import { createStaffDocumentRouters } from '../src/server/staffDocuments.js';
+import { labelTrackingIndex } from '../src/server/staffLabelTracking.js';
+
+/** Isolated real routers, Firestore and Storage substitutes. No production credentials or network. */
+export function mountE2EWorkshopManual(app: express.Express) {
+  const scopes = new Map<string, Promise<express.Router>>();
+  app.use('/__e2e/manual/:scope', (req, res, next) => {
+    const scope = req.params.scope;
+    if (!scopes.has(scope)) scopes.set(scope, build(scope));
+    void scopes.get(scope)!.then(router => router(req, res, next)).catch(next);
+  });
+  async function build(scope: string) {
+    const router = express.Router(), memory = memoryFirestore(), { db, docs } = memory;
+    const objects = new Map<string, { bytes: Buffer; meta: any }>(); let generation = 10;
+    const importId = 'a'.repeat(64), revision = 'b'.repeat(32), headerPath = '_staffLabelImports/' + importId;
+    docs.set(headerPath, { id: importId, revision, name: 'Etiquetas da semana.pdf', state: 'ready', total: 4, count: 4, importedAt: Date.now(), confirmed: true, trackingVersion: 1 });
+    for (const [index, name] of ['Cadernos com foto', 'Adesivos', '2 Receitas'].entries()) docs.set('_staffLabelCategories/' + String(index + 1).repeat(64), { name });
+    const products = ['Caderno 10', 'Caderno 2', 'Adesivo Floral', 'Receitas da Maria'];
+    const bucket = {
+      name: 'e2e.test',
+      combine: async (sources: any[], destination: any) => {
+        const bytes = Buffer.concat(sources.map(source => objects.get(source.name)!.bytes));
+        objects.set(destination.name, { bytes, meta: { generation: String(++generation), size: bytes.length } });
+      },
+      file(name: string, opts?: any) {
+        function entry() { const result = objects.get(name); if (!result || opts?.generation && opts.generation !== String(result.meta.generation)) throw Object.assign(new Error('missing'), { code: 404 }); return result; }
+        return { name, generation: opts?.generation, exists: async () => [objects.has(name)], getMetadata: async () => [entry().meta],
+          download: async (range?: any) => [range ? entry().bytes.subarray(range.start, range.end + 1) : entry().bytes],
+          save: async (bytes: Buffer, options: any) => { if (options.preconditionOpts?.ifGenerationMatch === 0 && objects.has(name)) throw Object.assign(new Error('exists'), { code: 412 }); objects.set(name, { bytes: Buffer.from(bytes), meta: { ...options.metadata, generation: String(++generation), size: bytes.length } }); },
+          delete: async () => { objects.delete(name); },
+          getSignedUrl: async () => [`/__e2e/manual/${scope}/files/${Buffer.from(name).toString('base64url')}`],
+        };
+      },
+    };
+    for (let i = 0; i < products.length; i++) {
+      const barcode = '000123456789000' + i, key = createHash('sha256').update('product-' + i).digest('hex');
+      const label = { number: i + 1, products: [{ key, sku: 'SKU' + i, description: products[i], variation: '', quantity: 1 }], tracking: { version: 1, barcode } };
+      docs.set(`${headerPath}/versions/${revision}/pages/${i + 1}`, { state: 'ready', number: i + 1, label });
+      docs.set(labelTrackingIndex(db, { id: importId, revision }, i + 1).path, { barcode, importId, revision, number: i + 1 });
+      docs.set('_staffLabelProductCategories/' + key, { key, categoryId: (i < 2 ? '1' : i === 2 ? '2' : '3').repeat(64) });
+      const pdf = await PDFDocument.create(), font = await pdf.embedFont(StandardFonts.Helvetica), page = pdf.addPage([288, 432]);
+      page.drawText(products[i], { x: 20, y: 390, size: 16, font }); page.drawText(barcode, { x: 20, y: 350, size: 13, font });
+      await bucket.file(`staff-label-imports/${importId}/${revision}/${i + 1}.pdf`).save(Buffer.from(await pdf.save()), { metadata: { contentType: 'application/pdf' } });
+    }
+    router.get('/files/:file', (req, res) => { const entry = objects.get(Buffer.from(req.params.file, 'base64url').toString()); if (!entry) return void res.sendStatus(404); res.type(entry.meta.contentType || 'application/pdf').send(entry.bytes); });
+    router.post('/upload/:id', express.raw({ type: 'application/pdf', limit: '50mb' }), (req, res) => {
+      const name = `staff-documents/ana/${req.params.id}/upload.pdf`;
+      objects.set(name, { bytes: req.body, meta: { contentType: 'application/pdf', generation: String(++generation), size: req.body.length, metadata: { ownerId: 'ana', documentId: req.params.id } } }); res.json({ saved: true });
+    });
+    router.get('/inspect', (_req, res) => res.json({
+      documents: [...docs].filter(([path, value]) => path.startsWith('_staffDocuments/') && value.status === 'ready').map(([path, value]) => ({ id: path.split('/').at(-1), label: (value.customization as any)?.manualLabel })),
+      items: [...docs].filter(([path]) => path.startsWith('_staffPdfBatchItems/')).map(([path, value]) => ({ id: path.split('/').at(-1), ...value })),
+    }));
+    const deps = { services: () => ({ db, bucket }) as any, origin: () => 'https://example.test', authorize: async () => ({ uid: 'ana', admin: false, permissions: ['documents.generate'] }) };
+    router.use('/library', createStaffPdfLibraryRouter(deps));
+    router.use('/documents', createStaffDocumentRouters(deps).admin);
+    return router;
+  }
+}

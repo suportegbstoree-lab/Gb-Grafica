@@ -80,6 +80,7 @@ export type StaffPdfArchiveResult =
   | { empty: true };
 
 export interface StaffPdfBatchApi {
+  addManual?(batchId: string, documentId: string): Promise<StaffPdfBatchItemView>;
   list(cursor?: string): Promise<{ batches: StaffPdfBatchView[]; next?: string }>;
   rename(id: string, name: string): Promise<StaffPdfBatchView>;
   create(requestId: string, name?: string, marketplace?: StaffPdfMarketplace): Promise<StaffPdfBatchView>;

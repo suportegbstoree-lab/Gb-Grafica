@@ -1,3 +1,4 @@
+import { checkManualLabel } from './workshopManualLabels.js';
 import { randomUUID, createHash } from "node:crypto";
 import { freePdfManifest } from '../lib/freePdf.js';
 import { PDFDocument } from "pdf-lib";
@@ -362,6 +363,7 @@ export function createStaffDocumentRouters(deps: StaffDocumentDeps) {
         };
       await services().db.runTransaction(async (tx) => {
         const old = (await tx.get(ref)).data();
+        if (freePdf !== undefined && text.manualLabel) await checkManualLabel(services().db, text.manualLabel, tx);
         if (old) {
           if (
             old.ownerId !== user.uid ||
@@ -501,6 +503,7 @@ export function createStaffDocumentRouters(deps: StaffDocumentDeps) {
               "A geração mudou. Atualize a lista.",
               409,
             );
+          if (data.freePdf && data.customization.manualLabel) await checkManualLabel(db, data.customization.manualLabel, tx);
           const audit = await prepareWorkActivity(
             db,
             who,

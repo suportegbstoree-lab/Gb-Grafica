@@ -6,9 +6,9 @@ Windows 10/11, impressora térmica instalada com driver Windows (USB ou rede).
 
 1. No site, entre em Gerar PDF > Checkout de pedidos > Configurar checkout e estações e baixe o agente atual.
 2. Extraia o ZIP. Se já usa o agente, resolva as impressões pendentes no site, aguarde o recibo e feche a janela do agente antes de executar `Instalar.cmd`.
-3. O instalador baixa Node 22 oficial e verifica seu SHA-256. A impressão térmica usa **GPL Ghostscript x64, versão 10.08 ou superior**, instalado separadamente. Se não o encontrar, abre https://ghostscript.com/releases/gsdnld.html: instale a versão atual GPL x64, conclua a instalação e pressione Enter no instalador do agente. O pacote não redistribui Ghostscript.
+3. O instalador baixa Node 22 oficial e verifica seu SHA-256. A impressão térmica usa **GNU AGPL Ghostscript x64, versão 10.08 ou superior**. Se não estiver instalado, o instalador baixa automaticamente o executável oficial 10.08 x64 (cerca de 62 MB), confere o SHA-256 publicado e abre a instalação oficial. Basta concluir essa janela; não precisa procurar no WinGet ou baixar por outro computador. A licença e a confirmação do instalador oficial continuam visíveis. O ZIP não redistribui binários de terceiros.
 4. Uma instalação existente preserva `config.json` e `journal.json`, sem pedir novo pareamento. Na primeira instalação, gere uma estação no site e informe a URL HTTPS da loja e o código de uso único (10 minutos). Não é necessário certificado QZ nem chave do Firebase.
-5. Abra o atalho `Iniciar Agente GB`. O console deve indicar **Térmica P&B de 1 bit**. Mantenha a janela aberta/minimizada; iniciar com o Windows é opcional.
+5. Ao terminar, o instalador abre o agente. Nas próximas vezes, use o atalho `Iniciar Agente GB`. O console deve indicar **Agente GB 2026.12.01.2** e **Térmica P&B de 1 bit**. Mantenha a janela aberta/minimizada; iniciar com o Windows é opcional.
 6. Nas preferências da impressora Windows, configure o tamanho real da etiqueta (ex.: 100 × 150 mm), orientação e resolução da térmica. O agente lê o tamanho do papel desse driver antes da impressão e usa sua resolução nativa. No site, selecione estação/impressora e confira uma impressão de teste antes de usar o lote inteiro.
 
 ## Conferir, imprimir e embalar
@@ -16,6 +16,16 @@ Windows 10/11, impressora térmica instalada com driver Windows (USB ou rede).
 O leitor funciona como teclado e envia Enter após o rastreio. A conferência abre em uma janela flutuante no site, com ações fixas no rodapé. É possível minimizar e retomar sem cancelar nem perder os itens conferidos.
 
 Cada unidade requer confirmação, tanto para planilha quanto para etiqueta avulsa. Só o último clique envia a etiqueta, ou o botão Imprimir quando há mais de uma etiqueta para o mesmo rastreio. Bipes repetidos não conferem itens. O pedido entra em Embalados após o agente informar o envio ao sistema de impressão do Windows; não vira Enviado. O histórico de Embalados e a reimpressão ficam no próprio checkout.
+
+## Se não imprimir
+
+Confira a versão e o modo exibidos no terminal. Se não aparecer `2026.12.01.2`, feche o agente antigo e instale o ZIP atualizado. Instalar apenas Ghostscript não atualiza o agente.
+
+Durante uma tarefa, o terminal mostra Tarefa recebida, PDF validado, Enviando etiqueta ao Windows e Recibo confirmado. Se continuar apenas em Aguardando tarefa, confira no site a estação/impressora escolhidas e o estado da conferência. Se informar aceite do Windows sem sair papel, confira a fila e o driver no Windows: aceite não detecta saída física.
+
+O terminal agora informa a etapa e os detalhes da falha: `Preparacao` (impressora, papel ou arquivo antes de chamar o Windows) ou `Envio ao Windows` (falha/timeout do renderizador, com saída física incerta). Copie esse texto para diagnóstico. Não envie `config.json`, token da estação ou a pasta de instalação.
+
+Falhas e impressões incertas continuam exigindo a resolução apropriada no site; o diagnóstico não dispara outra cópia automaticamente. A instalação/download automática da dependência não substitui a investigação de erro do driver ou da impressão física.
 
 ## Qualidade térmica e pontinhos
 
@@ -45,4 +55,6 @@ Os dados locais ficam em `%LOCALAPPDATA%\GBGrafica\PrintAgent`: token restrito �
 
 Compatibilidade técnica: é possível escolher explicitamente `"printEngine":"sumatra"` no config.json, com SumatraPDF instalado. Esse modo solicita monochrome, uma cópia e simplex, mas não possui a garantia de saída de 1 bit do modo thermal. Só altere com o agente fechado e sem impressão pendente. `"printEngine":"thermal"` é o padrão, inclusive em configurações antigas sem essa propriedade. Um caminho personalizado de Ghostscript pode ser definido em `"ghostscript"`.
 
-Ghostscript e SumatraPDF são programas externos instalados separadamente. A execução usa argumentos literais, sem shell; tamanho/nome da impressora nunca são inseridos em código PostScript. O modo de compatibilidade não é usado automaticamente em falhas.
+Ghostscript e SumatraPDF são programas externos. O instalador do agente baixa e abre a instalação oficial do Ghostscript quando necessário; o SumatraPDF é opcional e instalado separadamente. A execução usa argumentos literais, sem shell; tamanho/nome da impressora nunca são inseridos em código PostScript. O modo de compatibilidade não é usado automaticamente em falhas.
+
+Download oficial fixado: https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/tag/gs10080. SHA-256 do instalador x64: `52a91b8bf09298788d7a57b9206127026c23eacd75405f0a131e26dc381dce50`. A Artifex desabilitou a instalação silenciosa: https://artifex.com/blog/ghostscript-10.01.0-disabling-silent-install-option.

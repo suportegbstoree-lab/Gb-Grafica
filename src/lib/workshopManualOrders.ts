@@ -1,0 +1,31 @@
+import { labelBarcode } from './staffLabelTracking.js';
+import type { LabelArchiveHeader, ImportedLabel, LabelCategoryDirectory } from './staffLabelImport.js';
+import { compareStaffPdfNames } from './staffPdf.js';
+
+/** The complete tracking code identifies the shipping label; SKU is never an order identifier. */
+export interface ManualLabelLink { importId: string; revision: string; number: number; barcode: string }
+export function manualLabelLink(value: unknown): ManualLabelLink {
+  const input = value as ManualLabelLink;
+  if (!input || !/^[a-f0-9]{64}$/.test(input.importId) || !/^[a-f0-9]{32}$/.test(input.revision) ||
+    !Number.isSafeInteger(input.number) || input.number < 1 || input.number > 100000 ||
+    typeof input.barcode !== 'string' || !input.barcode || labelBarcode(input.barcode) !== input.barcode)
+    throw new Error('Vínculo da etiqueta inválido. Abra novamente o pedido manual.');
+  return { importId: input.importId, revision: input.revision, number: input.number, barcode: input.barcode };
+}
+export interface ManualLabelEntry { key: string; header: LabelArchiveHeader; label: ImportedLabel; title: string }
+export const manualLabelKey = (importId: string, revision: string, number: number) => JSON.stringify([importId, revision, number]);
+export function manualLabelEntries(imports: { header: LabelArchiveHeader; pages: ImportedLabel[] }[]): ManualLabelEntry[] {
+  return imports.flatMap(({ header, pages }) => header.state !== 'ready' ? [] : pages.filter(page => !page.excluded && Number.isSafeInteger(page.number)).map(label => ({
+    key: manualLabelKey(header.id, header.revision, label.number!), header, label,
+    title: label.products.map(p => [p.description || p.sku, p.variation].filter(Boolean).join(' · ')).join(' / ') || `Etiqueta ${label.number}`,
+  }))).sort((a, b) => compareStaffPdfNames(a.title, b.title) || compareStaffPdfNames(a.label.tracking?.barcode ?? '', b.label.tracking?.barcode ?? '') || a.key.localeCompare(b.key));
+}
+export type ManualCategorySort = 'name-asc' | 'name-desc' | 'count-asc' | 'count-desc';
+export function manualCategories(directory: LabelCategoryDirectory, entries: ManualLabelEntry[], sort: ManualCategorySort) {
+  const groups = directory.categories.map(category => ({ ...category, entries: entries.filter(entry => entry.label.products.some(product => directory.assignments[product.key] === category.id)) }));
+  const alphabetic = (a: typeof groups[number], b: typeof groups[number]) => compareStaffPdfNames(a.name, b.name);
+  return groups.sort((a, b) => sort === 'count-asc' ? a.entries.length - b.entries.length || alphabetic(a, b)
+    : sort === 'count-desc' ? b.entries.length - a.entries.length || alphabetic(a, b)
+    : (sort === 'name-desc' ? -1 : 1) * alphabetic(a, b));
+}
+export const manualSearchText = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');

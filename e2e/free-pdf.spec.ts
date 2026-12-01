@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { PDFDocument } from 'pdf-lib';
 import { unzipSync, strFromU8 } from 'fflate';
-async function open(page: Page) { await page.goto('/__e2e/free-pdf?owner=' + randomUUID()); await expect(page.getByRole('button', { name: 'Adicionar texto', exact: true })).toBeEnabled(); await expect(page.getByTestId('free-pdf-canvas')).toBeVisible(); }
+async function open(page: Page) { await page.goto('/__e2e/free-pdf?owner=' + randomUUID()); await expect(page.getByRole('button', { name: 'Adicionar texto', exact: true })).toBeEnabled(); await expect(page.getByTestId('free-pdf-canvas')).toBeVisible(); await page.getByRole('button', { name: 'Novo em branco', exact: true }).click(); await page.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click(); }
 async function image(page: Page, name = 'foto.png') {
   const base64 = await page.evaluate(() => { const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 128; const ctx = canvas.getContext('2d')!; ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 128, 128); ctx.fillStyle = '#0000ff'; ctx.fillRect(128, 0, 128, 128); return canvas.toDataURL('image/png').split(',')[1]; });
   return { name, mimeType: 'image/png', buffer: Buffer.from(base64, 'base64') };

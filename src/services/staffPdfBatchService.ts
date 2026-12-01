@@ -9,6 +9,7 @@ import { readStaffPdf, staffPdfRequest } from "./staffPdfRequest";
 import { exportStaffPdf } from "./staffPdfRender";
 
 export const staffPdfBatchApi: StaffPdfBatchApi = {
+  addManual: async (batchId, documentId) => (await staffPdfRequest(`/batches/${batchId}/manual-items`, { documentId })).item,
   list: (cursor) => staffPdfRequest(`/batches${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
   create: async (requestId, name, marketplace) =>
     (await staffPdfRequest("/batches", { requestId, name, marketplace })).batch,

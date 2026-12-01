@@ -1,3 +1,4 @@
+import { mountE2EWorkshopManual } from './e2e-workshop-manual.js';
 import { mountE2EOperations } from './e2e-operations.js';
 import { mountE2EWorkshopCheckout } from './e2e-workshop-checkout.js';
 import { mountE2EWorkshopProduction } from './e2e-workshop-production.js';
@@ -65,6 +66,7 @@ async function startE2EServer() {
     res.locals.user = { admin:req.get('x-e2e-label-admin')==='true',permissions: ['documents.generate'] };
     labelFixtures.get(store)!(req, res, next);
   });
+  mountE2EWorkshopManual(app);
   mountE2EOperations(app);
   mountE2EWorkshopProduction(app);
   mountE2EWorkshopCheckout(app);

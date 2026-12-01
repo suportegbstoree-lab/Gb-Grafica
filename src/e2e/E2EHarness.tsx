@@ -1,3 +1,4 @@
+import ManualOrdersFixture from './ManualOrdersFixture';
 import { fixtureNfeAdminApi } from './nfeFixture';
 import { createSalesAdminApi } from '../services/salesService';
 import PersonalizationFontLoader from '../components/PersonalizationFontLoader';
@@ -531,6 +532,7 @@ export default function E2EHarness() {
         <Route path="/__e2e/imported-labels" element={<StaffLabelFixture />} />
         <Route path="/__e2e/checkout" element={<CheckoutFixture />} />
         <Route path="/__e2e/production" element={<ProductionFixture />} />
+        <Route path="/__e2e/manual-orders" element={<ManualOrdersFixture />} />
         <Route path="/__e2e/free-pdf" element={<FreePdfFixture />} />
         <Route path="/__e2e/staff-pdf" element={<StaffPdfFixture />} />
         <Route path="/__e2e/store" element={<StoreFixture />} />

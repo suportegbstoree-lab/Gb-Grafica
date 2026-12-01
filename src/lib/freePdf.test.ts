@@ -32,3 +32,9 @@ test('manifesto impede hash, páginas e geometrias arbitrários e o projeto reje
   assert.throws(() => validateFreePdfProject(project), /Vínculo/);
   assert.deepEqual(pruneFreePdfAssets(newFreePdfProject()).assets, {});
 });
+
+test('manifesto conserva vínculo manual completo e rejeita rastreios parciais ou IDs inválidos', () => {
+  const manifest = { schemaVersion: 1, outputName: 'Manual', sha256: 'a'.repeat(64), pages: [{ width: 240, height: 360 }], manualLabel: { importId: 'b'.repeat(64), revision: 'c'.repeat(32), number: 3, barcode: '0001234567890123' } };
+  assert.deepEqual(freePdfManifest(manifest).manualLabel, manifest.manualLabel);
+  for (const patch of [{ barcode: '' }, { barcode: ' br123 ' }, { importId: '../outro' }, { number: 0 }, { number: 1.5 }]) assert.throws(() => freePdfManifest({ ...manifest, manualLabel: { ...manifest.manualLabel, ...patch } }), /Vínculo/);
+});

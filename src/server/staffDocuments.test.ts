@@ -495,3 +495,26 @@ test('editor livre recusa mudança de bytes, tamanho, quantidade de páginas e r
     assert.equal((await s.call('', { requestId: '42345678-1234-4234-8234-123456789012', freePdf, staffJob: {} })).status, 422);
   });
 });
+
+test('pedido manual só é publicado com a etiqueta ativa e preserva o vínculo no servidor', async () => {
+  const { createHash } = await import('node:crypto');
+  await scenario(async s => {
+    const manualLabel = { importId: 'd'.repeat(64), revision: 'e'.repeat(32), number: 1, barcode: 'BR000000000001X' };
+    const headerPath = '_staffLabelImports/' + manualLabel.importId, pagePath = headerPath + '/versions/' + manualLabel.revision + '/pages/1';
+    s.memory.docs.set(headerPath, { state: 'ready', revision: manualLabel.revision });
+    s.memory.docs.set(pagePath, { state: 'ready', label: { tracking: { version: 1, barcode: manualLabel.barcode } } });
+    const bytes = await pdfBytes(1), size = (await PDFDocument.load(bytes)).getPage(0).getSize();
+    const freePdf = { schemaVersion: 1, outputName: 'Caderno manual', sha256: createHash('sha256').update(bytes).digest('hex'), pages: [size], manualLabel };
+    const requestId = '11111111-1234-4234-8234-123456789012';
+    const forged = await s.call('', { requestId, freePdf: { ...freePdf, manualLabel: { ...manualLabel, barcode: 'BR000000000002X' } } }); assert.equal(forged.status, 409);
+    const response = await s.call('', { requestId, freePdf }); assert.equal(response.status, 201, await response.clone().text()); const created = await response.json();
+    await s.put(created, bytes);
+    const page = s.memory.docs.get(pagePath); s.memory.docs.set(pagePath, { ...page, excluded: true });
+    assert.equal((await s.call('/' + created.document.id + '/finalize', {})).status, 409);
+    s.memory.docs.set(pagePath, page);
+    const final = await s.call('/' + created.document.id + '/finalize', {}); assert.equal(final.status, 200, await final.clone().text());
+    assert.deepEqual(s.memory.docs.get('_staffDocuments/' + created.document.id).customization.manualLabel, manualLabel);
+    s.memory.docs.set(headerPath, { state: 'ready', revision: 'f'.repeat(32) });
+    assert.equal((await s.call('', { requestId: '22222222-1234-4234-8234-123456789012', freePdf })).status, 409);
+  });
+});

@@ -1948,3 +1948,35 @@ test("consolidados PDF e ZIP ordenam 0–9/A–Z antes de dividir partes, preser
     assert.equal((await (await request(endpoint, 'generator', {})).json()).url, zipped.url);
     assert.equal(downloads.length, before, 'Downloads seguintes continuam usando cache');
   }));
+
+test('lote de fabricação aceita PDF manual salvo, conserva etiqueta e reaproveita o ZIP e consolidado existentes', async () => {
+  await scenario(async ({ request, docs, objects, time }) => {
+    const manualLabel = { importId: 'd'.repeat(64), revision: 'e'.repeat(32), number: 1, barcode: '000123456789012345' };
+    const headerPath = '_staffLabelImports/' + manualLabel.importId, pagePath = headerPath + '/versions/' + manualLabel.revision + '/pages/1';
+    docs.set(headerPath, { state: 'ready', revision: manualLabel.revision });
+    docs.set(pagePath, { state: 'ready', label: { tracking: { version: 1, barcode: manualLabel.barcode } } });
+    const documentId = 'c'.repeat(32), bytes = await pdf(2), sha256 = createHash('sha256').update(bytes).digest('hex');
+    docs.set('_staffDocuments/' + documentId, { ownerId: 'generator', status: 'ready', freePdf: true, outputName: 'Livro manual', customization: { manualLabel }, sha256, generation: '999', expiresAt: new Date(time() + 86400000).toISOString() });
+    objects.set(`staff-documents/generator/${documentId}/document.pdf`, { bytes, meta: { generation: '999', size: bytes.length, contentType: 'application/pdf' } });
+    const batchResponse = await request('/library/batches', 'generator', { requestId: '11111111-1234-4234-8234-123456789012', name: 'Personalizados' });
+    assert.equal(batchResponse.status, 201, await batchResponse.clone().text()); const { batch } = await batchResponse.json();
+    const endpoint = `/library/batches/${batch.id}/manual-items`;
+    assert.equal((await request(endpoint, 'customer', { documentId })).status, 403);
+    assert.equal((await request(endpoint, 'another-generator', { documentId })).status, 404);
+    docs.set(pagePath, { ...docs.get(pagePath), excluded: true });
+    assert.equal((await request(endpoint, 'generator', { documentId })).status, 409);
+    docs.set(pagePath, { ...docs.get(pagePath), excluded: false });
+    const [added, concurrent] = await Promise.all([request(endpoint, 'generator', { documentId }), request(endpoint, 'generator', { documentId })]); assert.equal(added.status, 200, await added.clone().text()); assert.equal(concurrent.status, 200, await concurrent.clone().text()); const { item } = await added.json(); assert.deepEqual((await concurrent.json()).item, item);
+    assert.equal(item.barcode, manualLabel.barcode); assert.equal(item.hasFile, true);
+    assert.deepEqual(docs.get('_staffPdfBatchItems/' + item.id).manualLabel, manualLabel);
+    const again = await request(endpoint, 'generator', { documentId }); assert.deepEqual((await again.json()).item, item);
+    assert.equal(docs.get('_staffPdfBatches/' + batch.id).itemCount, 1); assert.equal(docs.get('_staffPdfBatches/' + batch.id).fileCount, 1);
+    objects.delete(`staff-documents/generator/${documentId}/document.pdf`);
+    const direct = await request(`/library/batches/${batch.id}/archive`, 'generator', { format: 'pdf' }); assert.equal(direct.status, 200, await direct.clone().text());
+    const output = await direct.json(); assert.equal((await PDFDocument.load(objects.get(new URL(output.url).pathname.slice(1)).bytes)).getPageCount(), 2);
+    const zipResponse = await request(`/library/batches/${batch.id}/archive`, 'generator', {}); assert.equal(zipResponse.status, 200); const zipResult = await zipResponse.json();
+    const files = unzipSync(objects.get(new URL(zipResult.url).pathname.slice(1)).bytes); assert.deepEqual(Object.keys(files).sort(), ['Livro manual.pdf', 'Lote completo.pdf']); assert.deepEqual(Buffer.from(files['Livro manual.pdf']), bytes);
+    assert.equal((await request(`/library/batches/${batch.id}/items/${item.id}/file`, 'another-generator')).status, 200);
+    assert.equal((await request(`/library/batches/${batch.id}/items/${item.id}`, 'generator')).status, 409);
+  });
+});

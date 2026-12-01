@@ -29,6 +29,13 @@ function Find-Ghostscript {
       $candidates += Get-ChildItem -Directory $base | Where-Object { $_.Name -match '^gs[0-9]+(?:\.[0-9]+)+$' } | Sort-Object { [version]($_.Name.Substring(2)) } -Descending | ForEach-Object { Join-Path $_.FullName 'bin\gswin64c.exe' }
     }
   }
+  foreach ($registryRoot in @('HKCU:\SOFTWARE\GPL Ghostscript', 'HKLM:\SOFTWARE\GPL Ghostscript', 'HKLM:\SOFTWARE\WOW6432Node\GPL Ghostscript')) {
+    if (!(Test-Path $registryRoot)) { continue }
+    foreach ($entry in (Get-ChildItem $registryRoot | Where-Object { $_.PSChildName -match '^[0-9]+(?:\.[0-9]+)+$' } | Sort-Object { [version]$_.PSChildName } -Descending)) {
+      $dll = (Get-ItemProperty -LiteralPath $entry.PSPath -ErrorAction SilentlyContinue).GS_DLL
+      if ($dll) { $candidates += Join-Path (Split-Path $dll -Parent) 'gswin64c.exe' }
+    }
+  }
   foreach ($candidate in $candidates) {
     if (!(Test-Path $candidate)) { continue }
     $versionText = (& $candidate --version | Out-String).Trim()
@@ -51,15 +58,29 @@ if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLower() -ne $match.Hash) { 
 Expand-Archive $archive -DestinationPath $root -Force
 $node = Join-Path (Join-Path $root ($match.File -replace '\.zip$', '')) 'node.exe'
 Remove-Item $archive
-# Ghostscript is installed separately from the official publisher; no binary is redistributed.
+# Download the publisher's unmodified installer and verify its release SHA-256.
+# Artifex disables silent installation: its own license/setup window must stay visible.
 $ghostscript = Find-Ghostscript
 if (!$ghostscript) {
-  Write-Host 'Para a saída térmica de 1 bit, instale GPL Ghostscript x64 10.08 ou superior pelo site oficial que será aberto.'
-  Start-Process 'https://ghostscript.com/releases/gsdnld.html'
-  Read-Host 'Conclua a instalação do GPL Ghostscript e pressione Enter para continuar'
+  $ghostscriptUrl = 'https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/download/gs10080/gs10080w64.exe'
+  $ghostscriptSha256 = '52a91b8bf09298788d7a57b9206127026c23eacd75405f0a131e26dc381dce50'
+  $ghostscriptInstaller = Join-Path $root 'gs10080w64.exe'
+  if (!(Test-Path $ghostscriptInstaller) -or (Get-FileHash $ghostscriptInstaller -Algorithm SHA256).Hash.ToLower() -ne $ghostscriptSha256) {
+    $partial = $ghostscriptInstaller + '.partial'
+    try {
+      Write-Host 'Baixando Ghostscript oficial 10.08 x64 (aproximadamente 62 MB)...'
+      Invoke-WebRequest -UseBasicParsing $ghostscriptUrl -OutFile $partial
+      if ((Get-FileHash $partial -Algorithm SHA256).Hash.ToLower() -ne $ghostscriptSha256) { throw 'O Ghostscript baixado falhou na verificacao SHA-256. Nenhum instalador foi executado.' }
+      Move-Item -LiteralPath $partial -Destination $ghostscriptInstaller -Force
+    } finally { Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue }
+  }
+  Write-Host 'Conclua a janela oficial do Ghostscript (licenca GNU AGPL). O agente continuara depois.'
+  $installProcess = Start-Process -FilePath $ghostscriptInstaller -PassThru -Wait
+  if ($installProcess.ExitCode -notin @(0, 3010)) { throw 'A instalacao do Ghostscript foi cancelada ou falhou. Execute Instalar.cmd novamente.' }
   $ghostscript = Find-Ghostscript
-  if (!$ghostscript) { throw 'Ghostscript x64 atual não encontrado. Instale a versão atual e execute Instalar.cmd novamente.' }
+  if (!$ghostscript) { throw 'Ghostscript x64 atual nao encontrado apos a instalacao. Use a pasta padrao do instalador ou confira o caminho em config.json.' }
 }
+Write-Host ('Ghostscript encontrado: ' + $ghostscript)
 Copy-Item (Join-Path $PSScriptRoot 'agent.mjs') (Join-Path $root 'agent.mjs') -Force
 if (!$existingConfig) {
   & $node (Join-Path $root 'agent.mjs') --setup
@@ -67,6 +88,12 @@ if (!$existingConfig) {
 } else {
   Write-Host 'Atualização concluída. Pareamento e diário existentes foram preservados.'
 }
+# Remember custom Ghostscript installations too. Preserve all pairing and journal data.
+$pairedConfig = Get-Content -Raw $configFile | ConvertFrom-Json
+$pairedConfig | Add-Member -NotePropertyName ghostscript -NotePropertyValue $ghostscript -Force
+$temporaryConfig = $configFile + '.install-tmp'
+[IO.File]::WriteAllText($temporaryConfig, ($pairedConfig | ConvertTo-Json -Depth 20), (New-Object System.Text.UTF8Encoding($false)))
+Move-Item -LiteralPath $temporaryConfig -Destination $configFile -Force
 $launcher = Join-Path $root 'Iniciar.cmd'
 @('@echo off', ('"%LOCALAPPDATA%\GBGrafica\PrintAgent\' + ($match.File -replace '\.zip$', '') + '\node.exe" "%LOCALAPPDATA%\GBGrafica\PrintAgent\agent.mjs"'), 'pause') | Set-Content -Encoding Default $launcher
 Copy-Item $launcher (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Iniciar Agente GB.cmd') -Force
@@ -80,4 +107,5 @@ if ($answer -notmatch '^[Nn]') {
   $shortcut.WindowStyle = 7
   $shortcut.Save()
 }
-Write-Host 'Instalado. Abra Iniciar Agente GB na área de trabalho e selecione a impressora no site.'
+Write-Host 'Instalado. Iniciando Agente GB; selecione a impressora no site e confira o modo de impressao no terminal.'
+Start-Process -FilePath $launcher -WorkingDirectory $root

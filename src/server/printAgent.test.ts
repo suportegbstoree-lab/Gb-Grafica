@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { processTask, digest, printArguments, serverOrigin, windowsPrinters, client, verifyPdf } from '../../tools/print-agent/agent.mjs';
+import { processTask, digest, printArguments, serverOrigin, windowsPrinters, client, verifyPdf, printFailureSummary } from '../../tools/print-agent/agent.mjs';
 const bytes = Buffer.from('%PDF-1.7 teste'), job = { id: 'a'.repeat(32), printer: 'USB "nome" & $(não executar)', sha256: digest(bytes), bytes: bytes.length, state: 'claimed' };
 function fixture() {
   const calls: string[] = [], journal: any[] = [], state = { claimToken: 'b'.repeat(64), phase: 'new' } as any;
@@ -61,4 +61,29 @@ test('download direto do Firebase aceita só Storage HTTPS e não transmite o to
   assert.equal(requests[1].options.headers, undefined); assert.equal(requests[1].options.credentials, 'omit'); assert.equal(requests[1].options.redirect, 'error');
   const bad = client({ server: 'https://loja.com', token: 'segredo' }, async () => new Response(JSON.stringify({ url: 'https://outro.com/arquivo', bytes: bytes.length })));
   await assert.rejects(() => bad('file', {}, true), /não autorizada/);
+});
+
+
+test('falhas exibem etapa e causa sem mudar os recibos nem repetir uma impressão incerta', async () => {
+  const before = fixture(), reports: any[] = [];
+  const deps = { ...before.deps, preflight: async () => { throw new Error('Papel da etiqueta nao configurado'); }, report: async (stage, message) => { reports.push({ stage, message }); } };
+  await processTask(before.state, deps);
+  assert.deepEqual(reports, [{ stage: 'Preparacao', message: 'Papel da etiqueta nao configurado' }]);
+  assert.ok(!before.calls.includes('OS print')); assert.equal(before.state.phase, 'acked');
+  const during = fixture(); let calls = 0;
+  await processTask(during.state, { ...during.deps, print: async () => { calls++; throw Object.assign(new Error('Command failed'), { stderr: 'Ghostscript: invalid device parameter' }); }, report: async (stage, message) => { reports.push({ stage, message }); throw new Error('Diagnostico indisponivel'); } });
+  assert.deepEqual(reports.at(-1), { stage: 'Envio ao Windows', message: 'Ghostscript: invalid device parameter' });
+  assert.ok(during.journal.some(state => state.phase === 'uncertain'));
+  await processTask(during.state, during.deps); assert.equal(calls, 1);
+  assert.equal(printFailureSummary({ code: 'ENOENT' }).includes('instalador atualizado'), true);
+  assert.ok(!printFailureSummary({ message: 'Falha https://storage.googleapis.com/pdf?token=segredo Bearer segredo' }).includes('segredo'));
+});
+
+
+test('progresso distingue tarefa recebida de aceite do Windows e não registra conteúdo do pedido', async () => {
+  const f = fixture(), messages: string[] = [];
+  await processTask(f.state, { ...f.deps, status: message => { messages.push(message); } });
+  assert.deepEqual(messages, ['Tarefa recebida aaaaaaaa. Conferindo impressora e PDF.', 'PDF validado.', 'Enviando etiqueta ao Windows...', 'Arquivo entregue ao Windows. Confirmando recibo no site...', 'Recibo confirmado: aceite do Windows']);
+  assert.ok(!messages.join(' ').includes(job.printer));
+  const next = fixture(); await processTask(next.state, { ...next.deps, status: () => { throw new Error('Log indisponivel'); } }); assert.equal(next.state.phase, 'acked');
 });

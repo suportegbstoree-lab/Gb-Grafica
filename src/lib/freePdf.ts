@@ -1,3 +1,4 @@
+import { manualLabelLink, type ManualLabelLink } from './workshopManualOrders.js';
 import { DEFAULT_PDF_TEXT_EFFECTS, normalizeStaffPdfLine, STAFF_PDF_DPI, STAFF_PDF_MAX_PAGES, STAFF_PDF_SYSTEM_FONT, staffPdfOutputName, type PdfTextBox, type StaffPdfLine } from './staffPdf.js';
 import { normalizeStaffBarcode, normalizeStaffBarcodeSize, STAFF_PDF_BARCODE_DEFAULT, type StaffBarcodeSize } from './staffPdfBarcode.js';
 export const FREE_PDF_MAX_PIXELS = 64_000_000;
@@ -14,7 +15,7 @@ export type FreePdfLayer = FreePdfText | FreePdfImage | FreePdfBarcode;
 /** Page sizes are PDF points; all editable geometry uses the existing 300-DPI coordinates. */
 export interface FreePdfPage { id: string; width: number; height: number; background: string; sourceId?: string; sourcePage?: number; layers: FreePdfLayer[] }
 export interface FreePdfProject { schemaVersion: 1; name: string; pages: FreePdfPage[]; assets: Record<string, FreePdfAsset>; sources: Record<string, FreePdfSource> }
-export interface FreePdfManifest { schemaVersion: 1; outputName: string; sha256: string; pages: { width: number; height: number }[] }
+export interface FreePdfManifest { manualLabel?: ManualLabelLink; schemaVersion: 1; outputName: string; sha256: string; pages: { width: number; height: number }[] }
 const finite = (n: unknown, min: number, max: number) => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
 export const mmToPoints = (mm: number) => mm * 72 / 25.4;
 export const pointsToMm = (points: number) => points * 25.4 / 72;
@@ -27,7 +28,7 @@ export function freePdfManifest(value: unknown): FreePdfManifest {
   const input = value as FreePdfManifest;
   if (!input || input.schemaVersion !== 1 || typeof input.outputName !== 'string' || !staffPdfOutputName(input.outputName) || input.outputName.length > 120 || typeof input.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(input.sha256) || !Array.isArray(input.pages) || input.pages.length < 1 || input.pages.length > STAFF_PDF_MAX_PAGES) throw new Error('Documento do editor livre inválido.');
   const pages = input.pages.map(page => { if (!page) throw new Error('Página inválida.'); validateFreePdfPageSize(page); return { width: page.width, height: page.height }; });
-  return { schemaVersion: 1, outputName: staffPdfOutputName(input.outputName), sha256: input.sha256, pages };
+  return { schemaVersion: 1, outputName: staffPdfOutputName(input.outputName), sha256: input.sha256, pages, ...(input.manualLabel === undefined ? {} : { manualLabel: manualLabelLink(input.manualLabel) }) };
 }
 export function newFreePdfPage(width = mmToPoints(210), height = mmToPoints(297)): FreePdfPage { validateFreePdfPageSize({ width, height }); return { id: crypto.randomUUID(), width, height, background: '#ffffff', layers: [] }; }
 export function newFreePdfProject(): FreePdfProject { return { schemaVersion: 1, name: 'Personalizado', pages: [newFreePdfPage()], assets: {}, sources: {} }; }
