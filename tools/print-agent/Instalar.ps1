@@ -16,7 +16,7 @@ if (Test-Path $lockFile) {
 $journalFile = Join-Path $root 'journal.json'
 if (Test-Path $journalFile) {
   $pending = Get-Content -Raw $journalFile | ConvertFrom-Json
-  if ($pending.id -and $pending.phase -ne 'acked') { throw 'Há uma impressão pendente. Resolva no site e deixe o agente confirmar antes de atualizar.' }
+  if ($pending.id -and $pending.phase -ne 'acked') { Write-Host 'Impressao pendente preservada. O agente atualizado recuperara o recibo sem repetir a impressao automaticamente.' }
 }
 $configFile = Join-Path $root 'config.json'
 $existingConfig = if (Test-Path $configFile) { Get-Content -Raw $configFile | ConvertFrom-Json } else { $null }
@@ -58,6 +58,22 @@ if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLower() -ne $match.Hash) { 
 Expand-Archive $archive -DestinationPath $root -Force
 $node = Join-Path (Join-Path $root ($match.File -replace '\.zip$', '')) 'node.exe'
 Remove-Item $archive
+# Use the original printing engine, installed privately with an exact official hash.
+$sumatra = Join-Path $root 'SumatraPDF.exe'
+$sumatraZip = Join-Path $root 'sumatra-download.zip'
+$sumatraPartial = $sumatraZip + '.partial'
+try {
+  Write-Host 'Baixando SumatraPDF oficial 3.6.1 x64 (aproximadamente 10 MB)...'
+  Invoke-WebRequest -UseBasicParsing 'https://www.sumatrapdfreader.org/dl/rel/3.6.1/SumatraPDF-3.6.1-64.zip' -OutFile $sumatraPartial
+  if ((Get-FileHash $sumatraPartial -Algorithm SHA256).Hash.ToLower() -ne '98b33a518d42986856d225064b0cd2d3643ecf78cbf84ab873d26cc51877a544') { throw 'Falha na verificacao SHA-256 do SumatraPDF. Nenhum executavel foi iniciado.' }
+  Move-Item -LiteralPath $sumatraPartial -Destination $sumatraZip -Force
+  $sumatraFolder = Join-Path $root 'sumatra-extract'
+  Expand-Archive -LiteralPath $sumatraZip -DestinationPath $sumatraFolder -Force
+  Copy-Item -LiteralPath (Join-Path $sumatraFolder 'SumatraPDF-3.6.1-64.exe') -Destination $sumatra -Force
+} finally {
+  Remove-Item -LiteralPath $sumatraPartial, $sumatraZip -Force -ErrorAction SilentlyContinue
+  if ($sumatraFolder) { Remove-Item -LiteralPath $sumatraFolder -Recurse -Force -ErrorAction SilentlyContinue }
+}
 # Download the publisher's unmodified installer and verify its release SHA-256.
 # Artifex disables silent installation: its own license/setup window must stay visible.
 $ghostscript = Find-Ghostscript
@@ -92,6 +108,8 @@ if (!$existingConfig) {
 # Remember custom Ghostscript installations too. Preserve all pairing and journal data.
 $pairedConfig = Get-Content -Raw $configFile | ConvertFrom-Json
 $pairedConfig | Add-Member -NotePropertyName ghostscript -NotePropertyValue $ghostscript -Force
+$pairedConfig | Add-Member -NotePropertyName sumatra -NotePropertyValue $sumatra -Force
+$pairedConfig | Add-Member -NotePropertyName printEngine -NotePropertyValue 'sumatra' -Force
 $temporaryConfig = $configFile + '.install-tmp'
 [IO.File]::WriteAllText($temporaryConfig, ($pairedConfig | ConvertTo-Json -Depth 20), (New-Object System.Text.UTF8Encoding($false)))
 Move-Item -LiteralPath $temporaryConfig -Destination $configFile -Force

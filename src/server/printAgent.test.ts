@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { processTask, digest, printArguments, serverOrigin, windowsPrinters, client, verifyPdf, printFailureSummary, validSpoolReceipt } from '../../tools/print-agent/agent.mjs';
+import { processTask, digest, printArguments, serverOrigin, windowsPrinters, client, verifyPdf, printFailureSummary, validSpoolReceipt, validSumatraReceipt } from '../../tools/print-agent/agent.mjs';
 const spool = { version: 1, jobId: 123, pages: 1, printer: 'USB \"nome\" & $(não executar)', document: 'GB-' + 'a'.repeat(32), queueStatus: 0 };
 const bytes = Buffer.from('%PDF-1.7 teste'), job = { id: 'a'.repeat(32), printer: 'USB "nome" & $(não executar)', sha256: digest(bytes), bytes: bytes.length, state: 'claimed' };
 function fixture() {
@@ -16,7 +16,22 @@ test('agente imprime uma cópia sem shell e confirma somente depois do diário d
   assert.deepEqual(f.calls, ['next', 'file', 'start', 'OS print', 'finish']);
   assert.ok(f.journal.find(value => value.phase === 'submitting'));
   assert.equal(f.state.phase, 'acked');
-  assert.deepEqual(printArguments(job.printer, '/tmp/etiqueta.pdf'), ['-print-to', job.printer, '-print-settings', 'fit,simplex,monochrome,1x', '-silent', '/tmp/etiqueta.pdf']);
+  assert.deepEqual(printArguments(job.printer, '/tmp/etiqueta.pdf'), ['-print-to', job.printer, '-print-settings', 'fit,simplex,1x', '-silent', '/tmp/etiqueta.pdf']);
+});
+
+test('Sumatra confirma envio com recibo próprio e reinício repete somente esse recibo', async () => {
+  const f = fixture(), receipt = { version: 1, engine: 'sumatra', taskId: job.id, printer: job.printer, sourceSha256: job.sha256, renderedSha256: digest('imagem limpa'), exitCode: 0, pages: 1 };
+  let prints = 0, lose = true; const original = f.deps.api, messages: string[] = [];
+  const deps = { ...f.deps, print: async () => { prints++; return receipt; }, status: message => { messages.push(message); }, api: async (action, input, pdf) => {
+    if (action === 'finish') { assert.equal(input.outcome, 'accepted'); assert.deepEqual(input.submission, receipt); assert.equal(input.spool, undefined); if (lose) { lose = false; throw new Error('Sem rede'); } }
+    return original(action, input, pdf);
+  } };
+  await assert.rejects(() => processTask(f.state, deps), /Sem rede/);
+  assert.equal(f.state.phase, 'submitted'); assert.deepEqual(f.state.submission, receipt);
+  await processTask(structuredClone(f.state), deps); assert.equal(prints, 1);
+  assert.equal(messages.at(-1), 'Recibo confirmado: envio confirmado pelo SumatraPDF');
+  assert.ok(!messages.join(' ').includes('Spooler Windows confirmou'));
+  for (const patch of [{ exitCode: 1 }, { taskId: 'f'.repeat(32) }, { printer: 'Outra' }, { sourceSha256: 'f'.repeat(64) }, { pages: 2 }, { renderedSha256: 'invalido' }]) assert.equal(validSumatraReceipt({ ...receipt, ...patch }, job), false);
 });
 test('resposta perdida após impressão repete apenas o recibo, mesmo depois de reiniciar', async () => {
   const f = fixture(), original = f.deps.api; let lose = true;

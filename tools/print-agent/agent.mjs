@@ -7,8 +7,9 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline/promises';
+import { deflateSync } from 'node:zlib';
 const execute = promisify(execFile), MAX_PDF = 50 * 1024 * 1024;
-export const AGENT_VERSION = '2026.12.01.3';
+export const AGENT_VERSION = '2026.12.01.4';
 export const digest = value => createHash('sha256').update(value).digest('hex');
 export function serverOrigin(value, development = false) {
   const url = new URL(value);
@@ -56,7 +57,7 @@ export async function windowsSubmitMono(printer, bitmap, job, profile, run = exe
   return receipt;
 }
 export async function sumatraPath(configured) {
-  for (const candidate of [configured, process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'SumatraPDF', 'SumatraPDF.exe'), process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'SumatraPDF', 'SumatraPDF.exe'), process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'SumatraPDF', 'SumatraPDF.exe')].filter(Boolean)) {
+  for (const candidate of [configured, process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'GBGrafica', 'PrintAgent', 'SumatraPDF.exe'), process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'SumatraPDF', 'SumatraPDF.exe'), process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'SumatraPDF', 'SumatraPDF.exe'), process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'SumatraPDF', 'SumatraPDF.exe')].filter(Boolean)) {
     try { await access(candidate); return candidate; } catch { /* Try another standard installation. */ }
   }
   throw new Error('Instale o SumatraPDF antes de iniciar o agente.');
@@ -64,7 +65,79 @@ export async function sumatraPath(configured) {
 export function printArguments(printer, file) {
   if (typeof printer !== 'string' || !printer || /[\x00-\x1f]/.test(printer) || !path.isAbsolute(file)) throw new Error('Impressora ou arquivo inválido.');
   // Explicit single copy, regardless of defaults embedded in the PDF. Never use a shell.
-  return ['-print-to', printer, '-print-settings', 'fit,simplex,monochrome,1x', '-silent', file];
+  return ['-print-to', printer, '-print-settings', 'fit,simplex,1x', '-silent', file];
+}
+/** Clean only the temporary output; let the original Sumatra/driver path handle printing. */
+export function cleanRenderArguments(file, output) {
+  if (!path.isAbsolute(file) || !path.isAbsolute(output) || !output.endsWith('page-%03d.pbm')) throw new Error('Arquivo de renderizacao invalido.');
+  return ['-q', '-dSAFER', '-dBATCH', '-dNOPAUSE', '-sDEVICE=pbmraw', '-r300', '-dUseCropBox', '-dFirstPage=1', '-dLastPage=2',
+    '-dTextAlphaBits=1', '-dGraphicsAlphaBits=1', '-sOutputFile=' + output, '-c', THERMAL_PAGE_SETUP, '-f', file];
+}
+export function readMonoPbm(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length > MAX_PDF) throw new Error('Imagem monocromatica invalida.');
+  let at = 0;
+  const white = byte => [9, 10, 11, 12, 13, 32].includes(byte);
+  const token = () => {
+    for (;;) {
+      while (white(bytes[at])) at++;
+      if (bytes[at] !== 35) break;
+      while (at < bytes.length && bytes[at] !== 10) at++;
+    }
+    const start = at; while (at < bytes.length && !white(bytes[at])) at++;
+    return bytes.toString('ascii', start, at);
+  };
+  const magic = token(), widthText = token(), heightText = token();
+  const width = Number(widthText), height = Number(heightText);
+  if (magic !== 'P4' || !/^\d{1,5}$/.test(widthText) || !/^\d{1,5}$/.test(heightText) || width < 1 || height < 1 ||
+    Math.max(width, height) > 32767 || width * height > 64000000 || !white(bytes[at])) throw new Error('Imagem monocromatica invalida.');
+  // Exactly one separator: the first raster byte may itself be whitespace or '#'.
+  if (bytes[at] === 13 && bytes[at + 1] === 10) at += 2; else at++;
+  const stride = Math.ceil(width / 8), data = bytes.subarray(at);
+  if (data.length !== stride * height) throw new Error('Imagem monocromatica incompleta.');
+  let ink = false;
+  for (let y = 0; y < height && !ink; y++) {
+    for (let x = 0; x < width; x++) if (data[y * stride + (x >> 3)] & (128 >> (x % 8))) { ink = true; break; }
+  }
+  if (!ink) throw new Error('A etiqueta renderizada ficou em branco. Nenhum trabalho foi enviado a impressora.');
+  return { width, height, data };
+}
+export function monoPbmPdf(bytes) {
+  const image = readMonoPbm(bytes), width = image.width * 72 / 300, height = image.height * 72 / 300;
+  const content = Buffer.from(`q ${width} 0 0 ${height} 0 0 cm /Label Do Q\n`);
+  const pixels = deflateSync(image.data);
+  const objects = [
+    Buffer.from('<< /Type /Catalog /Pages 2 0 R >>'),
+    Buffer.from('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'),
+    Buffer.from(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /XObject << /Label 5 0 R >> >> /Contents 4 0 R >>`),
+    Buffer.concat([Buffer.from(`<< /Length ${content.length} >>\nstream\n`), content, Buffer.from('endstream')]),
+    Buffer.concat([Buffer.from(`<< /Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} /ColorSpace /DeviceGray /BitsPerComponent 1 /Decode [1 0] /Interpolate false /Filter /FlateDecode /Length ${pixels.length} >>\nstream\n`), pixels, Buffer.from('\nendstream')]),
+  ];
+  const chunks = [Buffer.from('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n', 'latin1')], offsets = [0];
+  let offset = chunks[0].length;
+  objects.forEach((object, index) => { offsets.push(offset); const chunk = Buffer.concat([Buffer.from(`${index + 1} 0 obj\n`), object, Buffer.from('\nendobj\n')]); chunks.push(chunk); offset += chunk.length; });
+  chunks.push(Buffer.from(`xref\n0 6\n0000000000 65535 f \n${offsets.slice(1).map(value => String(value).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${offset}\n%%EOF\n`));
+  return Buffer.concat(chunks);
+}
+export async function prepareSumatraPdf(executable, file, directory, run = execute) {
+  await rm(directory, { force: true, recursive: true }); await mkdir(directory, { recursive: true, mode: 0o700 });
+  await run(executable, cleanRenderArguments(file, path.join(directory, 'page-%03d.pbm')), { windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 });
+  const files = await readdir(directory);
+  if (files.length !== 1 || files[0] !== 'page-001.pbm') throw new Error('A etiqueta precisa produzir exatamente uma pagina antes de imprimir.');
+  const clean = monoPbmPdf(await readFile(path.join(directory, files[0]))), target = path.join(directory, 'label-clean.pdf');
+  const handle = await open(target, 'wx', 0o600); try { await handle.writeFile(clean); await handle.sync(); } finally { await handle.close(); }
+  return target;
+}
+export function validSumatraReceipt(value, job) {
+  return Boolean(value && value.version === 1 && value.engine === 'sumatra' && value.taskId === job.id && value.printer === job.printer &&
+    value.sourceSha256 === job.sha256 && /^[a-f0-9]{64}$/.test(value.renderedSha256) && value.exitCode === 0 && value.pages === 1);
+}
+export async function submitSumatra(executable, printer, file, job, run = execute) {
+  if (!/^[a-f0-9]{32}$/.test(job.id) || printer !== job.printer || !/^[a-f0-9]{64}$/.test(job.sha256)) throw new Error('Tarefa invalida.');
+  const bytes = await readFile(file);
+  if (bytes.length < 8 || bytes.length > MAX_PDF || bytes.toString('ascii', 0, 5) !== '%PDF-') throw new Error('PDF de impressao invalido.');
+  await run(executable, printArguments(printer, file), { windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 });
+  // Sumatra's exit code confirms its print operation, not a physical sheet or spooler ID.
+  return { version: 1, engine: 'sumatra', taskId: job.id, printer, sourceSha256: job.sha256, renderedSha256: digest(bytes), exitCode: 0, pages: 1 };
 }
 // Rendering never opens a printer. Submission is a separate native Windows operation.
 export const THERMAL_PAGE_SETUP = '<< /BeginPage { pop { 0.5 ge { 1 } { 0 } ifelse } settransfer } >> setpagedevice';
@@ -122,9 +195,8 @@ export async function ghostscriptPath(configured, io = { access, readdir, execut
   throw new Error('Instale ou atualize o GPL Ghostscript x64 (10.08 ou superior) pelo site oficial antes de iniciar: https://ghostscript.com/releases/gsdnld.html');
 }
 export async function printEngine(config) {
-  if (config.printEngine === 'sumatra') return { executable: await sumatraPath(config.sumatra), args: (printer, file, _paper) => printArguments(printer, file), thermal: false, name: 'Sumatra (compatibilidade)' };
-  if (config.printEngine !== undefined && config.printEngine !== 'thermal') throw new Error('Modo de impressão inválido. Use thermal ou sumatra no config.json.');
-  return { executable: await ghostscriptPath(config.ghostscript), args: monoRenderArguments, thermal: true, name: 'Termica P&B de 1 bit + spooler Windows' };
+  if (config.printEngine !== undefined && !['thermal', 'sumatra'].includes(config.printEngine)) throw new Error('Modo de impressão inválido. Use thermal ou sumatra no config.json.');
+  return { executable: await sumatraPath(config.sumatra), renderer: await ghostscriptPath(config.ghostscript), name: 'SumatraPDF + limpeza P&B' };
 }
 export function client(config, fetcher = fetch) {
   const origin = serverOrigin(config.server, config.development === true);
@@ -167,10 +239,10 @@ async function reportPrintFailure(deps, stage, error) {
 export async function processTask(state, deps) {
   const save = async patch => { Object.assign(state, patch); await deps.save(state); };
   const reply = async requested => {
-    const outcome = requested === 'accepted' && !validSpoolReceipt(state.spool, { id: state.id, printer: state.printer }) ? 'uncertain' : requested;
-    const answer = await deps.api('finish', { id: state.id, claimToken: state.claimToken, outcome, receipt: state.id + ':' + state.sha256, ...(outcome === 'accepted' ? { spool: state.spool } : {}) });
+    const outcome = requested === 'accepted' && !validSpoolReceipt(state.spool, state) && !validSumatraReceipt(state.submission, state) ? 'uncertain' : requested;
+    const answer = await deps.api('finish', { id: state.id, claimToken: state.claimToken, outcome, receipt: state.id + ':' + state.sha256, ...(outcome === 'accepted' ? { ...(state.spool ? { spool: state.spool } : {}), ...(state.submission ? { submission: state.submission } : {}) } : {}) });
     await save({ phase: 'acked' }); await deps.clean?.();
-    await reportPrintStatus(deps, 'Recibo confirmado: ' + ({ accepted: 'tarefa confirmada no spooler Windows', failed: 'falha antes da impressao', uncertain: 'impressao incerta' }[answer?.outcome ?? outcome] || answer?.outcome || outcome)); return 'done';
+    await reportPrintStatus(deps, 'Recibo confirmado: ' + ({ accepted: state.submission ? 'envio confirmado pelo SumatraPDF' : 'tarefa confirmada no spooler Windows', failed: 'falha antes da impressao', uncertain: 'impressao incerta' }[answer?.outcome ?? outcome] || answer?.outcome || outcome)); return 'done';
   };
   if (state.phase === 'submitted') return reply('accepted');
   if (['submitting', 'uncertain'].includes(state.phase)) { await save({ phase: 'uncertain' }); return reply('uncertain'); }
@@ -180,7 +252,7 @@ export async function processTask(state, deps) {
   if (!answer.job) return answer.blocked ? 'blocked' : 'idle';
   const job = answer.job;
   if (!/^[a-f0-9]{32}$/.test(job.id)) throw new Error('Tarefa inválida.');
-  if (state.id && state.id !== job.id) await save({ phase: 'new' });
+  if (state.id && state.id !== job.id) await save({ phase: 'new', spool: null, submission: null });
   await save({ id: job.id, sha256: job.sha256, printer: job.printer });
   if (job.state === 'uncertain' || (job.state === 'printing' && !['authorizing', 'downloaded'].includes(state.phase))) {
     await save({ phase: 'uncertain' }); return reply('uncertain');
@@ -202,10 +274,12 @@ export async function processTask(state, deps) {
   await deps.api('start', { id: job.id, claimToken: state.claimToken });
   await save({ phase: 'submitting' });
   await reportPrintStatus(deps, 'Enviando etiqueta ao Windows...');
-  let spool;
-  try { spool = await deps.print(job.printer, file, job); if (!validSpoolReceipt(spool, job)) throw new Error('O renderizador terminou sem confirmar uma tarefa no spooler Windows. O pedido permanece sem embalar.'); }
+  let receipt;
+  try { receipt = await deps.print(job.printer, file, job); if (!validSpoolReceipt(receipt, job) && !validSumatraReceipt(receipt, job)) throw new Error('O programa de impressao terminou sem confirmar o envio da etiqueta. O pedido permanece sem embalar.'); }
   catch (error) { await reportPrintFailure(deps, 'Envio ao Windows', error); await save({ phase: 'uncertain' }); return reply('uncertain'); }
-  await save({ phase: 'submitted', spool }); await reportPrintStatus(deps, 'Spooler Windows confirmou tarefa ' + spool.jobId + ' em ' + spool.printer + '. Confirmando recibo no site...'); return reply('accepted');
+  const sumatra = validSumatraReceipt(receipt, job);
+  await save({ phase: 'submitted', spool: sumatra ? null : receipt, submission: sumatra ? receipt : null });
+  await reportPrintStatus(deps, sumatra ? 'SumatraPDF concluiu o envio para ' + job.printer + '. Confirmando recibo no site...' : 'Spooler Windows confirmou tarefa ' + receipt.jobId + ' em ' + receipt.printer + '. Confirmando recibo no site...'); return reply('accepted');
 }
 async function readJson(file) { try { return JSON.parse(await readFile(file, 'utf8')); } catch (error) { if (error.code === 'ENOENT') return undefined; throw error; } }
 async function lock(directory) {
@@ -230,7 +304,7 @@ async function setup(directory) {
     if (existing?.id && existing.phase !== 'acked') throw new Error('Resolva a impressão pendente e aguarde o agente concluir antes de parear novamente.');
     const code = (await input.question('Código de pareamento do checkout: ')).trim();
     const printers = await windowsPrinters(); if (!printers.length) throw new Error('Instale o driver da impressora no Windows e tente novamente.');
-    await ghostscriptPath();
+    await printEngine({});
     const paired = await client({ server })('pair', { code, printers, platform: 'win32', deviceName: os.hostname().slice(0, 100) });
     await atomicJson(path.join(directory, 'config.json'), { server, token: paired.token, stationId: paired.stationId });
     await atomicJson(path.join(directory, 'journal.json'), { phase: 'acked' });
@@ -248,7 +322,7 @@ async function main() {
     const config = await readJson(path.join(directory, 'config.json')), api = client(config);
     const journal = path.join(directory, 'journal.json'), pdf = path.join(directory, 'label.pdf'), raster = path.join(directory, 'raster');
     const clean = async () => { await rm(pdf, { force: true }); await rm(raster, { force: true, recursive: true }); };
-    let state = await readJson(journal), printerList = [], executable, lastHeartbeat = 0, busyHeartbeat = false;
+    let state = await readJson(journal), printerList = [], executable, lastHeartbeat = 0, busyHeartbeat = false, queueState;
     const heartbeat = async () => {
       if (busyHeartbeat) return; busyHeartbeat = true;
       try { printerList = await windowsPrinters(); await api('heartbeat', { printers: printerList, claimToken: state?.claimToken }); lastHeartbeat = Date.now(); }
@@ -259,6 +333,7 @@ async function main() {
     const timer = setInterval(() => void heartbeat(), 20000);
     console.log('Modo de impressão: ' + engine.name);
     console.log('Renderizador: ' + executable);
+    console.log('Limpeza P&B: ' + engine.renderer);
     console.log('Impressoras disponiveis: ' + (printerList.join(', ') || 'nenhuma; confira o driver no Windows'));
     console.log('Aguardando tarefa do checkout do site.');
     console.log('Agente GB conectado. Mantenha esta janela aberta ou minimizada. Ctrl+C para sair.');
@@ -266,7 +341,7 @@ async function main() {
     for (;;) {
       try {
         if (!state || state.phase === 'acked') { state = { claimToken: randomBytes(32).toString('hex'), phase: 'new' }; await atomicJson(journal, state); }
-        let profile, bitmap;
+        let prepared;
         const result = await processTask(state, {
           api, save: value => atomicJson(journal, value),
           report: (stage, message) => console.error('Falha de impressao [' + stage + ']: ' + message),
@@ -275,13 +350,15 @@ async function main() {
             if (!printerList.includes(printer)) { await heartbeat(); if (!printerList.includes(printer)) throw new Error('Impressora não instalada.'); }
             await access(executable);
             console.log('Impressora selecionada: ' + printer);
-            if (engine.thermal) { profile = await windowsPrinterProfile(printer); console.log('Papel: ' + profile.width + 'x' + profile.height + ' pixels; ' + profile.dpiX + 'x' + profile.dpiY + ' DPI.'); }
             return pdf;
           },
-          storePdf: async (file, bytes) => { const handle = await open(file, 'w', 0o600); try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); } if (engine.thermal) bitmap = await renderMonoLabel(executable, file, raster, profile); },
-          print: async (printer, file, job) => { if (engine.thermal) return windowsSubmitMono(printer, bitmap, job, profile); await execute(executable, engine.args(printer, file), { windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 }); },
+          storePdf: async (file, bytes) => { const handle = await open(file, 'w', 0o600); try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); } prepared = await prepareSumatraPdf(engine.renderer, file, raster); },
+          print: async (printer, _file, job) => submitSumatra(executable, printer, prepared, job),
           clean,
         });
+        if (result === 'blocked' && queueState !== 'blocked') console.error('Estacao aguardando uma tentativa anterior ainda sem encerramento. Confira a impressao pendente no checkout; nenhuma nova copia foi enviada.');
+        if (queueState === 'blocked' && result === 'idle') console.log('Estacao liberada. Aguardando uma nova tarefa.');
+        queueState = result;
         if (result === 'idle' && state.id) {
           // A manager may have resolved the previous task while this agent was disconnected.
           await atomicJson(journal, { ...state, phase: 'acked' }); state.phase = 'acked'; await clean();

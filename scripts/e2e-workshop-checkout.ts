@@ -1,5 +1,5 @@
 import express from 'express';
-import { checkoutFixture, testSpoolReceipt, checkoutActor, checkoutBarcode, labelOnlyBarcode, legacyLabelBarcode } from '../test/helpers/workshopCheckoutFixture.js';
+import { checkoutFixture, checkoutActor, checkoutBarcode, labelOnlyBarcode, legacyLabelBarcode } from '../test/helpers/workshopCheckoutFixture.js';
 import { workshopCheckoutRouter, workshopPrintAgentRouter } from '../src/server/workshopCheckout.js';
 import { CHECKOUT_SESSIONS, PRINT_STATION_VIEWS } from '../src/lib/workshopCheckout.js';
 import { PRODUCTION_ORDERS } from '../src/lib/workshopProduction.js';
@@ -30,7 +30,9 @@ export function mountE2EWorkshopCheckout(app: express.Express) {
           const result = await f.service.next(id, { claimToken });
           if (result.job) {
             if (req.body.outcome !== 'failed') await f.service.start(id, { id: result.job.id, claimToken });
-            await f.service.finish(id, { id: result.job.id, claimToken, outcome: req.body.outcome || 'accepted', ...(req.body.withoutSpool ? {} : { spool: testSpoolReceipt(result.job.id, result.job.printer) }) });
+            await f.service.finish(id, { id: result.job.id, claimToken, outcome: req.body.outcome || 'accepted', ...(req.body.withoutSpool ? {} : {
+              submission: { version: 1, engine: 'sumatra', taskId: result.job.id, printer: result.job.printer, sourceSha256: result.job.sha256, renderedSha256: 'e'.repeat(64), exitCode: 0, pages: 1 },
+            }) });
           }
           res.json(snapshot());
         })().catch(next); return;

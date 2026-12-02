@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { createServer } from 'node:http';
-import { checkoutFixture, checkoutActor as actor, testSpoolReceipt } from '../../test/helpers/workshopCheckoutFixture';
+import { checkoutFixture, checkoutActor as actor, testSpoolReceipt, labelOnlyBarcode } from '../../test/helpers/workshopCheckoutFixture';
 import { workshopCheckoutRouter, workshopPrintAgentRouter } from './workshopCheckout';
 const claimToken = 'c'.repeat(64);
 
@@ -190,9 +190,49 @@ test('aceite antigo ou com recibo de outra tarefa/impressora não embala e permi
     await f.service.next(id, { claimToken }); await f.service.start(id, { id: task.jobId, claimToken });
     const result = await f.service.finish(id, { id: task.jobId, claimToken, outcome: 'accepted', ...(patch ? { spool: { ...testSpoolReceipt(task.jobId), ...patch } } : {}) });
     assert.equal(result.outcome, 'uncertain'); assert.equal(f.current(task.value.id).status, 'uncertain'); assert.equal(f.order().packedDay, null);
-    assert.match(f.current(task.value.id).error, /fila do Windows/);
-    assert.equal((await f.service.next(id, { claimToken })).job?.state, 'uncertain');
+    assert.match(f.current(task.value.id).error, /não confirmou o envio/);
+    assert.equal((await f.service.next(id, { claimToken })).job, null);
     await f.service.resolve(actor, { id: task.value.id, printed: false, reason: 'Conferida a fila: nenhum papel impresso' });
     assert.equal(f.order().packedDay, null);
   }
+});
+
+test('recibo Sumatra é validado contra tarefa, impressora e SHA autorizado antes de embalar', async () => {
+  for (const patch of [null, { exitCode: 1 }, { sourceSha256: 'f'.repeat(64) }, { printer: 'Outra' }, { taskId: 'f'.repeat(32) }, { pages: 2 }, { renderedSha256: 'invalido' }]) {
+    const f = await checkoutFixture(), task = await f.queued(), id = f.paired.stationId;
+    await f.service.next(id, { claimToken }); await f.service.start(id, { id: task.jobId, claimToken });
+    const job = f.docs.get('_workshopPrintJobs/' + task.jobId)!;
+    const submission = { version: 1, engine: 'sumatra', taskId: task.jobId, printer: job.printer, sourceSha256: job.sha256, renderedSha256: 'e'.repeat(64), exitCode: 0, pages: 1, ...patch };
+    const answer = await f.service.finish(id, { id: task.jobId, claimToken, outcome: 'accepted', submission });
+    assert.equal(answer.outcome, patch ? 'uncertain' : 'accepted');
+    assert.equal(Boolean(f.order().packedDay), !patch); assert.equal(f.order().shippedDay, null);
+    assert.equal(f.docs.get('_workshopPrintJobs/' + task.jobId)!.spool, undefined);
+  }
+});
+
+test('tentativa incerta já encerrada libera outros pedidos e preserva bloqueio da etiqueta original', async () => {
+  const f = await checkoutFixture(), first = await f.queued(), id = f.paired.stationId;
+  await f.service.next(id, { claimToken }); await f.service.start(id, { id: first.jobId, claimToken });
+  await f.service.finish(id, { id: first.jobId, claimToken, outcome: 'accepted' });
+  assert.equal(f.current(first.value.id).status, 'uncertain'); assert.equal(f.order().packedDay, null);
+  // Reproduce a station left pointing at a finished uncertain job by version .3.
+  f.docs.get('_workshopPrintStations/' + id)!.activeJobId = first.jobId;
+  const nextToken = 'd'.repeat(64);
+  assert.equal((await f.service.next(id, { claimToken: nextToken })).job, null);
+  assert.equal(f.docs.get('_workshopPrintStations/' + id)!.activeJobId, null);
+  assert.equal((await f.scan()).id, first.value.id, 'Bipar a mesma etiqueta retoma a pendência');
+  await assert.rejects(() => f.service.print(actor, { id: first.value.id, requestId: randomUUID(), label: f.label }), /pendente/);
+  const other = await f.service.scan(actor, { code: labelOnlyBarcode, stationId: id, printer: 'Térmica USB', requestId: randomUUID() });
+  for (const unit of other.units) await f.service.confirm(actor, { id: other.id, unitId: unit.id });
+  const printed = await f.service.print(actor, { id: other.id, requestId: randomUUID(), label: other.labels[0] });
+  assert.equal((await f.service.next(id, { claimToken: nextToken })).job?.id, printed.jobId);
+  // A delayed receipt for the old task must not clear the newer task's station lock.
+  await f.service.finish(id, { id: first.jobId, claimToken, outcome: 'uncertain' });
+  assert.equal(f.docs.get('_workshopPrintStations/' + id)!.activeJobId, printed.jobId);
+  await f.service.start(id, { id: printed.jobId, claimToken: nextToken });
+  await f.service.finish(id, { id: printed.jobId, claimToken: nextToken, outcome: 'accepted', spool: testSpoolReceipt(printed.jobId) });
+  assert.equal(f.current(other.id).status, 'packed'); assert.equal(f.current(first.value.id).status, 'uncertain');
+  await f.service.resolve(actor, { id: first.value.id, printed: false, reason: 'Conferido: nada saiu na impressora' });
+  assert.equal(f.current(first.value.id).status, 'failed');
+  assert.equal(f.order().packedDay, null);
 });

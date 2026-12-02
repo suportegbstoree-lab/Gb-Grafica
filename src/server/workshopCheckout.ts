@@ -1,4 +1,4 @@
-import { windowsSpoolReceipt } from '../lib/workshopPrintReceipt.js';
+import { windowsSpoolReceipt, sumatraPrintReceipt } from '../lib/workshopPrintReceipt.js';
 import express from 'express';
 import { WORKSHOP_PRINT_AGENT_PACKAGE } from './workshopPrintAgentPackage.js';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
@@ -427,7 +427,9 @@ export function workshopCheckoutService(deps: Dependencies) {
       const job = doc.data(), device = current.data();
       if (!device?.enabled) fail('Estação revogada.', 401);
       if (!job || job.stationId !== id) { if (queued) tx.delete(queued.ref); return { job: null }; }
-      if (['accepted', 'failed', 'cancelled'].includes(job.state)) {
+      // A completed uncertain attempt blocks only that order, not the whole station.
+      // Keep lease-expiry uncertainty bound until the agent acknowledges or a manager resolves it.
+      if (['accepted', 'failed', 'cancelled'].includes(job.state) || (job.state === 'uncertain' && job.finishedAt)) {
         if (device.activeJobId === target) tx.update(stationRef(id), { activeJobId: null });
         if (queued) tx.delete(queued.ref);
         return { job: null };
@@ -498,15 +500,16 @@ export function workshopCheckoutService(deps: Dependencies) {
       const valid = parent.data()?.state === 'ready' && parent.data()?.revision === job.label.revision && page.data()?.state === 'ready' && !page.data()?.excluded &&
         page.data()?.label?.tracking?.barcode === job.barcode && trackedOrder(order) && !order.cancelled && sourceMatches(order, page.data()) && fingerprint(order) === (value as any).fingerprint;
       const spool = windowsSpoolReceipt(input.spool, { id: input.id, printer: job.printer });
-      const outcome = input.outcome === 'accepted' && (!valid || !spool) ? 'uncertain' : input.outcome;
-      const error = input.outcome === 'accepted' && !spool ? 'O agente nao confirmou uma tarefa na fila do Windows. Atualize o agente e confira fisicamente a impressao. O pedido nao foi marcado como embalado.' : outcome === 'failed' ? 'A etiqueta não foi enviada à impressora. Confira o agente e tente novamente.' : outcome === 'uncertain' ? 'Confira fisicamente a impressão antes de tentar novamente. O pedido não foi marcado como embalado.' : '';
-      tx.update(jobRef(input.id), { state: outcome, error, finishedAt: now(), ...(input.receipt ? { receipt: input.receipt } : {}), ...(spool ? { spool } : {}) });
+      const submission = sumatraPrintReceipt(input.submission, { id: input.id, printer: job.printer, sha256: job.sha256 });
+      const outcome = input.outcome === 'accepted' && (!valid || (!spool && !submission)) ? 'uncertain' : input.outcome;
+      const error = input.outcome === 'accepted' && !spool && !submission ? 'O agente não confirmou o envio da etiqueta. Confira fisicamente a impressão deste pedido antes de tentar novamente. Outros pedidos podem continuar sendo bipados.' : outcome === 'failed' ? 'A etiqueta não foi enviada à impressora. Confira o agente e tente novamente.' : outcome === 'uncertain' ? 'Confira fisicamente a impressão antes de tentar novamente. O pedido não foi marcado como embalado.' : '';
+      tx.update(jobRef(input.id), { state: outcome, error, finishedAt: now(), ...(input.receipt ? { receipt: input.receipt } : {}), ...(spool ? { spool } : {}), ...(submission ? { submission } : {}) });
       tx.update(sessionRef(job.sessionId), { status: outcome === 'accepted' ? 'packed' : outcome, ...(outcome === 'accepted' ? { previouslyPacked: true } : {}), error, expiresAt: now() + SESSION_TTL, updatedAt: now(), version: value.version + 1 });
       if (outcome === 'accepted') {
         tx.update(orderRef(job.orderId), packedUpdate(order, input.id, job.ownerId, now()));
         if (locked.data()?.sessionId === job.sessionId) tx.delete(lockRef(job.orderId));
       } else if (outcome === 'failed' && locked.data()?.sessionId === job.sessionId) tx.update(lockRef(job.orderId), { jobId: null, expiresAt: now() + SESSION_TTL });
-      if (outcome !== 'uncertain' && device.data()?.activeJobId === input.id) tx.update(stationRef(id), { activeJobId: null });
+      if (device.data()?.activeJobId === input.id) tx.update(stationRef(id), { activeJobId: null });
       audit(tx, 'print.' + outcome, job.ownerId, job.sessionId, { jobId: input.id, stationId: id });
       return { outcome };
     });

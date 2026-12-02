@@ -1,62 +1,55 @@
 # Agente GB — checkout de pedidos
 
-Windows 10/11, impressora térmica instalada com driver Windows (USB ou rede).
+Windows 10/11 de 64 bits, impressora instalada pelo driver Windows (USB ou rede).
 
 ## Instalar ou atualizar
 
-1. No site, entre em Gerar PDF > Checkout de pedidos > Configurar checkout e estações e baixe o agente atual.
-2. Extraia o ZIP. Se já usa o agente, resolva as impressões pendentes no site, aguarde o recibo e feche a janela do agente antes de executar `Instalar.cmd`.
-3. O instalador baixa Node 22 oficial e verifica seu SHA-256. A impressão térmica usa **GNU AGPL Ghostscript x64, versão 10.08 ou superior**. Se não estiver instalado, o instalador baixa automaticamente o executável oficial 10.08 x64 (cerca de 62 MB), confere o SHA-256 publicado e abre a instalação oficial. Basta concluir essa janela; não precisa procurar no WinGet ou baixar por outro computador. A licença e a confirmação do instalador oficial continuam visíveis. O ZIP não redistribui binários de terceiros.
-4. Uma instalação existente preserva `config.json` e `journal.json`, sem pedir novo pareamento. Na primeira instalação, gere uma estação no site e informe a URL HTTPS da loja e o código de uso único (10 minutos). Não é necessário certificado QZ nem chave do Firebase.
-5. Ao terminar, o instalador abre o agente. Nas próximas vezes, use o atalho `Iniciar Agente GB`. O console deve indicar **Agente GB 2026.12.01.3** e **Termica P&B de 1 bit + spooler Windows**. Mantenha a janela aberta/minimizada; iniciar com o Windows é opcional.
-6. Nas preferências da impressora Windows, configure o tamanho real da etiqueta (ex.: 100 × 150 mm), orientação e resolução da térmica. O agente lê o tamanho do papel desse driver antes da impressão e usa sua resolução nativa. No site, selecione estação/impressora e confira uma impressão de teste antes de usar o lote inteiro.
+1. Publique a atualização do site. Em Gerar PDF > Checkout de pedidos > Configurar checkout e estações, baixe o agente atual.
+2. Extraia o ZIP completo e feche o agente antigo. Execute **Instalar.cmd**. Não apague config.json nem journal.json. Uma pendência não impede a atualização com o agente fechado: o diário é preservado e nenhuma impressão antiga é repetida automaticamente.
+3. O instalador baixa Node 22 e SumatraPDF portátil oficial 3.6.1 x64, verificando SHA-256. Ghostscript x64 10.08 ou superior somente prepara o arquivo preto e branco. Se necessário, o instalador baixa/verifica o instalador oficial e abre sua janela; conclua a instalação. O ZIP do agente não contém executáveis de terceiros.
+4. Pareamento existente é preservado. Na primeira instalação, gere uma estação no site e informe o código de uso único (10 minutos). Não precisa chave Firebase nem certificado QZ.
+5. O instalador abre o agente. Confirme **Agente GB 2026.12.01.4** e **SumatraPDF + limpeza P&B** no terminal. O atalho Iniciar Agente GB serve para as próximas vezes. Mantenha a janela aberta/minimizada.
+6. No driver Windows, configure o tamanho real da etiqueta e a orientação. No site, escolha a estação e a impressora corretas, por exemplo ZDesigner ZD220-203dpi ZPL. Confira uma etiqueta de teste antes de imprimir o restante.
 
-## Conferir, imprimir e embalar
+O site publicado oferece esse mesmo pacote atualizado. Atualizar o site não substitui automaticamente o agente instalado no computador.
 
-O leitor funciona como teclado e envia Enter após o rastreio. A conferência abre em uma janela flutuante no site, com ações fixas no rodapé. É possível minimizar e retomar sem cancelar nem perder os itens conferidos.
+## Impressão e qualidade
 
-Cada unidade requer confirmação, tanto para planilha quanto para etiqueta avulsa. Só o último clique envia a etiqueta, ou o botão Imprimir quando há mais de uma etiqueta para o mesmo rastreio. Bipes repetidos não conferem itens. O pedido entra em Embalados após o agente informar o envio ao sistema de impressão do Windows; não vira Enviado. O histórico de Embalados e a reimpressão ficam no próprio checkout.
+A impressão voltou ao **SumatraPDF**, usado originalmente. Não usa Ghostscript mswinpr2 nem a ponte própria GDI para enviar trabalhos.
 
-## Se não imprimir
+Antes do envio, o agente valida geração, tamanho e SHA-256 do PDF autorizado, renderiza uma cópia local a 300 DPI com limiar preto/branco e cria um PDF temporário com imagem de 1 bit, compressão sem perdas e interpolação desativada. O fundo claro fica branco em vez de virar retícula. Só o SumatraPDF recebe esse arquivo para imprimir, com os argumentos originais: ajuste ao papel, uma cópia e simplex. O PDF original no Firebase não muda.
 
-Confira a versão e o modo exibidos no terminal. Se não aparecer `2026.12.01.3`, feche o agente antigo e instale o ZIP atualizado. Instalar apenas Ghostscript não atualiza o agente.
+Preparação em branco, arquivo inválido ou múltiplas páginas são recusados antes da impressão. O tamanho da página é preservado dentro do arredondamento de um pixel a 300 DPI; o ajuste final ao papel é feito pelo Sumatra/driver. Não muda densidade, firmware ou preferências permanentes da impressora.
 
-Durante uma tarefa, o terminal mostra Tarefa recebida, impressora selecionada, papel/DPI, PDF validado e Spooler Windows confirmou tarefa [ID]. Se continuar apenas em Aguardando tarefa, confira no site a estação/impressora escolhidas e o estado da conferência. A confirmação agora exige StartDoc/EndDoc e um ID real da fila correspondente à impressora e à tarefa. O Windows ainda pode não detectar um defeito físico ou a ausência de papel; confira a fila e o equipamento se o ID for confirmado sem sair papel.
+O aceite automático exige que o comando de impressão do Sumatra termine sem erro e gere o recibo correspondente à tarefa, impressora e hashes do original/saída. Esse recibo **não é um ID do spooler nem prova física de papel impresso**. Sucesso do Ghostscript sozinho não autoriza embalagem. Confirme o resultado físico na impressora durante a homologação.
 
-O terminal agora informa a etapa e os detalhes da falha: `Preparacao` (impressora, papel ou arquivo antes de chamar o Windows) ou `Envio ao Windows` (falha/timeout do renderizador, com saída física incerta). Copie esse texto para diagnóstico. Não envie `config.json`, token da estação ou a pasta de instalação.
+## Bipar, conferir e embalar
 
-Falhas e impressões incertas continuam exigindo a resolução apropriada no site; o diagnóstico não dispara outra cópia automaticamente. A instalação/download automática da dependência não substitui a investigação de erro do driver ou da impressão física.
+O leitor funciona como teclado e envia Enter após o rastreio. Cada unidade exige confirmação. O último clique envia a etiqueta; se houver várias para o rastreio, selecione a correta e use Imprimir etiqueta. Bipar repetidamente não confirma itens.
 
-## Qualidade térmica e pontinhos
+A conferência abre em janela flutuante. Minimizar preserva os itens. O pedido entra em Embalados após o recibo de envio do agente, sem virar Enviado. Reimpressão é explícita e preserva a contagem/data de embalagem.
 
-A saída padrão é **monocromática de 1 bit**, sem suavização de texto ou gráficos. O Ghostscript renderiza um BMP no papel e DPI reais do driver, sem abrir uma impressora. Depois o agente envia o bitmap por GDI diretamente ao spooler Windows, com uma cópia e simplex. Uma função de limiar por página converte tons claros em branco e escuros em preto antes do raster ser enviado ao Windows. Isso evita que pixels cinza de fundo/bordas sejam transformados pelo driver em retícula de pontos. O PDF individual salvo no Firebase permanece original; o tratamento ocorre somente na saída local de impressão.
+Se a tentativa ficar incerta, use **Continuar bipando outros pedidos** ou Minimize. O campo volta a receber o leitor. A pendência fica no pedido original e aparece aos responsáveis. Bipar esse mesmo pedido retoma a pendência, sem imprimir outra cópia.
 
-O agente confirma tamanho, geração e SHA-256 do PDF recebido antes de imprimir. Etiqueta renderizada em branco, com múltiplas páginas, bitmap inválido ou dimensões divergentes é recusada antes de criar trabalho de impressão. A cópia é única e simplex. Se o tamanho do papel não puder ser lido, falha antes de enviar ao Windows; não presume A4. Não muda firmware, densidade, velocidade, resolução ou preferências permanentes da impressora.
+Para liberar outra tentativa daquele pedido, um responsável confere impressora/fila, informa o registro e escolhe **Não foi impressa**. Depois usa **Tentar imprimir novamente**. Se a etiqueta saiu, escolhe **Etiqueta foi impressa**. Não confirme impressão que não ocorreu. Uma chamada ainda em andamento, sem encerramento pelo agente, continua protegida contra envio concorrente na estação.
 
-Se a saída física ainda tiver pontilhado, confira também o driver ZDesigner: em Preferências de impressão > Dithering, a Zebra recomenda Smooth = None para problemas de granulação. Os nomes variam entre versões do driver. Não ative modo Foto/escala de cinza para etiquetas de códigos. Confirme a leitura dos códigos no leitor real e se o tamanho do papel corresponde à etiqueta.
+## Diagnóstico
 
-Referências: https://ghostscript.readthedocs.io/en/latest/Devices.html#ms-windows-printers e https://support.zebra.com/article/000031487.
+O terminal mostra Tarefa recebida, impressora selecionada, PDF validado e SumatraPDF concluiu o envio. Aguardando tarefa significa que ainda não recebeu uma nova impressão do site; não é confirmação de uma impressão tentada. Se houver bloqueio por tarefa anterior ainda em andamento, o terminal informa isso.
 
-## Senha e permissões
+Falhas mostram a etapa Preparacao (nenhum envio aconteceu) ou Envio ao Windows (saída física pode ser incerta). Copie a mensagem para diagnóstico sem tokens, config.json ou PDFs de clientes. Impressora virtual que pede caminho para salvar não serve como destino silencioso.
 
-Configure a senha no site. Além da senha, o funcionário precisa da permissão de pular conferência. A liberação dura 15 minutos, vale para o usuário/estação e é revogada quando a senha muda. A revisão de quantidade ilegível permanece obrigatória. A senha não é salva no navegador. Dê a permissão de configurar checkout apenas aos responsáveis.
+Desconexão após envio repete apenas o recibo. Reinício durante submissão exige conferência física e não reimprime automaticamente. Atualizar o agente não reclassifica nem reenvia tentativas antigas.
 
-## Impressão pendente
+## Segurança e manutenção
 
-Uma desconexão depois de imprimir não provoca outra cópia: o agente mantém um recibo local e repete só a confirmação. Se ele fechar durante a chamada da impressora, o site exige que um responsável confira fisicamente e registre se a etiqueta foi impressa. Falha anterior à impressão permite tentativa explícita. Reimpressões exigem confirmação e preservam a contagem de embalados.
+Usa somente HTTPS de saída, sem porta/servidor local. Token restrito à estação e diário ficam em %LOCALAPPDATA%\GBGrafica\PrintAgent, protegidos para o usuário Windows e SYSTEM. Temporários são removidos após confirmação. O download usa URL assinada de curta duração e nunca recebe o token da estação.
 
-O retorno isolado do renderizador não confirma o envio. O agente exige um bitmap válido e não vazio, criação da tarefa via StartDoc, cópia das linhas do bitmap, finalização EndPage/EndDoc e recibo com ID do spooler. Estado conhecido de pausa/erro/sem papel/offline na fila impede aceite automático. Drivers térmicos genéricos não garantem a detecção de falta de papel, atolamento ou saída física. Não use impressoras virtuais que abram uma janela para salvar arquivo. Não há troca automática para outro renderizador nem reenvio em caso de impressão incerta.
+O funcionário precisa de checkout.operate para conferir, checkout.manage para configuração/resolução e checkout.bypass para solicitar pular conferência com senha. A autorização dura 15 minutos e não dispensa revisar quantidades ilegíveis. Não afeta geradores de PDFs, lotes, etiquetas salvas ou XLSX.
 
-## Manutenção
+Para revogar, use o site. Não apague o diário pendente. Para desinstalar, feche o agente, revogue a estação e remova atalhos/pasta PrintAgent. O código legado windows-spool.ps1 permanece para diagnóstico; o agente .4 não o chama para imprimir. Configurações antigas sem printEngine, com thermal ou com sumatra usam Sumatra + limpeza P&B. Não é preciso editar config.json.
 
-O agente usa somente HTTPS de saída (porta 443), sem abrir servidor/porta local. Não mexe na geração de PDFs consolidados. Para desautorizar, revogue a estação no site. Para trocar de loja/conta Windows, faça novo pareamento.
+## Fontes dos programas
 
-Os dados locais ficam em `%LOCALAPPDATA%\GBGrafica\PrintAgent`: token restrito à estação, diário de impressão e PDF temporário apagado após confirmação. Não compartilhe essa pasta. O token não acessa catálogo, clientes nem outras estações. Não apague o diário durante uma impressão pendente. Para desinstalar, feche o agente, revogue a estação e remova o atalho da pasta Inicializar e a pasta PrintAgent.
-
-Compatibilidade técnica: é possível escolher explicitamente `"printEngine":"sumatra"` no config.json, com SumatraPDF instalado. Esse modo solicita monochrome, uma cópia e simplex, mas não possui o recibo nativo do modo thermal: exige conferência física e resolução pelo responsável, sem embalamento automático. Só altere com o agente fechado e sem impressão pendente. `"printEngine":"thermal"` é o padrão, inclusive em configurações antigas sem essa propriedade. Um caminho personalizado de Ghostscript pode ser definido em `"ghostscript"`.
-
-Ghostscript e SumatraPDF são programas externos. O instalador do agente baixa e abre a instalação oficial do Ghostscript quando necessário; o SumatraPDF é opcional e instalado separadamente. A execução usa argumentos literais, sem shell; tamanho/nome da impressora nunca são inseridos em código PostScript. O modo de compatibilidade não é usado automaticamente em falhas.
-
-Download oficial fixado: https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/tag/gs10080. SHA-256 do instalador x64: `52a91b8bf09298788d7a57b9206127026c23eacd75405f0a131e26dc381dce50`. A Artifex desabilitou a instalação silenciosa: https://artifex.com/blog/ghostscript-10.01.0-disabling-silent-install-option.
-
-O pacote inclui `windows-spool.ps1`, código público que usa o PowerShell/.NET já presentes no Windows. Não requer .NET SDK no computador do cliente. Copie/instale todos os cinco arquivos do ZIP pela execução de Instalar.cmd.
+- SumatraPDF: https://www.sumatrapdfreader.org/download-free-pdf-viewer ; argumentos: https://www.sumatrapdfreader.org/docs/Command-line-arguments . ZIP oficial 3.6.1 x64: SHA-256 98b33a518d42986856d225064b0cd2d3643ecf78cbf84ab873d26cc51877a544.
+- Ghostscript: https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/tag/gs10080 . Instalador 10.08 x64: SHA-256 52a91b8bf09298788d7a57b9206127026c23eacd75405f0a131e26dc381dce50. A janela de instalação oficial é necessária: https://artifex.com/blog/ghostscript-10.01.0-disabling-silent-install-option .
