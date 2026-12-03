@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import { createServer } from 'node:http';
 import { memoryFirestore } from '../../test/helpers/memoryFirestore';
-import { importProductionOrders, productionBinding, productionOrderId, newProductionEvent, productionEventId, applyProductionEvent, prepareProductionExclusions, productionLabelKey, workshopProductionRouter } from './workshopProduction';
+import { importProductionOrders, productionBinding, productionOrderId, newProductionEvent, productionEventId, applyProductionEvent, prepareProductionExclusions, productionLabelKey, workshopProductionRouter, readProductionDeadlines } from './workshopProduction';
 import { PRODUCTION_ORDERS, PRODUCTION_EVENTS, productionMetrics, type ProductionOrder } from '../lib/workshopProduction';
 const barcode = 'BR123456789012A', first = JSON.stringify(['modelo', 0]), second = JSON.stringify(['modelo', 1]);
 const now = Date.parse('2026-11-30T15:00Z');
@@ -106,6 +106,8 @@ test('API separa consulta, importação e registros manuais, rejeita versões an
   const base = `http://127.0.0.1:${(server.address() as any).port}`;
   const post = (role: string, path: string, body: object) => fetch(base + path, { method: 'POST', headers: { role, 'content-type': 'application/json' }, body: JSON.stringify(body) });
   try {
+    assert.equal((await post('customer', '/deadlines', { barcodes: [barcode] })).status, 403);
+    assert.deepEqual(await (await post('generator', '/deadlines', { barcodes: [barcode] })).json(), { deadlines: { [barcode]: row.dueDay } });
     const mark = { id: productionOrderId(barcode), version: 1, stage: 'shipped', day: '2026-11-30' };
     assert.equal((await post('viewer', '/mark', mark)).status, 403);
     assert.equal((await post('generator', '/mark', mark)).status, 403);
@@ -159,4 +161,17 @@ test('correspondência retroativa pagina pedidos antigos, ignora rastreios parci
   assert.equal(memory.docs.get(PRODUCTION_ORDERS + '/' + productionOrderId(entries[0].barcode))!.cancelled, true);
   await assert.rejects(() => syncProductionLabels(memory.db, { cursor: '../other' }));
   await assert.rejects(() => syncProductionLabels(memory.db, { barcodes: Array(26).fill(barcode) }));
+});
+
+
+test('prazos usam somente rastreio completo do XLSX, incluindo pedidos antigos, sem inventar datas nem alterar estado', async () => {
+  const memory = memoryFirestore();
+  await importProductionOrders(memory.db, [row, { ...row, barcode: '0000123456789', dueDay: null }], now);
+  memory.docs.get(orderPath)!.open = false;
+  memory.docs.get(orderPath)!.shippedDay = '2026-11-30';
+  const before = JSON.stringify([...memory.docs]);
+  const days = await readProductionDeadlines(memory.db, [barcode, barcode, '0000123456789', 'BR123456789012', '123456789']);
+  assert.deepEqual(days, { [barcode]: row.dueDay, '0000123456789': null, 'BR123456789012': null, '123456789': null });
+  assert.equal(JSON.stringify([...memory.docs]), before);
+  for (const input of [[], null, [''], ['abc'], [' ABC123 '], Array(101).fill(barcode)]) await assert.rejects(() => readProductionDeadlines(memory.db, input));
 });

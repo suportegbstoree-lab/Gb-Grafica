@@ -29,3 +29,16 @@ export function manualCategories(directory: LabelCategoryDirectory, entries: Man
     : (sort === 'name-desc' ? -1 : 1) * alphabetic(a, b));
 }
 export const manualSearchText = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
+export type ManualLabelSort = 'name-asc' | 'deadline-asc' | 'deadline-desc';
+export function filterManualLabels(entries: ManualLabelEntry[], deadlines: Record<string, string | null>, query: string, day: string, sort: ManualLabelSort) {
+  const deadline = (entry: ManualLabelEntry) => deadlines[entry.label.tracking?.barcode ?? ''] || null;
+  return entries.filter(entry => (!day || deadline(entry) === day) && manualSearchText([entry.title, entry.label.tracking?.barcode, ...entry.label.products.map(p => p.sku)].join(' ')).includes(manualSearchText(query)))
+    .sort((a, b) => {
+      if (sort !== 'name-asc') {
+        const left = deadline(a), right = deadline(b);
+        if (!left || !right) { if (left !== right) return left ? -1 : 1; }
+        else { const difference = left.localeCompare(right) * (sort === 'deadline-desc' ? -1 : 1); if (difference) return difference; }
+      }
+      return compareStaffPdfNames(a.title, b.title) || compareStaffPdfNames(a.label.tracking?.barcode ?? '', b.label.tracking?.barcode ?? '') || a.key.localeCompare(b.key);
+    });
+}

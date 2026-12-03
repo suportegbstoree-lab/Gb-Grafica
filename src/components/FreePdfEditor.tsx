@@ -1,12 +1,12 @@
 import React from 'react';
 import { defaultFreePdfProject, withManualTracking } from '../services/freePdfDefault';
+import { freePdfTrackingLayers, upgradeManualTracking } from '../lib/freePdfTracking';
 import type { ManualLabelLink } from '../lib/workshopManualOrders';
 import type { StaffDocumentView } from '../services/staffDocumentService';
 import { ArrowDown, ArrowUp, Barcode, Copy, Crop, Download, ImagePlus, Layers, LockKeyhole, MoreHorizontal, Plus, Redo2, RotateCcw, Save, Trash2, Type, Undo2, Unlock } from 'lucide-react';
 import { freePdfPixels, validateFreePdfImageBudget, newFreePdfProject, newFreePdfPage, newFreePdfText, fittedImageBox, layerBox, withLayerBox, clampLayerBox, croppedImage, FULL_IMAGE_CROP, pruneFreePdfAssets, validateFreePdfProject, mmToPoints, pointsToMm, FREE_PDF_MAX_LAYERS, FREE_PDF_MAX_ASSETS_BYTES, type FreePdfProject, type FreePdfPage, type FreePdfLayer, type FreePdfImage, type FreePdfBarcode, type FreePdfManifest } from '../lib/freePdf';
 import { STAFF_PDF_DPI, STAFF_PDF_MAX_LINES, STAFF_PDF_MAX_PAGES, staffPdfLayoutLines, staffPdfOutputName, compareStaffPdfNames, type StaffPdfBase, type StaffPdfLayoutView, type PdfTextBox } from '../lib/staffPdf';
 import { STAFF_PDF_BARCODE_DEFAULT, normalizeStaffBarcode, normalizeStaffBarcodeSize } from '../lib/staffPdfBarcode';
-import { staffBarcodeCanvas } from '../services/staffPdfBarcode';
 import { staffPdfApi, type StaffPdfApi, type StaffPdfLibrary } from '../services/staffPdfService';
 import { useStaffPdfDraft } from '../services/staffPdfLocalState';
 import { importFreePdfImage, importFreePdfSource, importFreePdfProject, exportFreePdfProject } from '../services/freePdfProject';
@@ -65,6 +65,7 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
   const page = project.pages.find(page => page.id === pageId) ?? project.pages[0], selected = page.layers.find(layer => layer.id === selectedId);
   const [error, setError] = React.useState(''), [message, setMessage] = React.useState(''), [busy, setBusy] = React.useState(false), [progress, setProgress] = React.useState('');
   const [library, setLibrary] = React.useState<StaffPdfLibrary>(), [picker, setPicker] = React.useState<'base' | 'mold'>(), [query, setQuery] = React.useState('');
+  const manualTrackingSize = library?.barcodeDefault ?? project.pages.flatMap(page => page.layers).find((layer): layer is FreePdfBarcode => layer.type === 'barcode' && layer.value === manualLabel?.barcode)?.size;
   const [cropId, setCropId] = React.useState<string>(), [barcodeValue, setBarcodeValue] = React.useState(manualLabel?.barcode ?? '');
   const [widthMm, setWidthMm] = React.useState('210'), [heightMm, setHeightMm] = React.useState('297');
   const [confirmation, setConfirmation] = React.useState<{ title: string; message: string; action(): Promise<void> | void }>();
@@ -82,6 +83,12 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
     if (manualLabel) next = { ...next, pages: next.pages.map(page => ({ ...page, layers: [...page.layers.filter(layer => layer.type !== 'barcode' || layer.value !== manualLabel.barcode), ...page.layers.filter(layer => layer.type === 'barcode' && layer.value === manualLabel.barcode)] })) };
     history.current = { past: [...history.current.past.slice(-19), before], future: [] }; current.current = next; void draft.save(() => next); setMessage('');
   }, [draft.ready, draft.save, manualLabel]);
+  const trackingUpgraded = React.useRef(false);
+  React.useEffect(() => {
+    if (!draft.ready || trackingUpgraded.current) return;
+    trackingUpgraded.current = true;
+    if (manualLabel) { try { commit(project => upgradeManualTracking(project, manualLabel.barcode)); } catch (error) { setError((error as Error).message); } }
+  }, [draft.ready, manualLabel, commit]);
   function updatePage(change: (before: FreePdfPage) => FreePdfPage) { const id = page.id; commit(project => ({ ...project, pages: project.pages.map(page => page.id === id ? change(page) : page) })); }
   function updateLayer(layer: FreePdfLayer) { updatePage(page => ({ ...page, layers: page.layers.map(item => item.id === layer.id ? layer : item) })); }
   function undo(redo = false) {
@@ -122,7 +129,7 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
     const content = project.pages.some(page => page.layers.length || page.sourceId) || project.pages.length > 1;
     if (content) setConfirmation({ title: 'Abrir outro trabalho?', message: 'O trabalho atual será substituído no editor. Salve o projeto editável se quiser mantê-lo como arquivo.', action: () => replace(next) }); else replace(next);
   }
-  async function openPdf(blob: Blob, name: string, baseId?: string) { const imported = await importFreePdfSource(blob, name, baseId); let next: FreePdfProject = { schemaVersion: 1, name: staffPdfOutputName(name) || 'Personalizado', pages: imported.pages, assets: {}, sources: { [imported.source.id]: imported.source } }; if (manualLabel) next = await withManualTracking(next, manualLabel.barcode); requestReplace(next); }
+  async function openPdf(blob: Blob, name: string, baseId?: string) { const imported = await importFreePdfSource(blob, name, baseId); let next: FreePdfProject = { schemaVersion: 1, name: staffPdfOutputName(name) || 'Personalizado', pages: imported.pages, assets: {}, sources: { [imported.source.id]: imported.source } }; if (manualLabel) next = await withManualTracking(next, manualLabel.barcode, manualTrackingSize); requestReplace(next); }
   async function showPicker(kind: 'base' | 'mold') { await run(async () => { setLibrary(await api.list()); setQuery(''); setPicker(kind); }); }
   function applyMold(mold: StaffPdfLayoutView) {
     const lines = staffPdfLayoutLines(mold.layout, fonts), first = page.layers.find(layer => layer.type === 'text');
@@ -132,8 +139,9 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
   async function addBarcode() {
     const value = normalizeStaffBarcode(barcodeValue), available = library ?? await api.list().catch(() => undefined), size = available?.barcodeDefault ?? { ...STAFF_PDF_BARCODE_DEFAULT };
     if (available) setLibrary(available);
-    const canvas = await staffBarcodeCanvas(value, undefined, size);
-    try { const id = crypto.randomUUID(); const box = fittedImageBox(page, canvas.width, canvas.height); const scale = Math.min(1, box.width / canvas.width, box.height / canvas.height); addLayers([{ type: 'barcode', id, name: 'Rastreio ' + value, value, size, rotation: 0, opacity: 100, box: clampLayerBox({ x: box.x, y: box.y, width: canvas.width * scale, height: canvas.height * scale }, page) }]); setBarcodeValue(''); } finally { canvas.width = canvas.height = 1; }
+    const layers = freePdfTrackingLayers(page, value, size, manualLabel?.barcode === value), others = page.layers.filter(layer => layer.type !== 'barcode' || layer.value !== value);
+    if (others.length + layers.length > FREE_PDF_MAX_LAYERS) throw new Error('Use até 80 elementos por página.');
+    updatePage(page => ({ ...page, layers: [...others, ...layers] })); setSelectedId(layers[0].id); setBarcodeValue(manualLabel?.barcode ?? '');
   }
   function removeSelected() { if (!selected || selected.locked) return; commit(project => pruneFreePdfAssets({ ...project, pages: project.pages.map(value => value.id === page.id ? { ...value, layers: value.layers.filter(layer => layer.id !== selected.id) } : value) })); setSelectedId(undefined); }
   function moveLayer(direction: number) {
@@ -146,6 +154,7 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
   function addPage(duplicate = false) {
     if (project.pages.length >= STAFF_PDF_MAX_PAGES) return;
     const next = duplicate ? { ...page, id: crypto.randomUUID(), layers: page.layers.map(layer => withLayerBox(duplicateLayer(layer, page), layerBox(layer))) } : newFreePdfPage(page.width, page.height);
+    if (!duplicate && manualLabel) next.layers = freePdfTrackingLayers(next, manualLabel.barcode, page.layers.find((layer): layer is FreePdfBarcode => layer.type === 'barcode' && layer.value === manualLabel.barcode)?.size, true);
     commit(project => ({ ...project, pages: [...project.pages, next] })); setPageId(next.id); setSelectedId(undefined);
   }
   function deletePage() {
@@ -156,7 +165,7 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
   }
   async function build() {
     const snapshot = current.current; validateFreePdfProject(snapshot);
-    if (manualLabel && !snapshot.pages.every(page => page.layers.some(layer => layer.type === 'barcode' && layer.value === manualLabel.barcode && layer.opacity === 100))) throw new Error('Mantenha o código da etiqueta visível em todas as páginas antes de concluir o pedido.');
+    if (manualLabel && !snapshot.pages.every(page => page.layers.filter(layer => layer.type === 'barcode' && layer.value === manualLabel.barcode && layer.opacity === 100).length >= 2)) throw new Error('Mantenha os dois códigos da etiqueta visíveis em cada página antes de concluir o pedido. Use Restaurar rastreio nas páginas para repor o topo e o rodapé.');
     if (output.current?.project === snapshot && output.current.fonts === fonts) return output.current;
     const pdf = await exportFreePdf(snapshot, fonts, (done, total) => setProgress(`Compondo página ${done} de ${total}…`));
     const digest = await crypto.subtle.digest('SHA-256', await pdf.arrayBuffer()), sha256 = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
@@ -170,8 +179,8 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
   const cropLayer = page.layers.find(layer => layer.id === cropId && layer.type === 'image') as FreePdfImage | undefined;
   const textLayers = page.layers.flatMap(layer => layer.type === 'text' ? [layer] : []), blocked = busy || !draft.ready;
   const menuItems: FreePdfMenuItem[] = [
-    { id: 'add-page', label: 'Adicionar página', icon: <Plus size={16} />, disabled: blocked || project.pages.length >= STAFF_PDF_MAX_PAGES, action: () => addPage() },
-    { id: 'duplicate-page', label: 'Duplicar página', icon: <Copy size={16} />, disabled: blocked || project.pages.length >= STAFF_PDF_MAX_PAGES, action: () => addPage(true) },
+    { id: 'add-page', label: 'Adicionar página', icon: <Plus size={16} />, disabled: blocked || project.pages.length >= STAFF_PDF_MAX_PAGES, action: () => void run(() => addPage()) },
+    { id: 'duplicate-page', label: 'Duplicar página', icon: <Copy size={16} />, disabled: blocked || project.pages.length >= STAFF_PDF_MAX_PAGES, action: () => void run(() => addPage(true)) },
     { id: 'delete-page', label: 'Excluir página', icon: <Trash2 size={16} />, danger: true, disabled: blocked || project.pages.length === 1, action: deletePage },
     { id: 'add-layer', label: 'Adicionar camada', icon: <Layers size={16} />, divider: true, disabled: blocked || page.layers.length >= FREE_PDF_MAX_LAYERS, children: [
       { id: 'text', label: 'Texto', icon: <Type size={16} />, disabled: textLayers.length >= STAFF_PDF_MAX_LINES, action: () => void run(() => addLayers([newFreePdfText(page, textLayers.length + 1)])) },
@@ -198,8 +207,8 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
       else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) { event.preventDefault(); const box = layerBox(selected), offset = event.shiftKey ? 10 : 1; updateLayer(withLayerBox(selected, clampLayerBox({ ...box, x: box.x + (event.key === 'ArrowLeft' ? -offset : event.key === 'ArrowRight' ? offset : 0), y: box.y + (event.key === 'ArrowUp' ? -offset : event.key === 'ArrowDown' ? offset : 0) }, page))); }
     }}>
     <header className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-sm font-semibold uppercase tracking-widest text-pink-300">Personalização manual</p><h2 className="mt-1 text-2xl font-bold">Editor livre</h2><p className="mt-2 max-w-3xl text-sm text-gray-400">Crie com textos e imagens, usando uma página em branco, uma base PDF ou um molde como ponto de partida.</p></div><div className="flex flex-wrap gap-2"><button className={button} disabled={blocked || !history.current.past.length} aria-label="Desfazer alteração" onClick={() => undo()}><Undo2 size={16} />Desfazer</button><button className={button} disabled={blocked || !history.current.future.length} aria-label="Refazer alteração" onClick={() => undo(true)}><Redo2 size={16} />Refazer</button></div></header>
-    {!draft.ready && <p role="status">Recuperando o projeto salvo neste navegador…</p>}{(error || draft.error) && <p role="alert" className="rounded-xl border border-red-500/40 p-4 text-sm text-red-200">{error || draft.error}</p>}{manualLabel && <p className="rounded-lg border border-pink-400/40 bg-pink-500/10 p-3 text-sm">Pedido vinculado à etiqueta <strong className="break-all">{manualLabel.barcode}</strong>. O código de barras já está no molde. <button className="ml-2 underline" disabled={blocked} onClick={() => void run(async () => { const next = await withManualTracking(current.current, manualLabel.barcode); commit(() => next); })}>Restaurar rastreio nas páginas</button></p>}{message && <p role="status" className="rounded-xl border border-emerald-400/40 p-4 text-sm text-emerald-200">{message}</p>}{progress && <p role="status" className="text-sm text-purple-200">{progress}</p>}
-    <div className="flex flex-wrap items-end gap-3 rounded-xl border border-gray-800 bg-[#141418] p-4"><label className="grid min-w-0 flex-1 gap-1 text-xs text-gray-300">Nome do trabalho<input aria-label="Nome do trabalho" className={field} value={project.name} maxLength={120} disabled={blocked} onChange={event => commit(project => ({ ...project, name: event.target.value }))} /></label><button className={button} disabled={blocked} onClick={() => void run(async () => requestReplace(manualLabel ? await withManualTracking(newFreePdfProject(), manualLabel.barcode) : newFreePdfProject()))}>Novo em branco</button><button className={button} disabled={blocked} onClick={() => void run(async () => { const next = await defaultFreePdfProject(); requestReplace(manualLabel ? await withManualTracking(next, manualLabel.barcode) : next); })}>Usar molde padrão</button><button className={button} disabled={blocked} onClick={() => void showPicker('base')}>Usar base cadastrada</button><button className={button} disabled={blocked} onClick={() => pdfInput.current?.click()}>Abrir PDF</button><button className={button} disabled={blocked} onClick={() => void showPicker('mold')}>Aplicar molde pronto</button></div>
+    {!draft.ready && <p role="status">Recuperando o projeto salvo neste navegador…</p>}{(error || draft.error) && <p role="alert" className="rounded-xl border border-red-500/40 p-4 text-sm text-red-200">{error || draft.error}</p>}{manualLabel && <p className="rounded-lg border border-pink-400/40 bg-pink-500/10 p-3 text-sm">Pedido vinculado à etiqueta <strong className="break-all">{manualLabel.barcode}</strong>. O código de barras já está no molde. <button className="ml-2 underline" disabled={blocked} onClick={() => void run(async () => { const next = await withManualTracking(current.current, manualLabel.barcode, manualTrackingSize); commit(() => next); })}>Restaurar rastreio nas páginas</button></p>}{message && <p role="status" className="rounded-xl border border-emerald-400/40 p-4 text-sm text-emerald-200">{message}</p>}{progress && <p role="status" className="text-sm text-purple-200">{progress}</p>}
+    <div className="flex flex-wrap items-end gap-3 rounded-xl border border-gray-800 bg-[#141418] p-4"><label className="grid min-w-0 flex-1 gap-1 text-xs text-gray-300">Nome do trabalho<input aria-label="Nome do trabalho" className={field} value={project.name} maxLength={120} disabled={blocked} onChange={event => commit(project => ({ ...project, name: event.target.value }))} /></label><button className={button} disabled={blocked} onClick={() => void run(async () => requestReplace(manualLabel ? await withManualTracking(newFreePdfProject(), manualLabel.barcode, manualTrackingSize) : newFreePdfProject()))}>Novo em branco</button><button className={button} disabled={blocked} onClick={() => void run(async () => { const next = await defaultFreePdfProject(); requestReplace(manualLabel ? await withManualTracking(next, manualLabel.barcode, manualTrackingSize) : next); })}>Usar molde padrão</button><button className={button} disabled={blocked} onClick={() => void showPicker('base')}>Usar base cadastrada</button><button className={button} disabled={blocked} onClick={() => pdfInput.current?.click()}>Abrir PDF</button><button className={button} disabled={blocked} onClick={() => void showPicker('mold')}>Aplicar molde pronto</button></div>
     <input hidden ref={imageInput} type="file" multiple accept="image/png,image/jpeg,image/webp" aria-label="Adicionar imagens ao editor livre" disabled={blocked} onChange={event => { const files = [...event.target.files]; event.target.value = ''; void run(() => addImages(files)); }} />
     <input hidden ref={pdfInput} type="file" accept="application/pdf" aria-label="Abrir PDF no editor livre" disabled={blocked} onChange={event => { const file = event.target.files[0]; event.target.value = ''; if (file) void run(() => openPdf(file, file.name)); }} />
     <input hidden ref={projectInput} type="file" accept=".gbpdf,.zip" aria-label="Abrir projeto editável" disabled={blocked} onChange={event => { const file = event.target.files[0]; event.target.value = ''; if (file) void run(async () => requestReplace(await importFreePdfProject(file))); }} />
@@ -208,7 +217,7 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
     {selected?.type === 'text' && <StaffPdfTextEditor lines={textLayers.map(layer => layer.line)} selected={selected.id} fonts={fonts} disabled={blocked || Boolean(selected.locked)} editMainStyle allowTextEditing={false} lineLabels={Object.fromEntries(textLayers.map(layer => [layer.id, layer.name]))} onSelect={setSelectedId} onChange={(id, patch) => { const current = page.layers.find(layer => layer.id === id); if (current?.type === 'text' && !current.locked) updateLayer({ ...current, line: { ...current.line, ...patch } }); }} />}
     {selected?.type === 'image' && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#38516d] bg-[#21242d] p-2"><strong className="mr-2 max-w-64 truncate text-sm">{selected.name}</strong><button className={button} disabled={blocked || selected.locked} onClick={() => setCropId(selected.id)}><Crop size={16} />Recortar</button><button className={button} disabled={blocked || selected.locked} onClick={() => updateLayer(croppedImage(selected, FULL_IMAGE_CROP, page))}>Restaurar recorte</button><button className={button} disabled={blocked || selected.locked} aria-pressed={selected.flipX} onClick={() => updateLayer({ ...selected, flipX: !selected.flipX })}>Espelhar horizontal</button><button className={button} disabled={blocked || selected.locked} aria-pressed={selected.flipY} onClick={() => updateLayer({ ...selected, flipY: !selected.flipY })}>Espelhar vertical</button></div>}
     <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]"><FreePdfCanvas project={project} page={page} fonts={fonts} selected={selectedId} busy={blocked} onSelect={setSelectedId} onChange={updateLayer} onMenu={openContextMenu} onEditText={id => { setSelectedId(id); requestAnimationFrame(() => textInput.current?.focus()); }} />
-      <aside aria-label="Elementos e ajustes" className="min-w-0 space-y-4 xl:max-h-[80dvh] xl:overflow-y-auto xl:pr-1">
+      <aside aria-label="Elementos e ajustes" className="min-w-0 space-y-4">
         {selected && <section className="space-y-4 rounded-xl border border-gray-800 bg-[#141418] p-4"><label className="grid gap-1 text-xs">Nome do elemento<input aria-label="Nome do elemento" className={field} value={selected.name} maxLength={140} disabled={blocked || selected.locked} onChange={event => updateLayer({ ...selected, name: event.target.value })} /></label>
           {selected.type === 'text' && <label className="grid gap-1 text-sm">Texto do elemento<textarea ref={textInput} aria-label="Texto do elemento" className={field + ' min-h-24 resize-y'} rows={3} maxLength={500} disabled={blocked || selected.locked} value={selected.line.text} onChange={event => updateLayer({ ...selected, line: { ...selected.line, text: event.target.value } })} /></label>}
           <Geometry layer={selected} page={page} disabled={blocked || Boolean(selected.locked)} onChange={updateLayer} />
@@ -217,10 +226,9 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
             event.preventDefault(); const data = new FormData(event.currentTarget);
             void run(async () => {
               const value = normalizeStaffBarcode(String(data.get('value') || '')), size = normalizeStaffBarcodeSize({ widthMm: Number(data.get('width')), heightMm: Number(data.get('height')), horizontalScale: Number(data.get('scale')) });
-              const canvas = await staffBarcodeCanvas(value, undefined, size);
-              try { const old = selected.box, bounds = freePdfPixels(page), scale = Math.min(1, bounds.width / canvas.width, bounds.height / canvas.height), width = canvas.width * scale, height = canvas.height * scale;
-                updateLayer({ ...selected, value, size, name: 'Rastreio ' + value, box: clampLayerBox({ x: old.x + (old.width - width) / 2, y: old.y + (old.height - height) / 2, width, height }, page) });
-              } finally { canvas.width = canvas.height = 1; }
+              const codes = freePdfTrackingLayers(page, value, size), others = page.layers.filter(layer => layer.type !== 'barcode' || layer.value !== selected.value && layer.value !== value);
+              if (others.length + codes.length > FREE_PDF_MAX_LAYERS) throw new Error('Use até 80 elementos por página.');
+              updatePage(page => ({ ...page, layers: [...others, ...codes] })); setSelectedId(codes[0].id);
             });
           }}><label className="grid gap-1 text-xs">Conteúdo do código<input className={field} name="value" defaultValue={selected.value} maxLength={80} disabled={blocked || selected.locked} /></label>{([['width', 'Largura de referência (mm)', selected.size.widthMm], ['height', 'Altura do código (mm)', selected.size.heightMm], ['scale', 'Escala horizontal', selected.size.horizontalScale]] as const).map(([name, label, value]) => <label key={name} className="grid gap-1 text-xs">{label}<input className={field} type="number" step="0.1" name={name} defaultValue={value} disabled={blocked || selected.locked} /></label>)}<button className={button} disabled={blocked || selected.locked}>Aplicar código de barras</button></form>}
         </section>}

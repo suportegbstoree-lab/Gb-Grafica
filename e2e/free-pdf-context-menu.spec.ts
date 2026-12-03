@@ -78,7 +78,7 @@ test('submenu adiciona imagem pelo seletor e abre o campo para adicionar código
   await page.getByRole('menuitem', { name: 'Código de barras', exact: true }).click();
   const barcode = page.getByLabel('Código de rastreio no editor livre', { exact: true }); await expect(barcode).toBeFocused();
   await barcode.fill('BR123456789012A'); await page.getByRole('button', { name: 'Adicionar código de barras', exact: true }).click();
-  const state = await project(page); expect(state.pages[0].layers.map(layer => layer.type)).toEqual(['image', 'barcode']);
+  const state = await project(page); expect(state.pages[0].layers.map(layer => layer.type)).toEqual(['image', 'barcode', 'barcode']);
 });
 
 test('menu cabe no celular, aceita teclado e preserva o menu nativo dos campos de texto', async ({ page }) => {

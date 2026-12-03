@@ -1327,7 +1327,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
   };
 
   return (
-    <div className="admin-controls min-h-screen bg-[#060606] text-white flex flex-col lg:flex-row">
+    <div className="admin-controls min-h-screen bg-[#060606] text-white flex flex-col lg:h-dvh lg:min-h-0 lg:flex-row lg:overflow-hidden">
       <a
         href="#admin-main"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[120] focus:rounded-lg focus:bg-white focus:px-4 focus:py-3 focus:text-xs focus:font-bold focus:text-black"
@@ -1335,7 +1335,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
         Ir para o conteúdo
       </a>
       {/* Sidebar Admin */}
-      <aside className="w-full lg:w-64 bg-[#111111] border-b lg:border-b-0 lg:border-r border-gray-800 flex flex-col shrink-0">
+      <aside className="w-full lg:w-64 bg-[#111111] border-b lg:border-b-0 lg:border-r border-gray-800 flex flex-col shrink-0 lg:min-h-0 lg:overflow-y-auto">
         <div className="p-4 sm:p-6 lg:p-8">
           <div className="text-xl font-black tracking-tighter text-white mb-4 lg:mb-8">
             GB <span className="text-[#ff4d79]">ADMIN</span>
@@ -1361,7 +1361,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
       </aside>
 
       {/* Main Content Admin */}
-      <main id="admin-main" className="min-w-0 flex-grow p-4 sm:p-6 lg:p-12 overflow-y-visible lg:overflow-y-auto max-h-none lg:max-h-screen relative">
+      <main id="admin-main" className="min-w-0 flex-grow p-4 sm:p-6 lg:p-12 overflow-y-visible lg:min-h-0 lg:overflow-y-auto relative">
         <AnimatePresence>
           {successMessage && (
             <motion.div

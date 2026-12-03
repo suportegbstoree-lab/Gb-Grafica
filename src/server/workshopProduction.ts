@@ -163,6 +163,18 @@ export async function syncProductionLabels(db: Firestore, input: any = {}) {
   });
   return { checked: orders.length, linked, missing, ...(!input.barcodes && source.length === 25 ? { next: source.at(-1)!.id } : {}) };
 }
+/** Read only the spreadsheet deadline for exact full tracking codes. Never substitute upload/actual shipment dates. */
+export async function readProductionDeadlines(db: Firestore, input: unknown): Promise<Record<string, string | null>> {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 100 || input.some(code => typeof code !== 'string' || !code || labelBarcode(code) !== code))
+    throw new OperationsError('Informe até 100 códigos de rastreio completos.');
+  const codes = [...new Set<string>(input)];
+  const orders = await Promise.all(codes.map(code => db.collection(PRODUCTION_ORDERS).doc(productionOrderId(code)).get()));
+  return Object.fromEntries(codes.map((code, index) => {
+    const order = orders[index].data();
+    return [code, order?.barcode === code && order.imported === true && validDay(order.dueDay) ? order.dueDay : null];
+  }));
+}
+
 export function workshopProductionRouter(database: () => Firestore, now = () => Date.now()) {
   const router = express.Router();
   router.use((req, res, next) => {
@@ -176,6 +188,9 @@ export function workshopProductionRouter(database: () => Firestore, now = () => 
   });
   router.post('/sync-labels', (req, res, next) => {
     void syncProductionLabels(database(), req.body ?? {}).then(value => res.json(value)).catch(next);
+  });
+  router.post('/deadlines', (req, res, next) => {
+    void readProductionDeadlines(database(), req.body?.barcodes).then(deadlines => res.json({ deadlines })).catch(next);
   });
   post('/import', async (req, actor) => {
     if (!actor.admin && !actor.permissions?.includes('documents.generate')) throw new OperationsError('Sem permissão para importar pedidos.', 403);

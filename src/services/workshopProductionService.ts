@@ -4,6 +4,13 @@ import { staffPdfRequest } from './staffPdfRequest';
 import { PRODUCTION_ORDERS, PRODUCTION_EVENTS, productionPeriod, type ProductionOrder, type WorkshopProductionApi } from '../lib/workshopProduction';
 
 export const workshopProductionApi: WorkshopProductionApi = {
+  async deadlines(barcodes) {
+    let days: Record<string, string | null> = {};
+    const codes = [...new Set(barcodes)];
+    for (let start = 0; start < codes.length; start += 100)
+      days = { ...days, ...(await staffPdfRequest('/production/deadlines', { barcodes: codes.slice(start, start + 100) })).deadlines };
+    return days;
+  },
   async importOrders(orders) {
     for (let start = 0; start < orders.length; start += 25)
       await staffPdfRequest('/production/import', { orders: orders.slice(start, start + 25) });

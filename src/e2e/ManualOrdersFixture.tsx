@@ -2,6 +2,7 @@ import React from 'react';
 import StaffPdfWorkspace from '../components/StaffPdfWorkspace';
 import { useStaffPdfFixture } from './StaffPdfFixture';
 import { labelCategoryClient, type StaffPdfApi } from '../services/staffPdfService';
+import { productionFixtureClient } from './productionClient';
 import { staffPdfBatchApi } from '../services/staffPdfBatchService';
 
 export default function ManualOrdersFixture() {
@@ -12,7 +13,7 @@ export default function ManualOrdersFixture() {
       const response = await fetch(root + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       const result = await response.json(); if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status }); return result;
     }
-    return { ...library, labelCategories: labelCategoryClient((path, body) => call('/library' + path, body as object)),
+    return { ...library, production: { ...productionFixtureClient(scope), deadlines: async codes => { let days = {}; for (let start = 0; start < codes.length; start += 100) days = { ...days, ...(await call('/production/deadlines', { barcodes: codes.slice(start, start + 100) })).deadlines }; return days; } }, labelCategories: labelCategoryClient((path, body) => call('/library' + path, body as object)),
       generateFree: async (freePdf, pdf, requestId) => {
         const created = await call('/documents', { freePdf, requestId });
         if (created.document.status === 'ready') return created.document;

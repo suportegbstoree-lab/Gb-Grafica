@@ -122,7 +122,7 @@ test('camadas, bloqueio e código de barras mantêm a edição e aceitam colar p
   await page.getByRole('menuitem', { name: 'Uma camada para trás', exact: true }).click();
   const before = JSON.parse(strFromU8(unzipSync(await projectBytes(page))['project.json'])); expect(before.pages[0].layers[0].type).toBe('text');
   await page.getByText('Código de barras', { exact: true }).click(); await page.getByLabel('Código de rastreio no editor livre', { exact: true }).fill('BR123456789012A'); await page.getByRole('button', { name: 'Adicionar código de barras', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Selecionar elemento Rastreio BR123456789012A', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Selecionar elemento Rastreio BR123456789012A · topo', exact: true })).toBeVisible();
   await page.getByLabel('Altura do código (mm)', { exact: true }).fill('15'); await page.getByRole('button', { name: 'Aplicar código de barras', exact: true }).click();
   const result = JSON.parse(strFromU8(unzipSync(await projectBytes(page))['project.json'])); expect(result.pages[0].layers.at(-1).size.heightMm).toBe(15);
   await expect(page.getByRole('alert')).toHaveCount(0);

@@ -50,7 +50,7 @@ test('etiqueta inicia molde de duas páginas com rastreio, guarda rascunho e env
   let files = await project(page), data = JSON.parse(strFromU8(files['project.json']));
   expect(data.pages).toHaveLength(2); expect(data.sources).toHaveLength(1);
   expect(Buffer.from(files[data.sources[0].file])).toEqual(await readFile('src/assets/free-pdf-default.pdf'));
-  for (const sheet of data.pages) { expect(sheet.width).toBe(595.5); expect(sheet.height).toBeCloseTo(842.25, 3); expect(sheet.layers.at(-1).value).toBe('0001234567890001'); expect(sheet.layers.filter(layer => layer.type === 'barcode')).toHaveLength(1); }
+  for (const sheet of data.pages) { expect(sheet.width).toBe(595.5); expect(sheet.height).toBeCloseTo(842.25, 3); expect(sheet.layers.at(-1).value).toBe('0001234567890001'); const codes = sheet.layers.filter(layer => layer.type === 'barcode'); expect(codes).toHaveLength(2); expect(codes[0].box.y).toBeCloseTo(210, 5); expect(codes[1].box.y + codes[1].box.height).toBeCloseTo(sheet.height * 300 / 72 - 210, 5); expect(codes[0].box.x).toBeCloseTo(codes[1].box.x, 5); }
   await page.getByRole('button', { name: 'Adicionar texto', exact: true }).click(); await page.getByLabel('Texto do elemento', { exact: true }).fill('Laura');
   await page.getByRole('button', { name: 'Voltar às categorias', exact: true }).click(); await edit(page, 'Caderno 2');
   await expect(page.getByLabel('Código de rastreio no editor livre', { exact: true })).toHaveValue('0001234567890001');
@@ -90,4 +90,33 @@ test('novos trabalhos livres começam com o molde fornecido e permitem remover o
   const files = await project(page), data = JSON.parse(strFromU8(files['project.json'])); expect(data.pages).toHaveLength(2); expect(data.pages.every(page => page.sourceId)).toBe(true);
   await page.getByText('Página e fundo', { exact: true }).click(); await page.getByRole('button', { name: 'Remover base desta página', exact: true }).click();
   const next = JSON.parse(strFromU8((await project(page))['project.json'])); expect(next.pages[0].sourceId).toBeUndefined(); expect(next.pages[1].sourceId).toBeTruthy(); expect(next.pages[0].width).toBe(595.5);
+});
+
+
+test('etiquetas filtram e ordenam pelo prazo do XLSX sem usar data de importação', async ({ page, request }) => {
+  const scope = await open(page);
+  await page.getByRole('button', { name: /Cadernos com foto.*2 etiqueta/ }).click();
+  const labels = page.getByRole('region', { name: 'Etiquetas de Cadernos com foto' });
+  const titles = () => labels.locator('ol button > span:first-child').allTextContents();
+  const sort = labels.getByLabel('Ordenar etiquetas'); await expect(sort).toBeEnabled();
+  await sort.selectOption('deadline-asc'); expect(await titles()).toEqual(['Caderno 10', 'Caderno 2']);
+  await expect(labels.getByRole('button', { name: /^Caderno 10 / })).toContainText('Postar até 02/12/2026');
+  await sort.selectOption('deadline-desc'); expect(await titles()).toEqual(['Caderno 2', 'Caderno 10']);
+  await labels.getByLabel('Prazo de postagem', { exact: true }).fill('2026-12-02'); expect(await titles()).toEqual(['Caderno 10']);
+  await labels.getByLabel('Buscar etiquetas').fill('SKU1'); await expect(labels.getByText('Nenhuma etiqueta encontrada nesta categoria.')).toBeVisible();
+  await labels.getByLabel('Buscar etiquetas').fill(''); await labels.getByRole('button', { name: 'Limpar filtro de prazo' }).click();
+  const result = await request.post('/__e2e/manual/' + scope + '/production/import', { data: { orders: [{ barcode: '0001234567890001', reference: 'Caderno 2', dueDay: null, units: ['caderno-2'] }] } }); expect(result.ok()).toBe(true);
+  await page.getByRole('button', { name: 'Atualizar pedidos manuais' }).click(); await expect(sort).toBeEnabled();
+  await expect(labels.getByRole('button', { name: /^Caderno 2 / })).toContainText('Prazo de postagem não identificado');
+  for (const value of ['deadline-asc', 'deadline-desc']) { await sort.selectOption(value); expect(await titles()).toEqual(['Caderno 10', 'Caderno 2']); }
+  await page.screenshot({ path: test.info().outputPath('prazos-etiquetas.png'), fullPage: true });
+});
+
+test('falha ao ler prazos avisa e mantém a busca e a prévia das etiquetas disponíveis', async ({ page }) => {
+  await page.route('**/production/deadlines', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Consulta de prazos indisponível' }) }));
+  await open(page); await page.getByRole('button', { name: /Cadernos com foto.*2 etiqueta/ }).click();
+  const labels = page.getByRole('region', { name: 'Etiquetas de Cadernos com foto' });
+  await expect(labels.getByRole('alert')).toContainText('Consulta de prazos indisponível');
+  await labels.getByLabel('Buscar etiquetas').fill('SKU1'); await labels.locator('ol button').click();
+  await expect(page.getByRole('dialog', { name: 'Prévia da etiqueta' }).locator('canvas')).toBeVisible();
 });

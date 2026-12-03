@@ -23,6 +23,7 @@ export interface ProductionOrder {
 export type ProductionStage = 'packed' | 'shipped';
 export interface ProductionSnapshot { orders: ProductionOrder[]; pending: boolean; fromCache: boolean }
 export interface WorkshopProductionApi {
+  deadlines?(barcodes: string[]): Promise<Record<string, string | null>>;
   importOrders(orders: ProductionImportOrder[]): Promise<void>;
   reconcile(): Promise<void>;
   syncLabels?(input?: { barcodes?: string[]; cursor?: string }): Promise<{ checked: number; linked: number; missing: number; next?: string }>;
