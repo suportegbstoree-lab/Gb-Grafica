@@ -36,3 +36,15 @@ test('a IA tem função e duração próprias sem substituir a configuração da
 	assert.equal(config.rewrites[index].destination, '/api/admin-ai.ts');
 	assert.equal(config.rewrites.find((rule: { source: string }) => rule.source === '/api/checkout').destination, '/api/index.ts');
 });
+
+test('rotas SPA não capturam assets ou APIs ausentes; HTML revalida e bundles válidos conservam cache longo', () => {
+  const config = JSON.parse(readFileSync(new URL('../../vercel.json', import.meta.url), 'utf8'));
+  const fallback = config.rewrites.at(-1); assert.equal(fallback.destination, '/index.html');
+  const route = new RegExp('^' + fallback.source + '$');
+  for (const path of ['/', '/admin', '/admin/checkout-orders', '/politica-de-privacidade']) assert.ok(route.test(path), path);
+  for (const path of ['/assets', '/assets/App-antigo.js', '/assets/fonte.woff2', '/api', '/api/desconhecida']) assert.ok(!route.test(path), path);
+  const html = config.headers.find((rule: { source: string }) => rule.source === fallback.source);
+  assert.match(html.headers.find((header: VercelHeader) => header.key === 'Cache-Control').value, /no-cache/);
+  const assets = config.headers.find((rule: { source: string }) => rule.source === '/assets/(.*)');
+  assert.match(assets.headers.find((header: VercelHeader) => header.key === 'Cache-Control').value, /immutable/);
+});

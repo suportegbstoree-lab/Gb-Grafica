@@ -320,7 +320,7 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
     }),
   );
   router.post('/:batchId/manual-items', action(async (req, res) => {
-    const item = await addManualBatchItem(services(), req.params.batchId, req.body?.documentId, actor(res), now());
+    const item = await addManualBatchItem(services(), req.params.batchId, req.body?.documentId, actor(res), now(), req.body?.marketplace);
     res.json({ item: itemView(item.id, item) });
   }));
   router.post(

@@ -1,4 +1,5 @@
 import express from 'express';
+import { defaultPdfLayout } from '../src/lib/staffPdf.js';
 import { createHash } from 'node:crypto';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { memoryFirestore } from '../test/helpers/memoryFirestore.js';
@@ -39,6 +40,11 @@ export function mountE2EWorkshopManual(app: express.Express) {
         };
       },
     };
+    const baseId = 'a'.repeat(32), layoutId = 'b'.repeat(32), basePath = `staff-pdf-bases/${baseId}/original.pdf`;
+    const basePdf = await PDFDocument.create(); basePdf.addPage([240, 240]);
+    await bucket.file(basePath).save(Buffer.from(await basePdf.save()), { metadata: { contentType: 'application/pdf' } });
+    docs.set('_staffPdfBases/' + baseId, { name: 'Kit de teste.pdf', status: 'ready', path: basePath, generation: objects.get(basePath)!.meta.generation, revision: baseId, pageCount: 1, pages: [{ width: 240, height: 240 }] });
+    docs.set('_staffPdfLayouts/' + layoutId, { name: 'Kit de teste', enabled: true, revision: layoutId, layout: { ...defaultPdfLayout(), font_name: 'Arial', pos_x: 80, pos_y: 380, max_width_pixels: 840, max_height_pixels: 220, pos_x_landscape: 1000, pos_y_landscape: 600, max_width_pixels_landscape: 2000, max_height_pixels_landscape: 300 } });
     for (let i = 0; i < products.length; i++) {
       const barcode = '000123456789000' + i, key = createHash('sha256').update('product-' + i).digest('hex');
       const label = { number: i + 1, products: [{ key, sku: 'SKU' + i, description: products[i], variation: '', quantity: 1 }], tracking: { version: 1, barcode } };
@@ -59,6 +65,11 @@ export function mountE2EWorkshopManual(app: express.Express) {
     ], { uid: 'ana', admin: false }, Date.now());
     router.use('/production', (_req, res, next) => { res.locals.user = { uid: 'ana', admin: false, permissions: ['documents.generate'] }; next(); }, workshopProductionRouter(() => db));
     router.get('/files/:file', (req, res) => { const entry = objects.get(Buffer.from(req.params.file, 'base64url').toString()); if (!entry) return void res.sendStatus(404); res.type(entry.meta.contentType || 'application/pdf').send(entry.bytes); });
+    router.put('/files/:file', express.raw({ type: 'application/pdf', limit: '50mb' }), async (req, res) => {
+      const path = Buffer.from(req.params.file, 'base64url').toString();
+      if (objects.has(path)) return void res.sendStatus(412);
+      await bucket.file(path).save(req.body, { metadata: { contentType: 'application/pdf', metadata: { zipcrc: req.get('x-goog-meta-zipcrc') } } }); res.sendStatus(200);
+    });
     router.post('/upload/:id', express.raw({ type: 'application/pdf', limit: '50mb' }), (req, res) => {
       const name = `staff-documents/ana/${req.params.id}/upload.pdf`;
       objects.set(name, { bytes: req.body, meta: { contentType: 'application/pdf', generation: String(++generation), size: req.body.length, metadata: { ownerId: 'ana', documentId: req.params.id } } }); res.json({ saved: true });

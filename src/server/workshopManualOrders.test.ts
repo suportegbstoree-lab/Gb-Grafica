@@ -54,3 +54,15 @@ test('consulta e classificação exigem permissão para gerar PDFs', async () =>
     assert.equal((await post('/lookup', { barcodes: [code] }, true)).status, 200);
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
+
+
+test('origem do XLSX acompanha o manual, pode ser corrigida e não mantém marketplace antigo quando removido', async () => {
+  const { db } = memoryFirestore();
+  await recordManualWorksheet(db, source, [{ barcode: code, matched: false, dueDay: null, marketplace: 'shopee' }], actor, now);
+  assert.equal((await manualOrderStatus(db, code)).marketplace, 'shopee');
+  await recordManualWorksheet(db, source, [{ barcode: code, matched: false, dueDay: null, marketplace: 'tiktok' }], actor, now + 100);
+  assert.equal((await manualOrderStatus(db, code)).marketplace, 'tiktok');
+  await recordManualWorksheet(db, source, [{ barcode: code, matched: false, dueDay: null }], actor, now + 200);
+  assert.equal((await manualOrderStatus(db, code)).marketplace, undefined);
+  await assert.rejects(() => recordManualWorksheet(db, source, [{ barcode: code, matched: false, dueDay: null, marketplace: 'outro' } as any], actor, now));
+});

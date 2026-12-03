@@ -2,15 +2,14 @@ import React from 'react';
 import type { PersonalizationFont } from '../lib/textCustomization';
 import { staffPdfOutputName } from '../lib/staffPdf';
 import type { StaffPdfApi } from '../services/staffPdfService';
-import type { StaffPdfBatchView } from '../lib/staffPdfBatch';
-import type { StaffDocumentView } from '../services/staffDocumentService';
 import type { FreePdfProject } from '../lib/freePdf';
 import type { LabelCategoryDirectory, LabelArchiveHeader } from '../lib/staffLabelImport';
 import { manualLabelEntries, manualCategories, manualOrderStage, type ManualOrderStatus, manualSearchText, filterManualLabels, type ManualLabelSort, type ManualLabelEntry, type ManualLabelLink, type ManualCategorySort } from '../lib/workshopManualOrders';
 import { defaultFreePdfProject, withManualTracking } from '../services/freePdfDefault';
 import { labelPdfFile } from '../services/staffLabelArchive';
 import { staffPdfPreviewPage } from '../services/pdfPreview';
-import { useStaffPdfDraft } from '../services/staffPdfLocalState';
+import type { PreparedManualPdf } from '../lib/staffPdfQueue';
+import type { StaffPdfMarketplace } from '../lib/staffPdfMarketplace';
 import EditorModal from './EditorModal';
 const FreePdfEditor = React.lazy(() => import("./FreePdfEditor"));
 
@@ -44,20 +43,17 @@ function LabelPreview({ entry, api, onClose, onEdit }: { entry: ManualLabelEntry
   </EditorModal>;
 }
 
-export default function WorkshopManualOrders({ api, fonts, owner, onGenerated, active = true }: { active?: boolean; api: StaffPdfApi; fonts: PersonalizationFont[]; owner?: string; onGenerated(): Promise<void> }) {
+export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queuedBarcodes = [], active = true }: { active?: boolean; api: StaffPdfApi; fonts: PersonalizationFont[]; owner?: string; onQueue(manual: PreparedManualPdf, marketplace?: StaffPdfMarketplace): Promise<string>; queuedBarcodes?: string[] }) {
   const [entries, setEntries] = React.useState<ManualLabelEntry[]>([]), [directory, setDirectory] = React.useState<LabelCategoryDirectory>({ categories: [], assignments: {} });
   const [editorBusy, setEditorBusy] = React.useState(false);
   const [busy, setBusy] = React.useState(false), [error, setError] = React.useState(''), [progress, setProgress] = React.useState(''), [revision, setRevision] = React.useState(0);
   const [category, setCategory] = React.useState(''), [categoryQuery, setCategoryQuery] = React.useState(''), [query, setQuery] = React.useState(''), [file, setFile] = React.useState(''), [sort, setSort] = React.useState<ManualCategorySort>('name-asc'), [closed, setClosed] = React.useState(false);
   const [preview, setPreview] = React.useState<ManualLabelEntry>(), [editing, setEditing] = React.useState<{ entry: ManualLabelEntry; project: FreePdfProject; link: ManualLabelLink }>();
-  const [batches, setBatches] = React.useState<StaffPdfBatchView[]>([]);
   const [statuses, setStatuses] = React.useState<Record<string, ManualOrderStatus>>({}), [routingError, setRoutingError] = React.useState(''), [routingBusy, setRoutingBusy] = React.useState(true), [routingRevision, setRoutingRevision] = React.useState(0);
-  const [stage, setStage] = React.useState<'todo' | 'done'>('todo'), [completed, setCompleted] = React.useState<ManualLabelEntry>();
+  const [stage, setStage] = React.useState<'todo' | 'done'>('todo');
   const deadlines = Object.fromEntries((Object.entries(statuses) as [string, ManualOrderStatus][]).map(([code, status]) => [code, status.dueDay]));
   const loadingDates = routingBusy, deadlineError = routingError;
   const [shippingDay, setShippingDay] = React.useState(''), [labelSort, setLabelSort] = React.useState<ManualLabelSort>('name-asc');
-  const plan = useStaffPdfDraft(owner, 'manual-fabrication-batch-v1', { requestId: crypto.randomUUID(), name: 'Personalizados', batchId: '' });
-  const currentPlan = React.useRef(plan.value); currentPlan.current = plan.value;
   const locked = React.useRef(false), alive = React.useRef(true);
   React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   React.useEffect(() => {
@@ -79,16 +75,6 @@ export default function WorkshopManualOrders({ api, fonts, owner, onGenerated, a
     })().catch(error => { if (!controller.signal.aborted) setError(error.message); }).finally(() => { if (!controller.signal.aborted) { setBusy(false); setProgress(''); } });
     return () => controller.abort();
   }, [api, revision, active]);
-  React.useEffect(() => {
-    if (!api.batches) return;
-    let active = true;
-    void (async () => {
-      const result: StaffPdfBatchView[] = []; let cursor: string | undefined;
-      do { const page = await api.batches!.list(cursor); if (!active) return; result.push(...page.batches); cursor = page.next; } while (cursor);
-      if (active) setBatches(result.filter(batch => batch.canManage !== false && !batch.marketplace));
-    })().catch(error => { if (active) setError(error.message); });
-    return () => { active = false; };
-  }, [api, revision]);
   React.useEffect(() => {
     if (!active) return;
     let live = true;
@@ -120,43 +106,24 @@ export default function WorkshopManualOrders({ api, fonts, owner, onGenerated, a
     } catch (error) { if (alive.current) setError((error as Error).message); }
     finally { locked.current = false; if (alive.current) { setBusy(false); setProgress(''); } }
   }
-  async function fabricate(document: StaffDocumentView) {
-    const batchApi = api.batches;
-    if (!batchApi?.addManual || !plan.ready) throw new Error('O serviço de lotes de fabricação não está disponível.');
-    let target = currentPlan.current;
-    if (!target.batchId) {
-      // Persist the request before creating the batch, so a lost response or reload resumes the same batch.
-      await plan.save(() => ({ ...target }));
-      const batch = await batchApi.create(target.requestId, target.name);
-      target = { ...target, batchId: batch.id }; currentPlan.current = target;
-      await plan.save(() => target);
-      if (alive.current) setBatches(rows => [batch, ...rows.filter(row => row.id !== batch.id)]);
-    }
-    await batchApi.addManual(target.batchId, document.id);
-    const entry = editing?.entry;
-    if (entry && alive.current) {
-      setStatuses(previous => ({ ...previous, [editing!.link.barcode]: { ...(previous[editing!.link.barcode] ?? { inWorksheet: false, dueDay: null }), done: true, completedAt: Date.now(), batchId: target.batchId, documentId: document.id } }));
-      setCompleted(entry);
-    }
-    const refreshed = await batchApi.list().catch(() => undefined);
-    if (refreshed && alive.current) setBatches(rows => [...refreshed.batches.filter(batch => batch.canManage !== false && !batch.marketplace), ...rows.filter(row => !refreshed.batches.some(batch => batch.id === row.id))]);
-    // The item is already saved. A history-refresh failure must not make the user repeat the send.
-    await onGenerated().catch(() => undefined);
-    return `Pedido enviado ao lote de fabricação “${target.name || batches.find(batch => batch.id === target.batchId)?.name || 'Personalizados'}”. Os downloads estão em Lotes anteriores.`;
+  async function enqueue(manual: PreparedManualPdf) {
+    const code = manual.manifest.manualLabel!.barcode;
+    const message = await onQueue(manual, statuses[code]?.marketplace);
+    setEditing(undefined); return message;
   }
   if (!api.labelCategories) return <p className="text-sm text-gray-400">A importação de etiquetas não está disponível nesta sessão.</p>;
   const available = entries.filter(entry => (closed || !entry.header.closedAt) && (!file || file === entry.header.id));
   const visible = available.filter(entry => manualOrderStage(entry, statuses) === stage);
   const todoCount = available.filter(entry => manualOrderStage(entry, statuses) === 'todo').length, doneCount = available.filter(entry => manualOrderStage(entry, statuses) === 'done').length;
   const automaticCount = available.filter(entry => manualOrderStage(entry, statuses) === 'automatic').length;
-  function closeCompleted(show: 'todo' | 'done') { setCompleted(undefined); setEditing(undefined); setPreview(undefined); setStage(show); setRoutingRevision(n => n + 1); }
+
   const groups = manualCategories(directory, visible, sort).filter(group => manualSearchText(group.name).includes(manualSearchText(categoryQuery)));
   const selected = groups.find(group => group.id === category), labels = filterManualLabels(selected?.entries ?? [], deadlines, query, loadingDates || deadlineError ? '' : shippingDay, deadlineError ? 'name-asc' : labelSort);
   const uncategorized = visible.filter(entry => !entry.label.products.some(p => directory.assignments[p.key])).length;
   const files = [...new Map<string, LabelArchiveHeader>((entries as ManualLabelEntry[]).map(entry => [entry.header.id, entry.header])).values()].sort((a, b) => b.importedAt - a.importedAt);
   return <section aria-label="Pedidos manuais" className="min-w-0 space-y-4">
-    <header className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-xl font-bold">Pedidos manuais</h3><p className="mt-1 max-w-3xl text-sm text-gray-400">Etiquetas sem pedido automático correspondente na planilha ficam em A fazer. Ao enviar o PDF ao lote de fabricação, o pedido passa para Feitos.</p></div><button className={button} disabled={busy} onClick={() => setRevision(n => n + 1)}>Atualizar pedidos manuais</button></header>
-    {(error || plan.error) && <p role="alert" className="rounded-lg border border-red-500/40 p-3 text-red-200">{error || plan.error}</p>}
+    <header className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-xl font-bold">Pedidos manuais</h3><p className="mt-1 max-w-3xl text-sm text-gray-400">Etiquetas sem pedido automático correspondente na planilha ficam em A fazer. Finalize a arte e adicione à fila principal. O pedido passa para Feitos após o processamento do lote.</p></div><button className={button} disabled={busy} onClick={() => setRevision(n => n + 1)}>Atualizar pedidos manuais</button></header>
+    {error && <p role="alert" className="rounded-lg border border-red-500/40 p-3 text-red-200">{error}</p>}
     {progress && <p role="status" className="text-sm text-pink-200">{progress}</p>}
     {routingBusy && <p role="status" className="text-sm text-pink-200">Verificando pedidos da planilha…</p>}
     {routingError && <p role="alert" className="rounded-lg border border-amber-500/40 p-3 text-sm text-amber-200">{routingError} A classificação fica suspensa até a consulta ser concluída. Use Atualizar pedidos manuais para tentar novamente.</p>}
@@ -165,11 +132,7 @@ export default function WorkshopManualOrders({ api, fonts, owner, onGenerated, a
 
     {editing ? <>
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-gray-700 p-3"><button className={button} disabled={editorBusy} onClick={() => setEditing(undefined)}>Voltar às categorias</button><p className="min-w-0 flex-1 break-words text-sm">{editing.entry.title}<span className="block break-all text-pink-200">{editing.link.barcode}</span></p></div>
-      <details className="rounded-xl border border-gray-800 p-4" open><summary className="cursor-pointer font-semibold">Lote de fabricação</summary><div className="mt-3 grid items-end gap-3 sm:grid-cols-2">
-        <label className="grid gap-1 text-sm">Destino do pedido<select aria-label="Lote de fabricação" className={field} disabled={!plan.ready || editorBusy} value={plan.value.batchId} onChange={event => { const batchId = event.target.value, batch = batches.find(batch => batch.id === batchId); const next = { requestId: crypto.randomUUID(), name: batch?.name || 'Personalizados', batchId }; currentPlan.current = next; void plan.save(() => next); }}><option value="">Criar novo lote</option>{batches.map(batch => <option value={batch.id} key={batch.id}>{batch.name || batch.reference} · {batch.count} pedido(s)</option>)}</select></label>
-        {!plan.value.batchId && <label className="grid gap-1 text-sm">Nome do lote de fabricação<input aria-label="Nome do lote de fabricação" className={field} maxLength={80} disabled={!plan.ready || editorBusy} value={plan.value.name} onChange={event => { const next = { ...plan.value, name: event.target.value }; currentPlan.current = next; void plan.save(() => next); }} /></label>}
-      </div><p className="mt-2 text-xs text-gray-400">Os próximos pedidos podem ser adicionados ao mesmo lote. Escolha Criar novo lote para começar outro.</p></details>
-      <React.Suspense fallback={<p role="status">Abrindo editor do pedido…</p>}><FreePdfEditor fonts={fonts} api={api} owner={owner} initialProject={editing.project} draftKey={'manual-order-v1:' + editing.entry.key} manualLabel={editing.link} onFabricate={fabricate} onBusyChange={setEditorBusy} /></React.Suspense>
+      <React.Suspense fallback={<p role="status">Abrindo editor do pedido…</p>}><FreePdfEditor fonts={fonts} api={api} owner={owner} initialProject={editing.project} draftKey={'manual-order-v1:' + editing.entry.key} manualLabel={editing.link} onQueue={enqueue} onBusyChange={setEditorBusy} /></React.Suspense>
     </> : <>
       <details className="rounded-xl border border-gray-800 p-4" open><summary className="cursor-pointer font-semibold">Categorias · {directory.categories.length}</summary>
         <div className="mt-4 grid gap-3 md:grid-cols-3"><label className="grid gap-1 text-sm">Filtrar categorias<input className={field} value={categoryQuery} onChange={event => setCategoryQuery(event.target.value)} /></label><label className="grid gap-1 text-sm">Ordenar categorias<select className={field} value={sort} onChange={event => setSort(event.target.value as ManualCategorySort)}><option value="name-asc">Nome · 0–9 / A–Z</option><option value="name-desc">Nome · Z–A / 9–0</option><option value="count-asc">Quantidade · crescente</option><option value="count-desc">Quantidade · decrescente</option></select></label><label className="grid gap-1 text-sm">Arquivo de etiquetas<select className={field} value={file} onChange={event => setFile(event.target.value)}><option value="">Todos os arquivos</option>{files.map(header => <option key={header.id} value={header.id}>{header.name} · {new Date(header.importedAt).toLocaleDateString('pt-BR')}</option>)}</select></label></div>
@@ -183,12 +146,10 @@ export default function WorkshopManualOrders({ api, fonts, owner, onGenerated, a
         <label className="grid gap-1 text-sm">Ordenar etiquetas<select className={field} value={labelSort} disabled={loadingDates || Boolean(deadlineError)} onChange={event => setLabelSort(event.target.value as ManualLabelSort)}><option value="name-asc">Nome · 0–9 / A–Z</option><option value="deadline-asc">Prazo de postagem · crescente</option><option value="deadline-desc">Prazo de postagem · decrescente</option></select></label></div>
         {shippingDay && <button className={button} onClick={() => setShippingDay('')}>Limpar filtro de prazo</button>}
         {loadingDates ? <p role="status" className="text-sm text-gray-400">Consultando prazos de postagem…</p> : deadlineError ? <p role="alert" className="text-sm text-amber-200">{deadlineError} Use Atualizar pedidos manuais para tentar novamente.</p> : <p className="text-xs text-gray-400">Prazo do XLSX, vinculado pelo rastreio completo. Etiquetas sem prazo ficam no fim da ordenação por data.</p>}
-        <ol className="max-h-[60dvh] space-y-2 overflow-y-auto">{labels.map(entry => <li key={entry.key}><button className={button + ' w-full text-left'} disabled={busy} onClick={() => setPreview(entry)}><span className="block break-words">{entry.title}</span>{statuses[entry.label.tracking?.barcode ?? '']?.done && <span className="mt-1 block text-xs font-semibold text-emerald-300">Pedido Feito · {new Date(statuses[entry.label.tracking?.barcode ?? '']!.completedAt!).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</span>}<span className="mt-1 block break-all text-xs text-pink-200">{entry.label.tracking?.barcode || 'Rastreio não identificado'}</span><span className="mt-1 block text-xs text-gray-300">{loadingDates ? 'Consultando prazo…' : deadlineError ? 'Prazo indisponível' : deadlines[entry.label.tracking?.barcode ?? ''] ? 'Postar até ' + deadlines[entry.label.tracking?.barcode ?? '']!.split('-').reverse().join('/') : 'Prazo de postagem não identificado'}</span><span className="mt-1 block break-words text-xs text-gray-400">{entry.header.name} · Página {entry.label.number} · Importada em {new Date(entry.header.importedAt).toLocaleDateString('pt-BR')}</span></button></li>)}</ol>{!labels.length && <p className="text-sm text-gray-400">Nenhuma etiqueta encontrada nesta categoria.</p>}
+        <ol className="max-h-[60dvh] space-y-2 overflow-y-auto">{labels.map(entry => <li key={entry.key}><button className={button + ' w-full text-left'} disabled={busy} onClick={() => setPreview(entry)}><span className="block break-words">{entry.title}</span>{queuedBarcodes.includes(entry.label.tracking?.barcode ?? '') && <span className="mt-1 block text-xs font-semibold text-pink-200">Na fila principal</span>}{statuses[entry.label.tracking?.barcode ?? '']?.done && <span className="mt-1 block text-xs font-semibold text-emerald-300">Pedido Feito · {new Date(statuses[entry.label.tracking?.barcode ?? '']!.completedAt!).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</span>}<span className="mt-1 block break-all text-xs text-pink-200">{entry.label.tracking?.barcode || 'Rastreio não identificado'}</span><span className="mt-1 block text-xs text-gray-300">{loadingDates ? 'Consultando prazo…' : deadlineError ? 'Prazo indisponível' : deadlines[entry.label.tracking?.barcode ?? ''] ? 'Postar até ' + deadlines[entry.label.tracking?.barcode ?? '']!.split('-').reverse().join('/') : 'Prazo de postagem não identificado'}</span><span className="mt-1 block break-words text-xs text-gray-400">{entry.header.name} · Página {entry.label.number} · Importada em {new Date(entry.header.importedAt).toLocaleDateString('pt-BR')}</span></button></li>)}</ol>{!labels.length && <p className="text-sm text-gray-400">Nenhuma etiqueta encontrada nesta categoria.</p>}
       </section>}
       {!busy && !entries.length && <p className="text-sm text-gray-400">As etiquetas enviadas em Importar etiquetas aparecem aqui após o upload e a categorização.</p>}
     </>}
-    {completed && <EditorModal title="Pedido Feito" closeLabel="Fechar pedido feito" doneLabel="Continuar em A fazer" busy={editorBusy} footerText="O PDF foi enviado ao lote de fabricação. O pedido permanece disponível em Feitos." onClose={() => closeCompleted('todo')}
-      footerActions={<button type="button" className={button} disabled={editorBusy} onClick={() => closeCompleted('done')}>Ver Feitos</button>}><p className="font-semibold">{completed.title}</p><p className="mt-2 break-all text-sm text-pink-200">{completed.label.tracking?.barcode}</p><p className="mt-4 text-sm text-gray-300">Personalização concluída e enviada ao lote de fabricação.</p></EditorModal>}
     {preview && <LabelPreview entry={preview} api={api.labelCategories} onClose={() => setPreview(undefined)} onEdit={() => void edit(preview)} />}
   </section>;
 }

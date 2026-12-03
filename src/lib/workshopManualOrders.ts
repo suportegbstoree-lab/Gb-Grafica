@@ -1,6 +1,7 @@
 import { labelBarcode } from './staffLabelTracking.js';
 import type { LabelArchiveHeader, ImportedLabel, LabelCategoryDirectory } from './staffLabelImport.js';
 import { compareStaffPdfNames } from './staffPdf.js';
+import type { StaffPdfMarketplace } from './staffPdfMarketplace.js';
 
 /** The complete tracking code identifies the shipping label; SKU is never an order identifier. */
 export interface ManualLabelLink { importId: string; revision: string; number: number; barcode: string }
@@ -14,10 +15,11 @@ export function manualLabelLink(value: unknown): ManualLabelLink {
 }
 export interface ManualLabelEntry { key: string; header: LabelArchiveHeader; label: ImportedLabel; title: string }
 export interface ManualOrderStatus {
+  marketplace?: StaffPdfMarketplace;
   inWorksheet: boolean; done: boolean; dueDay: string | null;
   completedAt?: number; batchId?: string; documentId?: string;
 }
-export interface ManualWorksheetOrder { barcode: string; matched: boolean; dueDay: string | null }
+export interface ManualWorksheetOrder { barcode: string; matched: boolean; dueDay: string | null; marketplace?: StaffPdfMarketplace }
 export interface StaffManualOrdersApi {
   lookup(barcodes: string[]): Promise<Record<string, ManualOrderStatus>>;
   recordWorksheet(sourceId: string, orders: ManualWorksheetOrder[]): Promise<void>;

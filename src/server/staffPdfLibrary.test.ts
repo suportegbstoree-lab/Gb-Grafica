@@ -1973,6 +1973,15 @@ test('lote de fabricação aceita PDF manual salvo, conserva etiqueta e reaprove
     assert.equal(completion.done, true); assert.equal(completion.documentId, documentId); assert.equal(completion.batchId, batch.id); assert.ok(Number.isFinite(completion.completedAt));
     const again = await request(endpoint, 'generator', { documentId }); assert.deepEqual((await again.json()).item, item);
     assert.equal(docs.get('_staffPdfBatches/' + batch.id).itemCount, 1); assert.equal(docs.get('_staffPdfBatches/' + batch.id).fileCount, 1);
+    const channel = (await (await request('/library/batches', 'generator', { requestId: '22222222-1234-4234-8234-123456789012', marketplace: 'shopee' })).json()).batch;
+    const channelEndpoint = `/library/batches/${channel.id}/manual-items`;
+    assert.equal((await request(channelEndpoint, 'generator', { documentId })).status, 409);
+    assert.equal((await request(channelEndpoint, 'generator', { documentId, marketplace: 'tiktok' })).status, 409);
+    assert.equal((await request(channelEndpoint, 'generator', { documentId, marketplace: 'invalid' })).status, 422);
+    const channelAdded = await request(channelEndpoint, 'generator', { documentId, marketplace: 'shopee' }); assert.equal(channelAdded.status, 200, await channelAdded.clone().text());
+    const channelItem = (await channelAdded.json()).item;
+    assert.equal(docs.get('_staffPdfBatchItems/' + channelItem.id).job.marketplace, 'shopee');
+    assert.equal((await request(channelEndpoint, 'generator', { documentId, marketplace: 'shopee' })).status, 200);
     objects.delete(`staff-documents/generator/${documentId}/document.pdf`);
     const direct = await request(`/library/batches/${batch.id}/archive`, 'generator', { format: 'pdf' }); assert.equal(direct.status, 200, await direct.clone().text());
     const output = await direct.json(); assert.equal((await PDFDocument.load(objects.get(new URL(output.url).pathname.slice(1)).bytes)).getPageCount(), 2);

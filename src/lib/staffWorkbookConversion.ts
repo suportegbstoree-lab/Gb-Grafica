@@ -71,5 +71,5 @@ export function workbookManualRouting(conversion: StaffWorkbookConversion): Manu
   const headers = conversion.rows[0], manual = new Set(conversion.rejected.map(row => row.index));
   const rejectedCodes = new Set(rows.filter(row => manual.has(row.index)).map(({ row }) => labelBarcode(row[1] ?? '')));
   const parsed = readProductionCsv(rows, { reference: 0, template: 2, marketplace: headers.indexOf('origem'), deadline: headers.indexOf('prazo_envio') }, row => row[1] ?? '');
-  return parsed.orders.map(order => ({ barcode: order.barcode, dueDay: order.dueDay, matched: !rejectedCodes.has(order.barcode) }));
+  return parsed.orders.map(order => ({ barcode: order.barcode, dueDay: order.dueDay, matched: !rejectedCodes.has(order.barcode), ...(order.marketplace ? { marketplace: order.marketplace } : {}) }));
 }

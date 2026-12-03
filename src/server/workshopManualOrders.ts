@@ -6,6 +6,7 @@ import { PRODUCTION_ORDERS } from '../lib/workshopProduction.js';
 import type { ManualOrderStatus, ManualWorksheetOrder } from '../lib/workshopManualOrders.js';
 import { productionOrderId } from './workshopProduction.js';
 import type { WorkActor } from './workRouter.js';
+import { isStaffPdfMarketplace } from '../lib/staffPdfMarketplace.js';
 
 export const MANUAL_ORDERS = '_workshopManualOrders';
 export const manualOrderRef = (db: Firestore, code: string) => db.collection(MANUAL_ORDERS).doc(productionOrderId(code));
@@ -21,7 +22,9 @@ export async function manualOrderStatus(db: Firestore, barcode: string, tx?: Tra
   const [manual, production] = await Promise.all(refs.map(ref => tx ? tx.get(ref) : ref.get()));
   const record = manual.data(), order = production.data();
   const verified = record?.barcode === barcode ? record : undefined;
+  const marketplace = verified && 'marketplace' in verified ? verified.marketplace : order?.barcode === barcode ? order.marketplace : undefined;
   return { inWorksheet: typeof verified?.worksheetMatch === 'boolean' ? verified.worksheetMatch : order?.barcode === barcode && order.imported === true,
+    ...(isStaffPdfMarketplace(marketplace) ? { marketplace } : {}),
     done: Number.isFinite(verified?.completedAt), dueDay: verified && 'dueDay' in verified ? validDay(verified.dueDay) ? verified.dueDay : null : validDay(order?.dueDay) ? order.dueDay : null,
     ...(Number.isFinite(verified?.completedAt) ? { completedAt: verified!.completedAt, batchId: verified!.batchId, documentId: verified!.documentId } : {}) };
 }
@@ -33,14 +36,14 @@ export async function recordManualWorksheet(db: Firestore, sourceId: unknown, in
   if (typeof sourceId !== 'string' || !/^[a-f0-9-]{36}$/.test(sourceId) || !Array.isArray(input) || input.length < 1 || input.length > 25)
     throw new OperationsError('Dados da planilha inválidos.');
   const orders = input as ManualWorksheetOrder[];
-  if (orders.some(order => !order || typeof order.barcode !== 'string' || !order.barcode || labelBarcode(order.barcode) !== order.barcode || typeof order.matched !== 'boolean' || !(order.dueDay === null || validDay(order.dueDay))) || new Set(orders.map(order => order.barcode)).size !== orders.length)
+  if (orders.some(order => !order || typeof order.barcode !== 'string' || !order.barcode || labelBarcode(order.barcode) !== order.barcode || typeof order.matched !== 'boolean' || !(order.dueDay === null || validDay(order.dueDay)) || (order.marketplace !== undefined && !isStaffPdfMarketplace(order.marketplace))) || new Set(orders.map(order => order.barcode)).size !== orders.length)
     throw new OperationsError('Correspondência da planilha inválida.');
   await db.runTransaction(async tx => {
     const refs = orders.map(order => manualOrderRef(db, order.barcode)), saved = await Promise.all(refs.map(ref => tx.get(ref)));
     orders.forEach((order, index) => {
       const old = saved[index].data();
-      if (old?.barcode === order.barcode && old.worksheetSource === sourceId && old.worksheetMatch === order.matched && old.dueDay === order.dueDay) return;
-      tx.set(refs[index], { barcode: order.barcode, worksheetSource: sourceId, worksheetMatch: order.matched, dueDay: order.dueDay, worksheetUpdatedAt: now, worksheetUpdatedBy: actor.uid }, { merge: true });
+      if (old?.barcode === order.barcode && old.worksheetSource === sourceId && old.worksheetMatch === order.matched && old.dueDay === order.dueDay && (old.marketplace ?? undefined) === order.marketplace) return;
+      tx.set(refs[index], { barcode: order.barcode, worksheetSource: sourceId, worksheetMatch: order.matched, dueDay: order.dueDay, marketplace: order.marketplace ?? null, worksheetUpdatedAt: now, worksheetUpdatedBy: actor.uid }, { merge: true });
     });
   });
 }

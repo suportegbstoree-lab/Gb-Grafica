@@ -1,5 +1,8 @@
-import { DEFAULT_STAFF_PDF_COMPOUND_MARKER, staffPdfRepeatedBarcodes } from "../lib/staffPdfCompound";
+import { DEFAULT_STAFF_PDF_COMPOUND_MARKER, staffPdfRepeatedBarcodes, normalizeStaffPdfCompoundMarker } from "../lib/staffPdfCompound";
 import React from "react";
+import { isManualQueueItem, isTemplateQueueItem, type StaffPdfQueueItem, type TemplateQueueItem, type ManualQueueItem, type PreparedManualPdf } from '../lib/staffPdfQueue';
+import { serializeManualPdf, readManualPdf, renderManualQueueItem } from '../services/staffPdfManualQueue';
+import { isStaffPdfMarketplace } from '../lib/staffPdfMarketplace';
 import {
   DEFAULT_STAFF_BARCODE_SIZE,
   normalizeStaffBarcode,
@@ -75,22 +78,7 @@ import { beginWorkTask, workApi, type WorkApi } from "../services/workService";
 const WorkshopManualOrders = React.lazy(() => import("./WorkshopManualOrders"));
 const FreePdfEditor = React.lazy(() => import("./FreePdfEditor"));
 const QUEUE_PAGE_SIZE = 50;
-interface QueueItem {
-  id: string;
-  requestId: string;
-  job: StaffPdfJob;
-  base: StaffPdfBase;
-  original?: Blob;
-  fitMargin: number;
-  useBarcodeDefault?: boolean;
-  batchId?: string;
-  batchPlan?: { requestId: string; name?: string };
-  csvRow?: StaffPdfCsvOrder["csvRow"];
-  csvWarning?: string;
-  status: "queued" | "processing" | "ready" | "error";
-  error?: string;
-  reference?: string;
-}
+type QueueItem = StaffPdfQueueItem;
 type BarcodeEditorTarget = "default" | "draft" | QueueItem;
 function sameBarcodeSize(a: StaffBarcodeSize, b: StaffBarcodeSize) {
   return a.widthMm === b.widthMm &&
@@ -98,6 +86,7 @@ function sameBarcodeSize(a: StaffBarcodeSize, b: StaffBarcodeSize) {
     a.horizontalScale === b.horizontalScale;
 }
 function barcodeOverrideOf(item: QueueItem) {
+  if (isManualQueueItem(item)) return undefined;
   const size = item.job.barcodeSize;
   const inherits = item.useBarcodeDefault ?? (!size || sameBarcodeSize(size, DEFAULT_STAFF_BARCODE_SIZE));
   return inherits ? undefined : size;
@@ -219,7 +208,9 @@ export default function StaffPdfWorkspace({
       (item.status === "queued" || item.status === "error") &&
       (item.csvWarning || item.job.allowEmptyText),
   ).length;
-  const editingItem = queue.find((item) => item.id === editingId);
+  const editingItem = queue.filter(isTemplateQueueItem).find((item) => item.id === editingId);
+  const [manualEditingId, setManualEditingId] = React.useState<string>(), [manualPreview, setManualPreview] = React.useState<ManualQueueItem>(), [manualCompleted, setManualCompleted] = React.useState(0);
+  const manualEditing = queue.filter(isManualQueueItem).find(item => item.id === manualEditingId);
   const lastQueuePage = Math.max(
     0,
     Math.ceil(queue.length / QUEUE_PAGE_SIZE) - 1,
@@ -308,7 +299,7 @@ export default function StaffPdfWorkspace({
     allowEmptyText = false,
     size?: StaffBarcodeSize,
     marketplace?: StaffPdfMarketplace,
-  ): QueueItem {
+  ): TemplateQueueItem {
     const resolvedCode = code.trim() ? normalizeStaffBarcode(code) : undefined;
     const filename =
       staffPdfOutputName(name) ||
@@ -353,7 +344,7 @@ export default function StaffPdfWorkspace({
   }
   async function importOrders(
     orders: StaffPdfCsvOrder[],
-    replacing?: QueueItem,
+    replacing?: TemplateQueueItem,
   ) {
     if (running.current || !queueReady) throw new Error("Aguarde a operação atual.");
     running.current = true;
@@ -440,7 +431,7 @@ export default function StaffPdfWorkspace({
   ) {
     const key = csvRowKey(row);
     const existing = queue.find(
-      (item) => item.csvRow && csvRowKey(item.csvRow) === key,
+      (item) => isTemplateQueueItem(item) && item.csvRow && csvRowKey(item.csvRow) === key,
     );
     if (running.current) throw new Error("Aguarde a operação atual.");
     if (
@@ -451,7 +442,7 @@ export default function StaffPdfWorkspace({
       throw new Error(
         "Esta linha já pertence a um lote em processamento ou concluído.",
       );
-    if (!existing) return false;
+    if (!existing || isManualQueueItem(existing)) return false;
     if (pastedName) {
       const textColumn =
         existing.csvRow?.textColumn ?? pastedName.mappedTextColumn;
@@ -487,7 +478,7 @@ export default function StaffPdfWorkspace({
       }
       await setQueue((old) =>
         old.map((item) =>
-          item.id === existing.id ? { ...item, job, csvRow, csvWarning } : item,
+          item.id === existing.id && isTemplateQueueItem(item) ? { ...item, job, csvRow, csvWarning } : item,
         ),
       );
       if (editingId === existing.id) setEditingId(null);
@@ -498,24 +489,45 @@ export default function StaffPdfWorkspace({
     if (editingId === existing.id) setEditingId(null);
     return !!replacement;
   }
-  function saveQueue() {
-    const items = queue
-      .filter((item) => item.status !== "ready")
-      .map(({ requestId, job, batchId, batchPlan, csvWarning, csvRow, useBarcodeDefault }) => ({
-        requestId,
-        job,
-        ...(batchId ? { batchId } : {}),
-        ...(batchPlan ? { batchPlan } : {}),
-        ...(useBarcodeDefault === undefined ? {} : { useBarcodeDefault }),
-        ...(csvWarning ? { csvWarning } : {}),
-        ...(csvRow ? { csvRow } : {}),
-      }));
-    downloadPersonalization(
-      new Blob([JSON.stringify({ schemaVersion: 1, items }, null, 2)], {
-        type: "application/json",
-      }),
-      "fila-pdfs.json",
-    );
+  async function enqueueManual(manual: PreparedManualPdf, marketplace?: StaffPdfMarketplace) {
+    if (running.current || !queueReady) throw new Error('Aguarde a recuperação da fila principal.');
+    const barcode = manual.manifest.manualLabel?.barcode;
+    if (!barcode) throw new Error('O pedido manual precisa estar vinculado a uma etiqueta.');
+    const next: ManualQueueItem = {
+      id: crypto.randomUUID(), requestId: crypto.randomUUID(), kind: 'manual',
+      manual: { ...manual, rendered: false }, fitMargin: 0, status: 'queued',
+      job: { kind: 'manual', outputName: manual.manifest.outputName, barcode, lines: [], ...(marketplace ? { marketplace } : {}) },
+    };
+    await setQueue(old => {
+      const existing = old.find(item => isManualQueueItem(item) && item.status !== 'ready' && item.job.barcode === barcode);
+      if (existing?.batchId || existing?.batchPlan) throw new Error('Este pedido já iniciou o lote. Continue o processamento pela fila principal.');
+      return existing ? old.map(item => item.id === existing.id ? { ...next, id: existing.id, job: { ...next.job, marketplace: marketplace ?? existing.job.marketplace } } : item) : [...old, next];
+    });
+    const index = savedQueue.current.findIndex(item => isManualQueueItem(item) && item.status !== 'ready' && item.job.barcode === barcode);
+    setQueuePage(Math.floor(Math.max(0, index) / QUEUE_PAGE_SIZE)); setManualEditingId(undefined); setTab('edit');
+    setMessage('Pedido manual adicionado à fila principal. Processe a fila para gerar o lote.');
+    return 'Pedido adicionado à fila principal.';
+  }
+  async function saveQueue() {
+    if (running.current || !queueReady) return;
+    running.current = true; setBusy(true); setError('');
+    try {
+      await flushQueue();
+      const items = [];
+      for (const item of savedQueue.current.filter(item => item.status !== 'ready')) {
+        const { requestId, job, batchId, batchPlan, csvWarning, csvRow, useBarcodeDefault } = item;
+        items.push({ requestId, job,
+          ...(isManualQueueItem(item) ? { kind: 'manual', manual: await serializeManualPdf(item.manual) } : {}),
+          ...(batchId ? { batchId } : {}), ...(batchPlan ? { batchPlan } : {}),
+          ...(useBarcodeDefault === undefined ? {} : { useBarcodeDefault }),
+          ...(csvWarning ? { csvWarning } : {}), ...(csvRow ? { csvRow } : {}),
+        });
+      }
+      const file = new Blob([JSON.stringify({ schemaVersion: 1, items }, null, 2)], { type: 'application/json' });
+      if (file.size > 50 * 1024 * 1024) throw new Error('A fila excede 50 MB em JSON. Divida os pedidos em filas menores para exportar. A fila continua salva neste navegador.');
+      downloadPersonalization(file, 'fila-pdfs.json');
+    } catch (error) { if (alive.current) setError((error as Error).message); }
+    finally { running.current = false; if (alive.current) setBusy(false); }
   }
   async function loadQueue(file: File) {
     if (running.current || !queueReady) return;
@@ -533,7 +545,8 @@ export default function StaffPdfWorkspace({
       const seenRows = new Set(
         savedQueue.current.flatMap((item) => (item.csvRow ? [csvRowKey(item.csvRow)] : [])),
       );
-      const incoming = [];
+      const incoming: Omit<TemplateQueueItem, "id" | "base" | "fitMargin" | "status">[] = [];
+      const manualItems: ManualQueueItem[] = [];
       for (const item of value.items) {
         const id = item?.requestId;
         if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id))
@@ -579,6 +592,22 @@ export default function StaffPdfWorkspace({
             (plan.name !== undefined && (typeof plan.name !== "string" || plan.name.length > STAFF_PDF_BATCH_NAME_MAX)))) {
           throw new Error("Identificador de retomada inválido no arquivo da fila.");
         }
+        if (item.kind === 'manual') {
+          if (csvRow || item.job?.kind !== 'manual') throw new Error('Tipo de pedido manual inválido no JSON.');
+          const manual = await readManualPdf(item.manual);
+          if (item.job.barcode !== manual.manifest.manualLabel!.barcode || item.job.outputName !== manual.manifest.outputName ||
+              (item.job.marketplace !== undefined && !isStaffPdfMarketplace(item.job.marketplace))) throw new Error('Os dados do pedido manual diferem da arte salva.');
+          const existing = [...savedQueue.current, ...manualItems].find(entry => isManualQueueItem(entry) && entry.status !== 'ready' && entry.job.barcode === item.job.barcode);
+          if (existing) throw new Error('Este rastreio manual já está na fila. Revise o pedido existente antes de carregar outra versão.');
+          manualItems.push({ id: crypto.randomUUID(), requestId: id, kind: 'manual', manual, fitMargin: 0, status: 'queued',
+            ...(item.batchId ? { batchId: item.batchId } : {}), ...(plan ? { batchPlan: plan } : {}),
+            job: { kind: 'manual', outputName: manual.manifest.outputName, barcode: manual.manifest.manualLabel!.barcode, lines: [],
+              ...(item.job.marketplace ? { marketplace: item.job.marketplace } : {}),
+              ...(item.job.compoundMarker ? { compoundMarker: normalizeStaffPdfCompoundMarker(item.job.compoundMarker) } : {}),
+              ...(item.job.marketplaceMarker ? { marketplaceMarker: normalizeStaffPdfCompoundMarker(item.job.marketplaceMarker) } : {}) } });
+          continue;
+        }
+        if (item.kind !== undefined && item.kind !== 'template') throw new Error('Tipo de pedido inválido no JSON.');
         incoming.push({
           ...(item.batchId ? { batchId: item.batchId } : {}),
           ...(plan ? { batchPlan: { requestId: plan.requestId, name: plan.name } } : {}),
@@ -595,7 +624,7 @@ export default function StaffPdfWorkspace({
       const library = await api.list();
       if (alive.current) setData(library);
       const sources = new Map<string, NonNullable<typeof loaded>>();
-      const items: QueueItem[] = [];
+      const items: QueueItem[] = [...manualItems];
       for (const { requestId, job, batchId, batchPlan, csvWarning, csvRow, useBarcodeDefault } of incoming) {
         if (!alive.current) return;
         const base = library.bases.find((b) => b.id === job.baseId);
@@ -633,6 +662,7 @@ export default function StaffPdfWorkspace({
             : {}),
         });
       }
+      items.sort((a, b) => value.items.findIndex(item => item.requestId === a.requestId) - value.items.findIndex(item => item.requestId === b.requestId));
       if (alive.current) {
         await setQueue((old) => [...old, ...items]);
         setMessage(`${items.length} pedido(s) recuperado(s) do JSON da fila.`);
@@ -644,7 +674,7 @@ export default function StaffPdfWorkspace({
       if (alive.current) setBusy(false);
     }
   }
-  async function choose(id: string, item?: QueueItem) {
+  async function choose(id: string, item?: TemplateQueueItem) {
     const version = ++revision.current;
     setBaseId(id);
     setLoaded(null);
@@ -726,7 +756,7 @@ export default function StaffPdfWorkspace({
     const key = csvRowKey(row);
     return setQueue(old => {
       const item = old.find(entry => entry.csvRow && csvRowKey(entry.csvRow) === key);
-      if (!item?.csvRow || item.batchId || item.batchPlan || item.status === "ready") return old;
+      if (!item || isManualQueueItem(item) || !item.csvRow || item.batchId || item.batchPlan || item.status === "ready") return old;
       const updated = {
         ...item,
         job: { ...item.job, marketplace },
@@ -737,13 +767,16 @@ export default function StaffPdfWorkspace({
   }
 
   async function changeQueueMarketplace(item: QueueItem, marketplace: StaffPdfMarketplace) {
-    if (!item.csvRow || running.current || item.batchId || item.batchPlan || item.status === "ready") return;
+    if ((!item.csvRow && !isManualQueueItem(item)) || running.current || item.batchId || item.batchPlan || item.status === "ready") return;
     running.current = true;
     setBusy(true);
     setError("");
     try {
-      await updateQueuedMarketplace(item.csvRow, marketplace);
-      await csvImport.current?.updateMarketplace(item.csvRow, marketplace);
+      if (isManualQueueItem(item)) await setQueue(old => old.map(row => row.id === item.id && isManualQueueItem(row) ? { ...row, job: { ...row.job, marketplace } } : row));
+      else if (item.csvRow) {
+        await updateQueuedMarketplace(item.csvRow, marketplace);
+        await csvImport.current?.updateMarketplace(item.csvRow, marketplace);
+      }
     } catch (error) {
       if (alive.current) setError((error as Error).message);
     } finally {
@@ -798,6 +831,7 @@ export default function StaffPdfWorkspace({
     const completedBatches = new Set<string>();
     const assets = createStaffPdfAssetCache();
     let successes = 0;
+    let manualSuccesses = 0;
     let failures = 0;
     let disconnected = false;
     let waitingForQuota = false;
@@ -818,6 +852,7 @@ export default function StaffPdfWorkspace({
         row.id === item.id ? { ...row, status: "ready", reference } : row,
       ));
       successes++;
+      if (isManualQueueItem(item)) { manualSuccesses++; window.dispatchEvent(new Event("gb:manual-orders-updated")); }
       if (item.csvRow) lockedCsvRows.current.add(csvRowKey(item.csvRow));
       updateProgress();
     }
@@ -872,15 +907,10 @@ export default function StaffPdfWorkspace({
         } : undefined;
         for (const item of group) {
           const compound = item.job.barcode !== undefined && repeated.has(item.job.barcode);
-          planned.set(item.id, {
-            ...item,
-            ...(batchPlan ? { batchPlan } : {}),
-            job: {
-              ...item.job,
-              compoundMarker: compound ? marker : undefined,
-              marketplaceMarker: marketplace && !compound ? marker : undefined,
-            },
-          });
+          const markers = { compoundMarker: compound ? marker : undefined, marketplaceMarker: marketplace && !compound ? marker : undefined };
+          planned.set(item.id, isManualQueueItem(item)
+            ? { ...item, ...(batchPlan ? { batchPlan } : {}), job: { ...item.job, ...markers } }
+            : { ...item, ...(batchPlan ? { batchPlan } : {}), job: { ...item.job, ...markers } });
         }
       }
       if (batches && planned.size) {
@@ -918,13 +948,37 @@ export default function StaffPdfWorkspace({
           ? { ...row, status: "processing", error: undefined } : row));
         if (!canStart()) break;
         try {
+          if (isManualQueueItem(item)) {
+            if (!batches?.addManual || !api.generateFree) throw new Error('A geração de pedidos manuais não está disponível nesta sessão.');
+            let batchId = item.batchId;
+            if (!batchId) {
+              const plan = item.batchPlan!;
+              batchId = batchIds.get(plan.requestId);
+              if (!batchId) {
+                batchId = (await retryStaffPdfRateLimit(() => batches.create(plan.requestId, plan.name, item.job.marketplace), canFinish)).id;
+                batchIds.set(plan.requestId, batchId);
+              }
+              await setQueue(old => old.map(row => row.id === item.id ? { ...row, batchId } : row));
+            }
+            if (!canStart()) break;
+            const manual = await renderManualQueueItem(item);
+            await setQueue(old => old.map(row => row.id === item.id && isManualQueueItem(row) ? { ...row, manual } : row));
+            if (!canStart()) break;
+            attempts.current.push(Date.now());
+            const document = await retryStaffPdfRateLimit(() => api.generateFree!(manual.manifest, manual.pdf, item.requestId), canFinish);
+            if (!canFinish()) break;
+            const attached = await retryStaffPdfRateLimit(() => batches.addManual!(batchId, document.id, item.job.marketplace), canFinish);
+            completedBatches.add(batchId);
+            await markReady(item, attached.outputName);
+            continue;
+          }
           const b = current.bases.find((base) => base.id === item.job.baseId);
           const t = current.layouts.find((layout) => layout.id === item.job.layoutId);
           if (!(batches && item.batchId) &&
               (!b || b.revision !== item.job.baseRevision || !t || t.revision !== item.job.layoutRevision)) {
             throw new Error("A base ou o molde mudou. Edite este item novamente.");
           }
-          let effectiveJob = batches ? item.job : planned.get(item.id)?.job ?? item.job;
+          let effectiveJob = batches ? item.job : (planned.get(item.id) as TemplateQueueItem | undefined)?.job ?? item.job;
           if (!item.batchId && isCsvName(item.csvRow)) {
             const [main, ...extras] = effectiveJob.lines;
             const text = formatStaffPdfPersonName(main.text);
@@ -1008,6 +1062,7 @@ export default function StaffPdfWorkspace({
       }
       if (alive.current) {
         setBatchRevision((old) => old + 1);
+        if (manualSuccesses) setManualCompleted(manualSuccesses);
         report(disconnected || stop.current || !generationAllowed.current ? "paused" : "completed");
         await onGenerated().catch(() => undefined);
         if (originNotice) setError(originNotice);
@@ -1170,6 +1225,7 @@ export default function StaffPdfWorkspace({
     );
   }
   function openBarcodeEditor(target: BarcodeEditorTarget) {
+    if (typeof target === "object" && isManualQueueItem(target)) return;
     const item = typeof target === "object" ? target : undefined;
     const override = item ? barcodeOverrideOf(item) : target === "draft" ? barcodeOverride : undefined;
     setBarcodeDraft(item ? item.job.barcode ?? "" : barcode);
@@ -1191,7 +1247,7 @@ export default function StaffPdfWorkspace({
       } else {
         const code = barcodeDraft.trim() ? normalizeStaffBarcode(barcodeDraft) : undefined;
         const override = code && !barcodeInherits ? normalizeStaffBarcodeSize(barcodeSizeDraft) : undefined;
-        const item = typeof barcodeEditor === "object" ? barcodeEditor : undefined;
+        const item = typeof barcodeEditor === "object" && isTemplateQueueItem(barcodeEditor) ? barcodeEditor : undefined;
         const base = item?.base ?? loaded?.base;
         if (code) {
           for (const [index, page] of (base?.pages ?? []).entries()) {
@@ -1204,7 +1260,7 @@ export default function StaffPdfWorkspace({
           const text = item.job.lines[0]?.text || "";
           const automaticName = staffPdfDefaultFilename(name, text, item.job.barcode);
           await setQueue((queue) => queue.map((row) =>
-            row.id === item.id ? {
+            row.id === item.id && isTemplateQueueItem(row) ? {
               ...row,
               useBarcodeDefault: !override,
               job: {
@@ -1312,8 +1368,10 @@ export default function StaffPdfWorkspace({
         </p>
       )}
       {progress && <StaffPdfQueueProgress value={progress} />}
+      {manualPreview && <EditorModal wide title="Arte do pedido manual" closeLabel="Fechar arte do pedido" doneLabel="Voltar à fila" footerText={manualPreview.job.outputName} onClose={() => setManualPreview(undefined)}><StaffPdfPreview original={manualPreview.manual.pdf} pageCount={manualPreview.manual.manifest.pages.length} lines={[]} fonts={fonts} fitMargin={0} /></EditorModal>}
+      {manualCompleted > 0 && <EditorModal title="Pedido Feito" closeLabel="Fechar confirmação do pedido" doneLabel="Voltar à fila" footerText="Os pedidos concluídos ficam em Pedidos manuais → Feitos." onClose={() => setManualCompleted(0)}><p>{manualCompleted} pedido(s) manual(is) incluído(s) no lote de fabricação.</p></EditorModal>}
       {manualOpened && canGenerate && <div hidden={!visible || tab !== "manual"}>
-        <React.Suspense fallback={<p role="status">Abrindo pedidos manuais…</p>}><WorkshopManualOrders active={visible && tab === "manual"} api={api} fonts={fonts} owner={storageOwner} onGenerated={async () => { setBatchRevision(n => n + 1); await onGenerated(); }} /></React.Suspense>
+        <React.Suspense fallback={<p role="status">Abrindo pedidos manuais…</p>}>{manualEditing ? <div className="space-y-4"><button className="rounded-lg border border-gray-700 px-3 py-2" onClick={() => setManualEditingId(undefined)}>Voltar aos pedidos manuais</button><FreePdfEditor key={manualEditing.requestId} owner={storageOwner} fonts={fonts} api={api} draftKey={"queue-edit:" + manualEditing.requestId} initialProject={manualEditing.manual.project} manualLabel={manualEditing.manual.manifest.manualLabel} onQueue={manual => enqueueManual(manual, manualEditing.job.marketplace)} /></div> : <WorkshopManualOrders active={visible && tab === "manual" && !manualEditing} api={api} fonts={fonts} owner={storageOwner} onQueue={enqueueManual} queuedBarcodes={queue.filter(isManualQueueItem).filter(item => item.status !== "ready").map(item => item.job.barcode)} />}</React.Suspense>
       </div>}
       {freeOpened && canGenerate && (
         <div hidden={!visible || tab !== "free"}><React.Suspense fallback={<p role="status">Abrindo editor livre…</p>}>
@@ -1340,7 +1398,7 @@ export default function StaffPdfWorkspace({
                 let changed=false;
                 const next=old.map(item=>{
                   const barcode=labelBarcode(item.job.barcode??""),labels=matches[barcode];
-                  if(!item.csvRow || !labels) return item;
+                  if(isManualQueueItem(item) || !item.csvRow || !labels) return item;
                   changed=true;
                   return {...item,csvRow:{...item.csvRow,labelMatch:{barcode,labels,checkedAt,...(incomplete?{incomplete:true as const}:{})}}};
                 });
@@ -1637,7 +1695,7 @@ export default function StaffPdfWorkspace({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <h5 className="break-words font-bold">
-                          {item.job.outputName || item.base.name}
+                          {item.job.outputName || (isTemplateQueueItem(item) ? item.base.name : "Pedido manual")}
                         </h5>
                         <span className="text-xs text-gray-400">
                           {
@@ -1656,11 +1714,11 @@ export default function StaffPdfWorkspace({
                       {item.job.marketplace && (
                         <p className="text-xs text-gray-300">Origem · {STAFF_PDF_MARKETPLACE_LABELS[item.job.marketplace]}</p>
                       )}
-                      {item.csvRow && !item.batchId && !item.batchPlan && item.status !== "ready" && (
+                      {(item.csvRow || isManualQueueItem(item)) && !item.batchId && !item.batchPlan && item.status !== "ready" && (
                         <label className="block w-fit text-xs text-gray-300">
                           Origem do pedido
                           <StaffPdfMarketplaceSelect label="Origem do pedido" value={item.job.marketplace}
-                            pending={item.csvRow.marketplacePending} disabled={busy}
+                            pending={item.csvRow?.marketplacePending} disabled={busy}
                             onChange={marketplace => void changeQueueMarketplace(item, marketplace)} />
                         </label>
                       )}
@@ -1680,8 +1738,10 @@ export default function StaffPdfWorkspace({
                           {item.reference}
                         </p>
                       )}
-                      <div className="flex gap-1">
-                        <button
+                      {isManualQueueItem(item) && <p className="text-xs text-gray-300">Pedido manual · Arte pronta · Rastreio {item.job.barcode}</p>}
+                      <div className="flex flex-wrap gap-1">
+                        {isManualQueueItem(item) && <button className="rounded-lg border border-gray-700 px-3 py-2 text-sm" onClick={() => setManualPreview(item)}>Visualizar arte</button>}
+                        {isTemplateQueueItem(item) && <button
                           type="button"
                           aria-label="Editar código de barras"
                           title="Editar código de barras"
@@ -1690,13 +1750,13 @@ export default function StaffPdfWorkspace({
                           className="rounded-md p-2 text-gray-500 hover:text-[#ff4d79] disabled:opacity-40"
                         >
                           <Barcode size={16} aria-hidden="true" />
-                        </button>
+                        </button>}
                         <button
                           type="button"
                           aria-label="Editar item da fila"
                           title="Editar item da fila"
-                          disabled={busy || item.status === "ready"}
-                          onClick={() => void choose(item.job.baseId, item)}
+                          disabled={busy || item.status === "ready" || (isManualQueueItem(item) && Boolean(item.batchId || item.batchPlan))}
+                          onClick={() => { if (isManualQueueItem(item)) { setManualEditingId(item.id); setManualOpened(true); setTab("manual"); } else void choose(item.job.baseId, item); }}
                           className="rounded-md p-2 text-gray-500 hover:text-[#ff4d79] disabled:opacity-40"
                         >
                           <Edit2 size={16} aria-hidden="true" />
@@ -1780,7 +1840,7 @@ export default function StaffPdfWorkspace({
               type="button"
               disabled={busy || !queue.some((item) => item.status !== "ready")}
               className="rounded-xl border border-gray-700 px-4 py-2 disabled:opacity-40"
-              onClick={saveQueue}
+              onClick={() => void saveQueue()}
             >
               Salvar fila em JSON
             </button>

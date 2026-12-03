@@ -39,6 +39,10 @@ export async function startLocalServer(root: string, options: LocalServerOptions
             ? 'public, max-age=31536000, immutable' : 'no-cache');
         },
       }));
+      app.use('/assets', (_req, res) => {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(404).type('text/plain').send('Arquivo não encontrado.');
+      });
       app.get('*', (_req, res) => {
         res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(path.join(files.dist, 'index.html'));

@@ -143,6 +143,11 @@ test('WebSocket upgrade rejects untrusted Origin before the Vite ping exception'
 test('production with unset NODE_ENV serves dist/ and never mounts Vite', async () => {
   for (const url of ['/', '/sobre-nos', '/termos-de-uso', '/logo.png']) assert.equal((await raw(production.port, url)).status, 200, url);
   const home = await raw(production.port, '/'); assert.match(home.body, /\/assets\//); assert.doesNotMatch(home.body, /\/@vite\/client/);
+  for (const [url, status] of [['/assets/App-antigo.js', 403], ['/assets/ausente.wasm', 403], ['/assets/ausente.css', 403], ['/assets', 403], ['/assets/pasta-ausente', 404]] as const) {
+    const response = await fetch(`http://127.0.0.1:${production.port}${url}`);
+    assert.equal(response.status, status, url); assert.match(response.headers.get('content-type') ?? '', /text\/plain/);
+    assert.equal(response.headers.get('cache-control'), 'no-store'); assert.doesNotMatch(await response.text(), /<!doctype|<html/i);
+  }
   for (const url of ['/server.ts?raw', '/@vite/client', '/src/main.tsx', '/firebase-applet-config.json', `/.${name}.json`]) {
     const response = await raw(production.port, url); assert.equal(response.status, 403, url); assert.ok(!response.body.includes(marker));
   }

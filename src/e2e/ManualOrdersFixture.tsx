@@ -4,7 +4,7 @@ import { useStaffPdfFixture } from './StaffPdfFixture';
 import { labelCategoryClient, type StaffPdfApi } from '../services/staffPdfService';
 import { manualOrdersClient } from '../services/staffManualOrders';
 import { productionFixtureClient } from './productionClient';
-import { staffPdfBatchApi } from '../services/staffPdfBatchService';
+import { staffPdfBatchApi, zipChecksum } from '../services/staffPdfBatchService';
 
 export default function ManualOrdersFixture() {
   const { api: library } = useStaffPdfFixture(false, true), scope = new URLSearchParams(location.search).get('scope') || 'manual';
@@ -24,7 +24,16 @@ export default function ManualOrdersFixture() {
       batches: { ...staffPdfBatchApi,
         list: cursor => call('/library/batches' + (cursor ? '?cursor=' + cursor : '')),
         create: async (requestId, name, marketplace) => (await call('/library/batches', { requestId, name, marketplace })).batch,
-        addManual: async (id, documentId) => (await call(`/library/batches/${id}/manual-items`, { documentId })).item,
+        addManual: async (id, documentId, marketplace) => (await call(`/library/batches/${id}/manual-items`, { documentId, marketplace })).item,
+        save: (id, job, requestId, production) => call(`/library/batches/${id}/items`, { job, requestId, production }),
+        recipe: (id, itemId) => call(`/library/batches/${id}/items/${itemId}`),
+        upload: async (id, itemId, pdf) => {
+          const target = await call(`/library/batches/${id}/items/${itemId}/upload`, { size: pdf.size, crc32: await zipChecksum(pdf) });
+          if (target.uploaded) return;
+          const response = await fetch(target.url, { method: 'PUT', headers: target.headers, body: pdf });
+          if (!response.ok && response.status !== 412) throw new Error('Falha no upload do PDF de teste.');
+        },
+        complete: async (id, itemId) => { await call(`/library/batches/${id}/items/${itemId}/complete`, {}); },
         items: id => call(`/library/batches/${id}/items`),
         file: async (id, itemId) => (await call(`/library/batches/${id}/items/${itemId}/file`)).file,
         archive: (id, progress, format = 'zip') => call(`/library/batches/${id}/archive`, { ...progress, format }),

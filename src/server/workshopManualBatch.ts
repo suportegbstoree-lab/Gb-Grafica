@@ -1,3 +1,4 @@
+import { isStaffPdfMarketplace } from '../lib/staffPdfMarketplace.js';
 import { createHash } from 'node:crypto';
 import { crc32 } from 'node:zlib';
 import { manualLabelLink } from '../lib/workshopManualOrders.js';
@@ -10,14 +11,15 @@ import type { StaffDocumentDeps } from './staffDocuments.js';
 import type { WorkActor } from './workRouter.js';
 
 /** Attach the already validated PDF. No changes to worksheet recipes or the archive compositor. */
-export async function addManualBatchItem(services: ReturnType<StaffDocumentDeps['services']>, batchId: string, documentId: unknown, user: WorkActor, now: number) {
+export async function addManualBatchItem(services: ReturnType<StaffDocumentDeps['services']>, batchId: string, documentId: unknown, user: WorkActor, now: number, marketplace?: unknown) {
+  if (marketplace !== undefined && !isStaffPdfMarketplace(marketplace)) throw new OperationsError('Origem do pedido inválida.');
   if (!validDocumentId(batchId) || !validDocumentId(documentId)) throw new OperationsError('Documento ou lote inválido.');
   const { db, bucket } = services, batchRef = db.collection('_staffPdfBatches').doc(batchId), docRef = db.collection('_staffDocuments').doc(documentId);
   const id = createHash('sha256').update(JSON.stringify(['manual', batchId, documentId])).digest('hex').slice(0, 32), itemRef = db.collection('_staffPdfBatchItems').doc(id);
   function checkBatch(batch: any) {
     if (!batch || (!user.admin && batch.ownerId !== user.uid)) throw new OperationsError('Lote não encontrado.', 404);
     if (Date.parse(batch.expiresAt) <= now) throw new OperationsError('Este lote expirou. Crie outro lote de fabricação.', 410);
-    if (batch.marketplace) throw new OperationsError('Escolha um lote sem separação de marketplace para os pedidos manuais.', 409);
+    if (batch.marketplace !== marketplace) throw new OperationsError('A origem do pedido difere da origem deste lote.', 409);
   }
   function checkDocument(document: any) {
     if (!document || (!user.admin && document.ownerId !== user.uid)) throw new OperationsError('Documento não encontrado.', 404);
@@ -62,7 +64,7 @@ export async function addManualBatchItem(services: ReturnType<StaffDocumentDeps[
     await checkManualOrder(db, label.barcode, tx);
     const parent = currentBatch.data()!, position = (parent.itemCount ?? parent.itemIds?.length ?? 0) + 1;
     const item = { ownerId: parent.ownerId, batchId, documentId, manualLabel: label,
-      job: { kind: 'manual', outputName: data.outputName, barcode: label.barcode },
+      job: { kind: 'manual', outputName: data.outputName, barcode: label.barcode, ...(marketplace ? { marketplace } : {}) },
       status: 'ready', position, completedAt: new Date(now).toISOString(), expiresAt: parent.expiresAt,
       pdf: { bytes: bytes.length, crc32: crc, generation: String(stored.generation) } };
     const complete = await prepareManualCompletion(db, tx, label.barcode, item, user);
