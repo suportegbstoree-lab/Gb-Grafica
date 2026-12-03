@@ -5,6 +5,7 @@ import { staffDocumentPath, validDocumentId, STAFF_DOCUMENT_MAX_BYTES } from '..
 import { OperationsError } from '../lib/operations.js';
 import { staffPdfBatchFilePath } from './staffPdfArchive.js';
 import { checkManualLabel } from './workshopManualLabels.js';
+import { checkManualOrder, prepareManualCompletion } from './workshopManualOrders.js';
 import type { StaffDocumentDeps } from './staffDocuments.js';
 import type { WorkActor } from './workRouter.js';
 
@@ -27,9 +28,14 @@ export async function addManualBatchItem(services: ReturnType<StaffDocumentDeps[
   }
   const [batch, document, existing] = await Promise.all([batchRef.get(), docRef.get(), itemRef.get()]);
   checkBatch(batch.data());
-  if (existing.exists) return { id, ...existing.data() };
+  if (existing.exists) {
+    const item = existing.data()!;
+    await db.runTransaction(async tx => { const complete = await prepareManualCompletion(db, tx, item.manualLabel.barcode, item as any, user); complete(); });
+    return { id, ...item };
+  }
   const data = document.data()!, label = checkDocument(data);
   await checkManualLabel(db, label);
+  await checkManualOrder(db, label.barcode);
   const source = bucket.file(staffDocumentPath(data.ownerId, documentId), { generation: data.generation });
   const [metadata] = await source.getMetadata();
   if (metadata.contentType !== 'application/pdf' || String(metadata.generation) !== data.generation || Number(metadata.size) < 8 || Number(metadata.size) > STAFF_DOCUMENT_MAX_BYTES)
@@ -49,17 +55,20 @@ export async function addManualBatchItem(services: ReturnType<StaffDocumentDeps[
   return db.runTransaction(async tx => {
     const [currentBatch, currentDocument, old] = await Promise.all([tx.get(batchRef), tx.get(docRef), tx.get(itemRef)]);
     checkBatch(currentBatch.data());
-    if (old.exists) return { id, ...old.data() };
+    if (old.exists) { const item = old.data()!; const complete = await prepareManualCompletion(db, tx, item.manualLabel.barcode, item as any, user); complete(); return { id, ...item }; }
     const currentLabel = checkDocument(currentDocument.data());
     if (currentDocument.data()?.sha256 !== data.sha256 || JSON.stringify(currentLabel) !== JSON.stringify(label)) throw new OperationsError('O pedido mudou. Salve uma nova versão.', 409);
     await checkManualLabel(db, label, tx);
+    await checkManualOrder(db, label.barcode, tx);
     const parent = currentBatch.data()!, position = (parent.itemCount ?? parent.itemIds?.length ?? 0) + 1;
     const item = { ownerId: parent.ownerId, batchId, documentId, manualLabel: label,
       job: { kind: 'manual', outputName: data.outputName, barcode: label.barcode },
       status: 'ready', position, completedAt: new Date(now).toISOString(), expiresAt: parent.expiresAt,
       pdf: { bytes: bytes.length, crc32: crc, generation: String(stored.generation) } };
+    const complete = await prepareManualCompletion(db, tx, label.barcode, item, user);
     tx.create(itemRef, item);
     tx.set(batchRef, { itemCount: position, fileCount: (parent.fileCount ?? 0) + 1 }, { merge: true });
+    complete();
     return { id, ...item };
   });
 }

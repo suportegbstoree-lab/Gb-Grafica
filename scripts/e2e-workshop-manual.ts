@@ -5,6 +5,7 @@ import { memoryFirestore } from '../test/helpers/memoryFirestore.js';
 import { createStaffPdfLibraryRouter } from '../src/server/staffPdfLibrary.js';
 import { createStaffDocumentRouters } from '../src/server/staffDocuments.js';
 import { labelTrackingIndex } from '../src/server/staffLabelTracking.js';
+import { recordManualWorksheet } from '../src/server/workshopManualOrders.js';
 import { importProductionOrders, workshopProductionRouter } from '../src/server/workshopProduction.js';
 
 /** Isolated real routers, Firestore and Storage substitutes. No production credentials or network. */
@@ -52,6 +53,10 @@ export function mountE2EWorkshopManual(app: express.Express) {
       { barcode: '0001234567890000', reference: 'Caderno 10', dueDay: '2026-12-02', units: ['caderno-10'] },
       { barcode: '0001234567890001', reference: 'Caderno 2', dueDay: '2026-12-05', units: ['caderno-2'] },
     ]);
+    await recordManualWorksheet(db, '11111111-1111-4111-8111-111111111111', [
+      { barcode: '0001234567890000', matched: false, dueDay: '2026-12-02' },
+      { barcode: '0001234567890001', matched: false, dueDay: '2026-12-05' },
+    ], { uid: 'ana', admin: false }, Date.now());
     router.use('/production', (_req, res, next) => { res.locals.user = { uid: 'ana', admin: false, permissions: ['documents.generate'] }; next(); }, workshopProductionRouter(() => db));
     router.get('/files/:file', (req, res) => { const entry = objects.get(Buffer.from(req.params.file, 'base64url').toString()); if (!entry) return void res.sendStatus(404); res.type(entry.meta.contentType || 'application/pdf').send(entry.bytes); });
     router.post('/upload/:id', express.raw({ type: 'application/pdf', limit: '50mb' }), (req, res) => {

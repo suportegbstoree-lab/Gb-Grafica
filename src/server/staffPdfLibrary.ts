@@ -14,6 +14,7 @@ import {
 } from "../lib/staffPdfCategory.js";
 import { createStaffPdfBatchRouter } from "./staffPdfBatches.js";
 import { workshopProductionRouter } from './workshopProduction.js';
+import { workshopManualOrdersRouter } from './workshopManualOrders.js';
 import { workshopCheckoutRouter } from './workshopCheckout.js';
 import { createHash, randomUUID } from "node:crypto";
 import { sanitizeStaffPdfBase } from "./staffPdfSanitize.js";
@@ -198,6 +199,7 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
   router.use("/label-categories", staffLabelCategoryRouter(() => services().db, () => services().bucket, id => resolveStaffPdfBase(services(), id),now));
   router.use("/batches", createStaffPdfBatchRouter(deps));
   router.use('/production', workshopProductionRouter(() => services().db, now));
+  router.use('/manual-orders', workshopManualOrdersRouter(() => services().db, now));
   router.use('/checkout', workshopCheckoutRouter({ db: () => services().db, bucket: () => services().bucket, now, limit: deps.limit }));
   const markerSettings = () => services().db.collection("_staffPdfSettings").doc("compound-marker");
   router.post("/compound-marker", action(async (req, res) => {

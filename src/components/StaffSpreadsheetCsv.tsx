@@ -7,15 +7,14 @@ import {
   type StaffWorkbook,
 } from "../lib/spreadsheetCsv";
 import {
-  createStaffSkuMatcher,
-  expandStaffPdfQuantities,
   staffOrderColumn,
   staffPdfMarketplaceColumn,
   staffSheetColumn,
   STAFF_SHEET_FIELDS,
   type StaffSheetField,
 } from "../lib/staffPdfCsv";
-import type { StaffPdfLayoutView } from "../lib/staffPdf";
+import { convertStaffWorkbook, type StaffWorkbookConversion } from "../lib/staffWorkbookConversion";
+import type { StaffPdfLibrary } from "../services/staffPdfService";
 import { downloadPersonalization } from "../services/personalizationExport";
 
 const field =
@@ -29,23 +28,25 @@ export interface StaffWorkbookDraft {
   start: number;
   mapping: Mapping;
   originOverride?: string;
+  sourceIds?: Record<number, string>;
 }
 
 export default function StaffSpreadsheetCsv({
-  onUseCsv,
-  layouts,
+  onConvert,
+  library,
   draft,
   save,
   disabled,
 }: {
-  onUseCsv: (csv: string, name: string, separator: string, workbookId: string) => Promise<void>;
-  layouts: StaffPdfLayoutView[];
+  onConvert: (conversion: StaffWorkbookConversion, review: boolean) => Promise<void>;
+  library: StaffPdfLibrary;
   draft: StaffWorkbookDraft | null;
   save: (change: (previous: StaffWorkbookDraft | null) => StaffWorkbookDraft | null) => Promise<void>;
   disabled: boolean;
 }) {
   const [error, setError] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const converting = React.useRef(false);
   const current = draft?.book.sheets[draft.sheet];
   const header = current?.rows[0] ?? [];
   const previousOrigin = draft?.mapping.origem ?? "";
@@ -102,9 +103,11 @@ export default function StaffSpreadsheetCsv({
   }
 
   async function convert(review: boolean) {
-    if (!current || !draft) return;
+    if (!current || !draft || converting.current || disabled) return;
+    converting.current = true; setBusy(true);
     const { name, start, mapping } = draft;
     try {
+      if (library.truncated) throw new Error("A biblioteca de bases está incompleta. Carregue todas as bases antes de converter para evitar correspondências incorretas.");
       if (!Number.isInteger(start) || start < 1 || start > current.rows.length)
         throw new Error("Primeira linha de pedidos inválida.");
       const header = current.rows[0] ?? [];
@@ -122,17 +125,6 @@ export default function StaffSpreadsheetCsv({
         StaffSheetField,
         number
       >;
-      const optional = (["prazo_envio", "quantidade_itens", "origem"] as const).filter(
-        (key) => columns[key] >= 0,
-      );
-      const headers = [
-        "pedido_plataforma",
-        "barcode",
-        "af_clean",
-        "nome",
-        ...optional,
-      ];
-      const match = createStaffSkuMatcher(layouts);
       const mapped = [orderIndex, ...Object.values(columns)].filter(
         (index) => index >= 0,
       );
@@ -142,32 +134,21 @@ export default function StaffSpreadsheetCsv({
         .filter((row) => row.some((cell) => cell.trim()));
       if (!data.length)
         throw new Error("Nenhum pedido encontrado nas linhas selecionadas.");
-      const rows = expandStaffPdfQuantities(data, columns.quantidade_itens, start);
-      const csv = selectedColumnsCsv(
-        [
-          headers,
-          ...rows.map((row) => [
-            row[orderIndex] ?? "",
-            row[columns.barcode] ?? "",
-            match(row[columns.modelo] ?? ""),
-            row[columns.nome] ?? "",
-            ...optional.map((key) => row[columns[key]] ?? ""),
-          ]),
-        ],
-        headers.map((_, i) => i),
-        ",",
-      );
-      const filename = `${name}-${current.name}.csv`;
-      if (review) await onUseCsv(csv, filename, ",", draft.id);
-      else
-        downloadPersonalization(
-          new Blob([csv], { type: "text/csv;charset=utf-8" }),
-          filename,
-        );
+      const sourceId = draft.sourceIds?.[draft.sheet] ?? crypto.randomUUID();
+      if (!draft.sourceIds?.[draft.sheet]) await save(previous => previous?.id === draft.id ? { ...previous, sourceIds: { ...previous.sourceIds, [draft.sheet]: sourceId } } : previous);
+      const conversion = convertStaffWorkbook({ rows: data, columns, orderColumn: orderIndex, firstRow: start, sourceId,
+        name: `${name}-${current.name}`, workbookId: draft.id, sheet: draft.sheet, bases: library.bases, layouts: library.layouts });
+      await onConvert(conversion, review);
+      if (!review) {
+        const rejected = new Set(conversion.rejected.map(row => row.index));
+        const rows = conversion.rows.filter((_, index) => !rejected.has(index));
+        const csv = selectedColumnsCsv(rows, conversion.rows[0].map((_, index) => index), ",");
+        downloadPersonalization(new Blob([csv], { type: "text/csv;charset=utf-8" }), conversion.name);
+      }
       setError("");
     } catch (e) {
       setError((e as Error).message);
-    }
+    } finally { converting.current = false; setBusy(false); }
   }
 
   return (
@@ -179,7 +160,7 @@ export default function StaffSpreadsheetCsv({
           {error}
         </p>
       )}
-      {busy && <p role="status">Lendo planilha...</p>}
+      {busy && <p role="status">Preparando planilha…</p>}
       {current && draft && (
         <fieldset className="space-y-4" disabled={disabled || busy}>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -240,6 +221,7 @@ export default function StaffSpreadsheetCsv({
           <p className="text-sm text-gray-400">
             Use a letra da coluna, como AF, ou o texto do cabeçalho. O número do
             pedido é lido pelo cabeçalho da planilha. No UpSeller, use a coluna Plataformas para separar TikTok e Shopee.
+            O SKU precisa corresponder por inteiro ao nome cadastrado ou original de uma única base PDF (sem a extensão .pdf). Os demais ficam fora do CSV automático. A etiqueta correspondente aparece em Pedidos manuais. Maiúsculas, acentos e sufixos precisam coincidir.
             Se você já preencheu os nomes para impressão no XLSX, indique a coluna em Nome para personalização.
           </p>
           <div className="flex flex-wrap gap-3">

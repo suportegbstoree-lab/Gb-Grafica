@@ -1352,6 +1352,7 @@ export default function StaffPdfWorkspace({
             busy={busy || !queueReady}
             visible={visible && tab === "csv"}
             observationsVisible={visible && tab === "observations"}
+            manualOrders={api.manualOrders}
             fallback={{ baseId: loaded?.base.id || "", layoutId }}
             onAdd={importOrders}
             onReviewQueue={() => setTab("edit")}

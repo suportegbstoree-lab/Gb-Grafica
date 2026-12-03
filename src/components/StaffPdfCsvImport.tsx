@@ -31,6 +31,9 @@ import StaffPdfImportTable from "./StaffPdfImportTable";
 import StaffPdfMarketplaceSelect from "./StaffPdfMarketplaceSelect";
 import StaffSpreadsheetCsv, { type StaffWorkbookDraft } from "./StaffSpreadsheetCsv";
 import StaffSpreadsheetPicker from "./StaffSpreadsheetPicker";
+import StaffPdfWorkbookReport from './StaffPdfWorkbookReport';
+import { workbookManualRouting, type StaffWorkbookConversion, type StaffWorkbookReport } from '../lib/staffWorkbookConversion';
+import type { StaffManualOrdersApi } from '../lib/workshopManualOrders';
 import { useStaffPdfDraft } from "../services/staffPdfLocalState";
 import type { LabelCategoryApi } from "../lib/staffLabelImport";
 import { labelBarcode, type LabelMatches, type LabelOrderMatch } from "../lib/staffLabelTracking";
@@ -91,6 +94,7 @@ interface ObservedOrder {
 const observationHeader = "observacoes";
 
 interface CsvDraft {
+  workbookReport?: StaffWorkbookReport;
   barcodeColumn?: number;
   labelMatches?: LabelMatches;
   labelCheckedAt?: number;
@@ -106,6 +110,7 @@ interface CsvDraft {
     quantityColumn?: number;
     ignoredColumns?: number[];
     workbookId?: string;
+    manualRows?: { index: number; row: string[] }[];
   };
   hasHeader: boolean;
   marketplaceOverride?: number;
@@ -160,6 +165,7 @@ export default function StaffPdfCsvImport({
   lockedOrigins,
   labels,
   production,
+  manualOrders,
   queuedBarcodes = [],
   onLabelMatches,
 }: {
@@ -184,6 +190,7 @@ export default function StaffPdfCsvImport({
   lockedOrigins: ReadonlySet<string>;
   labels?: LabelCategoryApi;
   production?: WorkshopProductionApi;
+  manualOrders?: StaffManualOrdersApi;
   queuedBarcodes?: string[];
   onLabelMatches?: (matches:LabelMatches,checkedAt:number,incomplete:boolean)=>Promise<void>;
 }) {
@@ -233,12 +240,30 @@ export default function StaffPdfCsvImport({
       workbookId,
     };
     await csv.save((current) => ({
-      ...emptyDraft, source, columns, observations: current.observations,
+      ...emptyDraft, source, columns, observations: current.observations, workbookReport: current.workbookReport,
       hasHeader: quantityColumn >= 0 || Object.values(columns).some((value) => value >= 0),
     }));
     setPage(0);
     setMessage("");
     setError("");
+  }
+  async function useWorkbook(conversion: StaffWorkbookConversion, review: boolean) {
+    if ([...queuedRows, ...lockedOrigins].some(key => key.startsWith(conversion.sourceId + ':')) || source?.id === conversion.sourceId && csv.value.added.length)
+      throw new Error('Este XLSX já possui pedidos enviados à fila. Revise a importação atual para evitar duplicar os pedidos.');
+    const headers = conversion.rows[0], columns = defaultStaffPdfCsvColumns(headers), barcodeColumn = staffPdfBarcodeColumn(headers), quantityColumn = staffPdfQuantityColumn(headers);
+    const rejected = new Set(conversion.rejected.map(row => row.index));
+    if (manualOrders) await manualOrders.recordWorksheet(conversion.sourceId, workbookManualRouting(conversion));
+    await csv.save(current => {
+      if (!review) return { ...current, workbookReport: conversion.report };
+      return { ...emptyDraft, hasHeader: true, observations: current.observations, workbookReport: conversion.report, columns, overrides: conversion.models,
+        source: { id: conversion.sourceId, name: conversion.name, separator: ',', quantityColumn, workbookId: conversion.workbookId,
+          manualRows: conversion.rejected.map(({ index }) => ({ index, row: [...conversion.rows[index]] })),
+          width: headers.length, rows: conversion.rows.map((row, index) => rejected.has(index) ? null : [...row]) } };
+    });
+    window.dispatchEvent(new Event('gb:manual-orders-updated'));
+    if (review) { setPage(0); setTable(false); }
+    setMessage(`${conversion.report.matched} unidade(s) com base correspondente. ${conversion.report.unmatched} unidade(s) de produção manual, disponíveis em Pedidos manuais quando a etiqueta estiver importada.`);
+    setError('');
   }
   const headerIndex = source?.rows.findIndex((row) => row !== null) ?? -1;
   const quantityColumn = hasHeader ? source?.quantityColumn ?? -1 : -1;
@@ -364,6 +389,7 @@ export default function StaffPdfCsvImport({
     (codes[index] ?? row[barcodeIndex] ?? "").trim();
   const productionData = React.useMemo(() => readProductionCsv([
     ...imported,
+    ...(source?.manualRows ?? []),
     ...observations.filter(order => order.sourceId === source?.id).map(order => ({ index: order.index, row: order.cells })),
   ].sort((a, b) => a.index - b.index), {
     reference: columns.reference, template: columns.template, marketplace: marketplaceColumn,
@@ -718,8 +744,9 @@ export default function StaffPdfCsvImport({
   return (
     <section className="space-y-4">
       <div hidden={!visible} className="space-y-4">
-      <StaffSpreadsheetCsv onUseCsv={useCsv} layouts={data.layouts}
+      <StaffSpreadsheetCsv onConvert={useWorkbook} library={data}
         draft={workbook.value} save={workbook.save} disabled={block} />
+      {csv.value.workbookReport && <StaffPdfWorkbookReport report={csv.value.workbookReport} disabled={block} onName={name => void csv.save(current => current.workbookReport ? { ...current, workbookReport: { ...current.workbookReport, name } } : current)} />}
       {labels && !source && workbook.value && <section aria-label="Correspondência de etiquetas" className="space-y-2 rounded-lg border border-gray-700 p-3">
         <h4 className="text-sm font-semibold">Vínculo com etiquetas pelo rastreio</h4>
         <p role="status" className="text-sm text-gray-300">{matching.working ||

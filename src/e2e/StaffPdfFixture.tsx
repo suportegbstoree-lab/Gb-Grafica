@@ -450,6 +450,18 @@ export function useStaffPdfFixture(batchesEnabled: boolean, smallPdf = false, re
 export default function StaffPdfFixture() {
   const params = new URLSearchParams(location.search);
   const { api, documents } = useStaffPdfFixture(params.has("batches"), false, params.has("resume"));
+  const xlsxCategories = params.has('xlsx-categories'), truncated = params.has('xlsx-truncated');
+  const library = React.useMemo(() => !xlsxCategories ? api : { ...api, list: async () => {
+    const result = await api.list(), original = result.bases[0];
+    return { ...result, truncated, bases: [
+      { ...original, category: 'Caderneta de saúde' },
+      { ...original, id: 'c'.repeat(32), name: 'Livro Receita.pdf', category: 'Livro de receita' },
+      { ...original, id: 'd'.repeat(32), name: 'Pet.pdf', category: 'Caderneta do pet' },
+      { ...original, id: 'e'.repeat(32), name: 'Duplicado.pdf', category: 'Adesivos' },
+      { ...original, id: 'f'.repeat(32), name: 'Duplicado.pdf', category: 'Livro de receita' },
+    ], layouts: [...result.layouts, { ...result.layouts[0], id: 'c'.repeat(32), name: 'Molde sozinho' }] };
+  } }, [api, xlsxCategories, truncated]);
+
   return (
     <main className="admin-controls min-h-screen bg-[#111] p-3 text-white sm:p-8">
       <div className="mx-auto max-w-6xl">
@@ -465,7 +477,7 @@ export default function StaffPdfFixture() {
           ]}
           canManage={params.get("permission") !== "generate"}
           canGenerate={params.get("permission") !== "templates"}
-          api={api}
+          api={library}
           timingApi={timing}
           onGenerated={async () => {}}
           storageOwner={params.has("resume") ? params.get("owner") || "fixture-owner" : undefined}

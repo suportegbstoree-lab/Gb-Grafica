@@ -1969,6 +1969,8 @@ test('lote de fabricação aceita PDF manual salvo, conserva etiqueta e reaprove
     const [added, concurrent] = await Promise.all([request(endpoint, 'generator', { documentId }), request(endpoint, 'generator', { documentId })]); assert.equal(added.status, 200, await added.clone().text()); assert.equal(concurrent.status, 200, await concurrent.clone().text()); const { item } = await added.json(); assert.deepEqual((await concurrent.json()).item, item);
     assert.equal(item.barcode, manualLabel.barcode); assert.equal(item.hasFile, true);
     assert.deepEqual(docs.get('_staffPdfBatchItems/' + item.id).manualLabel, manualLabel);
+    const completion = (await (await request('/library/manual-orders/lookup', 'generator', { barcodes: [manualLabel.barcode] })).json()).orders[manualLabel.barcode];
+    assert.equal(completion.done, true); assert.equal(completion.documentId, documentId); assert.equal(completion.batchId, batch.id); assert.ok(Number.isFinite(completion.completedAt));
     const again = await request(endpoint, 'generator', { documentId }); assert.deepEqual((await again.json()).item, item);
     assert.equal(docs.get('_staffPdfBatches/' + batch.id).itemCount, 1); assert.equal(docs.get('_staffPdfBatches/' + batch.id).fileCount, 1);
     objects.delete(`staff-documents/generator/${documentId}/document.pdf`);

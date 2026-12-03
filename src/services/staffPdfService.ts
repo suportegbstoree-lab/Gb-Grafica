@@ -10,6 +10,8 @@ import { auth, storage } from "../firebase";
 import { uploadStaffPdfBase } from "./staffPdfBaseUpload";
 import { excludeLabelPages } from "./staffLabelExclusion";
 import { workshopProductionApi } from './workshopProductionService';
+import { manualOrdersClient } from './staffManualOrders';
+import type { StaffManualOrdersApi } from '../lib/workshopManualOrders';
 import type { WorkshopProductionApi } from '../lib/workshopProduction';
 import { workshopCheckoutApi } from './workshopCheckoutService';
 import type { CheckoutApi } from '../lib/workshopCheckout';
@@ -41,6 +43,7 @@ export interface StaffPdfLibrary {
   compoundMarker?: StaffPdfCompoundMarker;
 }
 export interface StaffPdfApi {
+  manualOrders?: StaffManualOrdersApi;
   generateFree?(manifest: import('../lib/freePdf').FreePdfManifest, pdf: Blob, requestId: string): Promise<StaffDocumentView>;
   checkout?: CheckoutApi;
   production?: WorkshopProductionApi;
@@ -189,6 +192,7 @@ export function labelCategoryClient(
 }
 
 export const staffPdfApi: StaffPdfApi = {
+  manualOrders: manualOrdersClient(),
   checkout: workshopCheckoutApi,
   production: workshopProductionApi,
   labelCategories: labelCategoryClient(staffPdfRequest, () => workshopProductionApi.reconcile()),

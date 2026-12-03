@@ -13,6 +13,21 @@ export function manualLabelLink(value: unknown): ManualLabelLink {
   return { importId: input.importId, revision: input.revision, number: input.number, barcode: input.barcode };
 }
 export interface ManualLabelEntry { key: string; header: LabelArchiveHeader; label: ImportedLabel; title: string }
+export interface ManualOrderStatus {
+  inWorksheet: boolean; done: boolean; dueDay: string | null;
+  completedAt?: number; batchId?: string; documentId?: string;
+}
+export interface ManualWorksheetOrder { barcode: string; matched: boolean; dueDay: string | null }
+export interface StaffManualOrdersApi {
+  lookup(barcodes: string[]): Promise<Record<string, ManualOrderStatus>>;
+  recordWorksheet(sourceId: string, orders: ManualWorksheetOrder[]): Promise<void>;
+}
+export function manualOrderStage(entry: ManualLabelEntry, statuses: Record<string, ManualOrderStatus>): 'todo' | 'done' | 'automatic' | 'unknown' {
+  const code = entry.label.tracking?.barcode;
+  if (!code) return 'todo';
+  const status = statuses[code]; if (!status) return 'unknown';
+  return status.done ? 'done' : status.inWorksheet ? 'automatic' : 'todo';
+}
 export const manualLabelKey = (importId: string, revision: string, number: number) => JSON.stringify([importId, revision, number]);
 export function manualLabelEntries(imports: { header: LabelArchiveHeader; pages: ImportedLabel[] }[]): ManualLabelEntry[] {
   return imports.flatMap(({ header, pages }) => header.state !== 'ready' ? [] : pages.filter(page => !page.excluded && Number.isSafeInteger(page.number)).map(label => ({

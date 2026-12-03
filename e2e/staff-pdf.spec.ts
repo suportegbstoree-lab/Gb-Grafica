@@ -514,7 +514,7 @@ test("template and generation tools are independently hidden", async ({
     page.getByRole("button", { name: "Criar molde", exact: true }),
   ).toBeVisible();
 });
-test("XLSX field mapping normalizes SKU and preserves literal codes", async ({
+test("XLSX field mapping keeps exact base SKU and preserves literal codes", async ({
   page,
   context,
 }) => {
@@ -527,7 +527,7 @@ test("XLSX field mapping normalizes SKU and preserves literal codes", async ({
       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s1" Target="worksheets/sheet1.xml"/></Relationships>',
     ),
     "xl/worksheets/sheet1.xml": strToU8(
-      `<worksheet xmlns="${ns}"><dimension ref="A1:I2"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Nome</t></is></c><c r="B1" t="inlineStr"><is><t>Nº de Pedido da Plataforma</t></is></c><c r="C1" t="inlineStr"><is><t>Modelo do SKU</t></is></c><c r="E1" t="inlineStr"><is><t>Prazo de Envio</t></is></c><c r="F1" t="inlineStr"><is><t>Qtd. do Produto</t></is></c><c r="G1" t="inlineStr"><is><t>Conta da loja</t></is></c><c r="H1" t="inlineStr"><is><t>Plataformas</t></is></c><c r="I1" t="inlineStr"><is><t>Origem*</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Ana</t></is></c><c r="B2" t="inlineStr"><is><t>00123</t></is></c><c r="C2" t="inlineStr"><is><t>CADERNO - Kit de teste - BR</t></is></c><c r="D2" t="inlineStr"><is><t>Fora</t></is></c><c r="F2"><v>2.0</v></c><c r="G2" t="inlineStr"><is><t>Conta 01 - TIK_TOK Shop</t></is></c><c r="H2" t="inlineStr"><is><t>Shopee</t></is></c><c r="I2"><v>0</v></c></row></sheetData></worksheet>`,
+      `<worksheet xmlns="${ns}"><dimension ref="A1:I2"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Nome</t></is></c><c r="B1" t="inlineStr"><is><t>Nº de Pedido da Plataforma</t></is></c><c r="C1" t="inlineStr"><is><t>Modelo do SKU</t></is></c><c r="E1" t="inlineStr"><is><t>Prazo de Envio</t></is></c><c r="F1" t="inlineStr"><is><t>Qtd. do Produto</t></is></c><c r="G1" t="inlineStr"><is><t>Conta da loja</t></is></c><c r="H1" t="inlineStr"><is><t>Plataformas</t></is></c><c r="I1" t="inlineStr"><is><t>Origem*</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Ana</t></is></c><c r="B2" t="inlineStr"><is><t>00123</t></is></c><c r="C2" t="inlineStr"><is><t>Kit de teste</t></is></c><c r="D2" t="inlineStr"><is><t>Fora</t></is></c><c r="F2"><v>2.0</v></c><c r="G2" t="inlineStr"><is><t>Conta 01 - TIK_TOK Shop</t></is></c><c r="H2" t="inlineStr"><is><t>Shopee</t></is></c><c r="I2"><v>0</v></c></row></sheetData></worksheet>`,
     ),
   });
   await page.goto("/__e2e/staff-pdf?resume");
