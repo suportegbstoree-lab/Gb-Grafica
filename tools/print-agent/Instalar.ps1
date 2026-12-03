@@ -6,12 +6,16 @@ New-Item -ItemType Directory -Force -Path $root | Out-Null
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 & icacls.exe $root /inheritance:r /grant:r "${identity}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Não foi possível proteger a pasta do agente.' }
+$trayMutex = $null
+try { $trayMutex = [Threading.Mutex]::OpenExisting(('Local\GBGrafica.PrintAgent.Tray-' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)) }
+catch [Threading.WaitHandleCannotBeOpenedException] { }
+if ($trayMutex) { $trayMutex.Dispose(); throw 'Use Sair no icone do Agente GB na bandeja antes de atualizar. Minimizar ou fechar o diagnostico nao encerra o agente.' }
 # Updating an installed station preserves its token and journal. Never replace a running agent.
 $lockFile = Join-Path $root 'agent.lock'
 if (Test-Path $lockFile) {
   $agentProcessId = 0
   if (![int]::TryParse((Get-Content -Raw $lockFile).Trim(), [ref]$agentProcessId)) { throw 'Trava do agente inválida. Confira a instalação antes de atualizar.' }
-  if (Get-Process -Id $agentProcessId -ErrorAction SilentlyContinue) { throw 'Feche a janela do Agente GB antes de atualizar.' }
+  if (Get-Process -Id $agentProcessId -ErrorAction SilentlyContinue) { throw 'Encerre o Agente GB antes de atualizar: use Sair na bandeja ou Ctrl+C no terminal antigo.' }
 }
 $journalFile = Join-Path $root 'journal.json'
 if (Test-Path $journalFile) {
@@ -99,6 +103,7 @@ if (!$ghostscript) {
 Write-Host ('Ghostscript encontrado: ' + $ghostscript)
 Copy-Item (Join-Path $PSScriptRoot 'agent.mjs') (Join-Path $root 'agent.mjs') -Force
 Copy-Item (Join-Path $PSScriptRoot 'windows-spool.ps1') (Join-Path $root 'windows-spool.ps1') -Force
+Copy-Item (Join-Path $PSScriptRoot 'Bandeja.ps1') (Join-Path $root 'Bandeja.ps1') -Force
 if (!$existingConfig) {
   & $node (Join-Path $root 'agent.mjs') --setup
   if ($LASTEXITCODE -ne 0) { throw 'Pareamento não concluído. Execute Instalar.cmd novamente.' }
@@ -114,17 +119,28 @@ $temporaryConfig = $configFile + '.install-tmp'
 [IO.File]::WriteAllText($temporaryConfig, ($pairedConfig | ConvertTo-Json -Depth 20), (New-Object System.Text.UTF8Encoding($false)))
 Move-Item -LiteralPath $temporaryConfig -Destination $configFile -Force
 $launcher = Join-Path $root 'Iniciar.cmd'
-@('@echo off', ('"%LOCALAPPDATA%\GBGrafica\PrintAgent\' + ($match.File -replace '\.zip$', '') + '\node.exe" "%LOCALAPPDATA%\GBGrafica\PrintAgent\agent.mjs"'), 'pause') | Set-Content -Encoding Default $launcher
-Copy-Item $launcher (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Iniciar Agente GB.cmd') -Force
+$windowsPowerShell = Join-Path $PSHOME 'powershell.exe'
+$trayArguments = '-NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $root 'Bandeja.ps1') + '" -NodePath "' + $node + '"'
+@('@echo off', ('start "" "' + $windowsPowerShell + '" ' + $trayArguments)) | Set-Content -Encoding Default $launcher
+$shell = New-Object -ComObject WScript.Shell
+$desktopShortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Iniciar Agente GB.lnk'))
+$desktopShortcut.TargetPath = $windowsPowerShell
+$desktopShortcut.Arguments = $trayArguments
+$desktopShortcut.WorkingDirectory = $root
+$desktopShortcut.IconLocation = $sumatra
+$desktopShortcut.Save()
+Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Iniciar Agente GB.cmd') -Force -ErrorAction SilentlyContinue
 $answer = Read-Host 'Iniciar o agente ao entrar no Windows? [S/n]'
+$startupShortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'Agente GB.lnk'
 if ($answer -notmatch '^[Nn]') {
-  $shell = New-Object -ComObject WScript.Shell
-  $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'Agente GB.lnk'))
-  $shortcut.TargetPath = $node
-  $shortcut.Arguments = '"' + (Join-Path $root 'agent.mjs') + '"'
+  $shortcut = $shell.CreateShortcut($startupShortcut)
+  $shortcut.TargetPath = $windowsPowerShell
+  $shortcut.Arguments = $trayArguments + ' -StartHidden'
   $shortcut.WorkingDirectory = $root
-  $shortcut.WindowStyle = 7
+  $shortcut.IconLocation = $sumatra
   $shortcut.Save()
+} else {
+  Remove-Item -LiteralPath $startupShortcut -Force -ErrorAction SilentlyContinue
 }
-Write-Host 'Instalado. Iniciando Agente GB; selecione a impressora no site e confira o modo de impressao no terminal.'
-Start-Process -FilePath $launcher -WorkingDirectory $root
+Write-Host 'Instalado. Abrindo o diagnostico do Agente GB. Minimizar leva para a bandeja; Sair encerra apos a tarefa atual.'
+Start-Process -FilePath $windowsPowerShell -ArgumentList $trayArguments -WorkingDirectory $root -WindowStyle Hidden

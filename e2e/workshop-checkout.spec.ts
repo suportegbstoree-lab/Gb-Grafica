@@ -11,6 +11,34 @@ async function start(page: Page, store: string, role = 'admin') {
 async function scan(page: Page, code: string) { await page.getByLabel('Código de rastreio ou número do pedido').fill(code); await page.getByLabel('Código de rastreio ou número do pedido').press('Enter'); }
 const state = async (page: Page, store: string) => (await page.request.post('/__e2e/checkout-api/' + store + '/state')).json();
 
+for (const units of [1, 2]) test(`tentativa liberada com 0/${units} unidades permite confirmar e reenviar após expirar, sem nova importação`, async ({ page }) => {
+  if (units === 1) await page.setViewportSize({ width: 390, height: 844 });
+  const store = randomUUID();
+  const seed = await (await page.request.post('/__e2e/checkout-api/' + store + '/seed', { data: { unconfirmedRetry: true, units } })).json();
+  await start(page, store); await scan(page, seed.barcode);
+  await expect(page.getByRole('button', { name: 'Confirmar unidade 1', exact: true })).toBeDisabled();
+  if (units === 2) await page.getByLabel('Registro da conferência física').fill('Impressora e fila conferidas: nada impresso');
+  const releaseButton = page.getByRole('button', { name: 'Não foi impressa', exact: true });
+  await expect(releaseButton).toBeEnabled();
+  const rect = await releaseButton.boundingBox(); expect(rect).not.toBeNull();
+  expect(rect!.y).toBeGreaterThanOrEqual(0); expect(rect!.y + rect!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  if (units === 1) expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Não foi impressa', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Confirmar unidade 1', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Tentar imprimir novamente', exact: true })).toBeDisabled();
+  await page.reload(); await page.request.post('/__e2e/checkout-api/' + store + '/expire-retry');
+  for (let n = 1; n <= units; n++) {
+    await page.getByRole('button', { name: 'Confirmar unidade ' + n, exact: true }).click();
+    if (n < units) expect((await state(page, store)).jobCount).toBe(1);
+  }
+  await expect(page.getByText('Aguardando o agente de impressão. Não envie outra cópia.')).toBeVisible();
+  expect((await state(page, store)).jobCount).toBe(2);
+  await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: {} });
+  await expect(page.getByRole('button', { name: 'Próximo pedido', exact: true })).toBeVisible();
+  expect((await state(page, store)).orders.filter(order => order.packedDay)).toHaveLength(1);
+});
+
 test('bipar duas unidades abre conferência flutuante, exige duas confirmações e imprime sem nova aba e atualiza outro painel ao vivo', async ({ page, context }) => {
   const store = randomUUID(), seed = await start(page, store), dashboard = await context.newPage();
   await dashboard.goto('/__e2e/checkout?dashboard&store=' + store);

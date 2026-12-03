@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import readline from 'node:readline/promises';
 import { deflateSync } from 'node:zlib';
 const execute = promisify(execFile), MAX_PDF = 50 * 1024 * 1024;
-export const AGENT_VERSION = '2026.12.01.4';
+export const AGENT_VERSION = '2026.12.02.1';
 export const digest = value => createHash('sha256').update(value).digest('hex');
 export function serverOrigin(value, development = false) {
   const url = new URL(value);
@@ -311,14 +311,30 @@ async function setup(directory) {
     console.log('Pareamento concluído. Selecione a estação e a impressora no checkout do site.');
   } finally { input.close(); }
 }
+/** Tray shutdown waits for the current iteration, including its durable print receipt. */
+export function stopControl(input) {
+  let requested = false;
+  const reader = input ? readline.createInterface({ input, terminal: false }) : undefined;
+  reader?.on('line', line => { if (line === 'GB_STOP') requested = true; });
+  reader?.on('close', () => { requested = true; });
+  return { get requested() { return requested; }, request() { requested = true; }, close() { reader?.close(); } };
+}
+export async function runWhileActive(iteration, stop, pause = () => new Promise(resolve => setTimeout(resolve, 1500))) {
+  while (!stop.requested) { await iteration(); if (!stop.requested) await pause(); }
+}
 async function main() {
   if (process.platform !== 'win32') throw new Error('Este agente foi preparado para Windows.');
   console.log('Agente GB ' + AGENT_VERSION);
   const directory = path.join(process.env.LOCALAPPDATA || os.homedir(), 'GBGrafica', 'PrintAgent');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const release = await lock(directory);
+  let timer, stop;
   try {
-    if (process.argv.includes('--setup') || !await readJson(path.join(directory, 'config.json'))) await setup(directory);
+    if (process.argv.includes('--setup')) { await setup(directory); return; }
+    if (!await readJson(path.join(directory, 'config.json'))) {
+      if (process.argv.includes('--background')) throw new Error('Estacao nao pareada. Execute Instalar.cmd antes de iniciar pela bandeja.');
+      await setup(directory);
+    }
     const config = await readJson(path.join(directory, 'config.json')), api = client(config);
     const journal = path.join(directory, 'journal.json'), pdf = path.join(directory, 'label.pdf'), raster = path.join(directory, 'raster');
     const clean = async () => { await rm(pdf, { force: true }); await rm(raster, { force: true, recursive: true }); };
@@ -330,15 +346,16 @@ async function main() {
       finally { busyHeartbeat = false; }
     };
     const engine = await printEngine(config); executable = engine.executable; await heartbeat();
-    const timer = setInterval(() => void heartbeat(), 20000);
+    timer = setInterval(() => void heartbeat(), 20000);
     console.log('Modo de impressão: ' + engine.name);
     console.log('Renderizador: ' + executable);
     console.log('Limpeza P&B: ' + engine.renderer);
     console.log('Impressoras disponiveis: ' + (printerList.join(', ') || 'nenhuma; confira o driver no Windows'));
     console.log('Aguardando tarefa do checkout do site.');
-    console.log('Agente GB conectado. Mantenha esta janela aberta ou minimizada. Ctrl+C para sair.');
-    process.once('SIGINT', () => { clearInterval(timer); void release().finally(() => process.exit(0)); });
-    for (;;) {
+    console.log(process.argv.includes('--background') ? 'Agente GB em execucao. Minimizar ou fechar o diagnostico mantem o icone na bandeja. Use Sair no icone para encerrar.' : 'Agente GB em execucao. Ctrl+C para encerrar apos a tarefa atual.');
+    stop = stopControl(process.argv.includes('--background') ? process.stdin : undefined);
+    process.once('SIGINT', () => { console.log('Encerrando apos a tarefa atual...'); stop.request(); });
+    await runWhileActive(async () => {
       try {
         if (!state || state.phase === 'acked') { state = { claimToken: randomBytes(32).toString('hex'), phase: 'new' }; await atomicJson(journal, state); }
         let prepared;
@@ -373,8 +390,8 @@ async function main() {
           if (!current.blocked && !current.job) { state.phase = 'acked'; await atomicJson(journal, state); await clean(); }
         }
       }
-      await new Promise(resolve => setTimeout(resolve, 1500));
-    }
-  } finally { await release(); }
+    }, stop);
+    console.log('Agente encerrado. Diario preservado.');
+  } finally { clearInterval(timer); stop?.close(); await release(); }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => { console.error(error.message); process.exitCode = 1; });

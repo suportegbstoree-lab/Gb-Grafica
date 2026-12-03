@@ -21,8 +21,22 @@ export function mountE2EWorkshopCheckout(app: express.Express) {
       if (req.path === '/live') { res.setHeader('Content-Type', 'text/event-stream'); res.setHeader('Cache-Control', 'no-store'); res.flushHeaders(); listeners.add(res); publish(); req.on('close', () => listeners.delete(res)); return; }
       res.on('finish', publish);
       if (req.path === '/state') { res.json(snapshot()); return; }
+      if (req.path === '/expire-retry') { f.advance(16 * 60000); void f.service.heartbeat(f.paired.stationId, { printers: ['Térmica USB'] }).then(() => res.json(snapshot())).catch(next); return; }
       if (req.path === '/seed') {
         if (req.body.units === 30) (f.docs.get(`_staffLabelImports/${f.label.importId}/versions/${f.label.revision}/pages/2`)!.label as any).products[0].quantity = 30;
+        if (req.body.unconfirmedRetry) {
+          void (async () => {
+            (f.docs.get(`_staffLabelImports/${f.label.importId}/versions/${f.label.revision}/pages/2`)!.label as any).products[0].quantity = req.body.units || 1;
+            const stationId = f.paired.stationId, claimToken = 'c'.repeat(64);
+            const value = await f.service.scan(checkoutActor, { code: labelOnlyBarcode, stationId, printer: 'Térmica USB', requestId: '10000000-0000-4000-8000-000000000001' });
+            await f.service.password(checkoutActor, { password: 'senha-e2e-retry', expectedVersion: 0 });
+            const grant = await f.service.bypass(checkoutActor, { stationId, password: 'senha-e2e-retry' });
+            const task = await f.service.print(checkoutActor, { id: value.id, requestId: '10000000-0000-4000-8000-000000000002', label: value.labels[0], grantId: grant.id });
+            await f.service.next(stationId, { claimToken }); await f.service.start(stationId, { id: task.jobId, claimToken });
+            await f.service.finish(stationId, { id: task.jobId, claimToken, outcome: 'uncertain' });
+            res.json({ stationId, barcode: labelOnlyBarcode });
+          })().catch(next); return;
+        }
         res.json({ stationId: f.paired.stationId, barcode: checkoutBarcode, labelOnlyBarcode, legacyLabelBarcode }); return; }
       if (req.path === '/mock-agent') {
         void (async () => {

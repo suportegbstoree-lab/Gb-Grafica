@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { zipSync } from 'fflate';
 const root = new URL('../', import.meta.url), files = {};
-for (const name of ['agent.mjs', 'windows-spool.ps1', 'Instalar.ps1', 'Instalar.cmd', 'LEIA-ME.md']) {
+for (const name of ['agent.mjs', 'windows-spool.ps1', 'Bandeja.ps1', 'Instalar.ps1', 'Instalar.cmd', 'LEIA-ME.md']) {
   let text = readFileSync(new URL('tools/print-agent/' + name, root), 'utf8').replace(/\r\n/g, '\n');
   if (/\.(ps1|cmd)$/.test(name)) text = text.replace(/\n/g, '\r\n');
   files[name] = [new Uint8Array(Buffer.from(text)), { mtime: new Date(2000, 0, 1, 12) }];

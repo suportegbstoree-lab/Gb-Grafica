@@ -267,7 +267,9 @@ export function workshopCheckoutService(deps: Dependencies) {
       const [order, locked] = await Promise.all([tx.get(orderRef(value.orderId)), tx.get(lockRef(value.orderId))]);
       currentOrder(order.data(), value);
       if (value.quantityReview?.length) fail('Confira as quantidades da etiqueta antes de confirmar as unidades.', 409);
-      if (value.status !== 'checking' || value.expiresAt <= now() || locked.data()?.sessionId !== value.id) fail('A conferência expirou ou não pode mais ser alterada.', 409);
+      const retrying = value.status === 'failed';
+      if ((!retrying && value.status !== 'checking') || (!retrying && value.expiresAt <= now()) || locked.data()?.sessionId !== value.id || locked.data()?.jobId)
+        fail('A conferência expirou ou não pode mais ser alterada. Bipe o pedido novamente.', 409);
       if (!value.units.some(unit => unit.id === input.unitId)) fail('Esta unidade não pertence ao pedido.');
       if (value.confirmed.includes(input.unitId)) return;
       tx.update(sessionRef(value.id), { confirmed: [...value.confirmed, input.unitId], expiresAt: now() + SESSION_TTL, version: value.version + 1, updatedAt: now() });
@@ -307,7 +309,8 @@ export function workshopCheckoutService(deps: Dependencies) {
       if (order.packedDay && !input.reprint) fail('Pedido já embalado. Confirme uma reimpressão para evitar duplicidade.', 409);
       if (input.reprint && !value.previouslyPacked) fail('Esta conferência não é uma reimpressão.', 409);
       if (!input.reprint && !skipped && value.units.some(unit => !value.confirmed.includes(unit.id))) fail('Confirme cada unidade antes de imprimir. Ainda há itens pendentes.', 409);
-      if (!['checking', 'failed', 'packed'].includes(value.status) || (!input.reprint && value.expiresAt <= now())) fail('A impressão atual ainda está pendente ou a conferência expirou.', 409);
+      if (!['checking', 'failed', 'packed'].includes(value.status) || (!input.reprint && value.status !== 'failed' && value.expiresAt <= now())) fail('A impressão atual ainda está pendente ou a conferência expirou.', 409);
+      if (value.status === 'failed' && locked.data()?.sessionId !== value.id) fail('A conferência foi substituída. Bipe o pedido novamente.', 409);
       if (locked.data()?.jobId || ((locked.data()?.expiresAt ?? 0) > now() && locked.data()?.sessionId !== value.id)) fail('Já existe uma conferência ou impressão pendente para este pedido.', 409);
       const key = queueKey(id);
       tx.create(jobRef(id), { id, stationId: value.stationId, printer: value.printer, sessionId: value.id, ownerId: actor.uid, orderId: value.orderId,

@@ -1,8 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { processTask, digest, printArguments, serverOrigin, windowsPrinters, client, verifyPdf, printFailureSummary, validSpoolReceipt, validSumatraReceipt } from '../../tools/print-agent/agent.mjs';
+import { PassThrough } from 'node:stream';
+import { processTask, digest, printArguments, serverOrigin, windowsPrinters, client, verifyPdf, printFailureSummary, validSpoolReceipt, validSumatraReceipt, stopControl, runWhileActive } from '../../tools/print-agent/agent.mjs';
 const spool = { version: 1, jobId: 123, pages: 1, printer: 'USB \"nome\" & $(não executar)', document: 'GB-' + 'a'.repeat(32), queueStatus: 0 };
 const bytes = Buffer.from('%PDF-1.7 teste'), job = { id: 'a'.repeat(32), printer: 'USB "nome" & $(não executar)', sha256: digest(bytes), bytes: bytes.length, state: 'claimed' };
+
+test('Sair pela bandeja aguarda impressão e recibo em andamento antes de encerrar o loop', async () => {
+  const channel = new PassThrough(), stop = stopControl(channel), f = fixture();
+  let started!: () => void, finish!: () => void, cycles = 0;
+  const printing = new Promise<void>(resolve => { started = resolve; });
+  const release = new Promise<void>(resolve => { finish = resolve; });
+  const loop = runWhileActive(async () => {
+    cycles++;
+    await processTask(f.state, { ...f.deps, print: async () => { f.calls.push('OS print'); started(); await release; return spool; } });
+  }, stop, async () => { throw new Error('Não deve iniciar outro ciclo após Sair'); });
+  await printing; channel.write('GB_STOP\n'); assert.equal(stop.requested, true);
+  assert.equal(f.state.phase, 'submitting'); assert.ok(!f.calls.includes('finish'));
+  finish(); await loop; assert.equal(cycles, 1); assert.equal(f.state.phase, 'acked');
+  assert.equal(f.calls.filter(call => call === 'OS print').length, 1); assert.equal(f.calls.at(-1), 'finish');
+  stop.close(); channel.destroy();
+});
+
+test('canal da bandeja ignora comandos desconhecidos e para com EOF sem matar processo externo', async () => {
+  const channel = new PassThrough(), stop = stopControl(channel);
+  channel.write('qualquer texto\n'); assert.equal(stop.requested, false);
+  channel.end(); await new Promise(resolve => setImmediate(resolve)); assert.equal(stop.requested, true);
+  let called = false; await runWhileActive(async () => { called = true; }, stop); assert.equal(called, false);
+  stop.close();
+});
 function fixture() {
   const calls: string[] = [], journal: any[] = [], state = { claimToken: 'b'.repeat(64), phase: 'new' } as any;
   const deps = {

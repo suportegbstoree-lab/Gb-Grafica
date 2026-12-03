@@ -7,6 +7,41 @@ import { checkoutFixture, checkoutActor as actor, testSpoolReceipt, labelOnlyBar
 import { workshopCheckoutRouter, workshopPrintAgentRouter } from './workshopCheckout';
 const claimToken = 'c'.repeat(64);
 
+test('tentativa liberada sem unidades conferidas pode confirmar e imprimir mesmo após expirar o prazo antigo', async () => {
+  const f = await checkoutFixture(), value = await f.scan(), stationId = f.paired.stationId;
+  await f.service.password(actor, { password: 'segredo-retry-123', expectedVersion: 0 });
+  const grant = await f.service.bypass(actor, { stationId, password: 'segredo-retry-123' });
+  const first = await f.service.print(actor, { id: value.id, requestId: randomUUID(), label: f.label, grantId: grant.id });
+  await f.service.next(stationId, { claimToken }); await f.service.start(stationId, { id: first.jobId, claimToken });
+  await f.service.finish(stationId, { id: first.jobId, claimToken, outcome: 'uncertain' });
+  assert.equal(f.current(value.id).confirmed.length, 0);
+  await assert.rejects(() => f.service.confirm(actor, { id: value.id, unitId: value.units[0].id }), /não pode mais ser alterada/);
+  await f.service.resolve(actor, { id: value.id, printed: false, reason: 'Nada impresso; fila do Windows vazia' });
+  f.advance(16 * 60000); await f.service.heartbeat(stationId, { printers: ['Térmica USB'] });
+  await f.service.confirm(actor, { id: value.id, unitId: value.units[0].id });
+  await assert.rejects(() => f.service.print(actor, { id: value.id, requestId: randomUUID(), label: f.label }), /Confirme cada unidade/);
+  await f.service.confirm(actor, { id: value.id, unitId: value.units[1].id });
+  const retry = await f.service.print(actor, { id: value.id, requestId: randomUUID(), label: f.label });
+  assert.notEqual(retry.jobId, first.jobId);
+  await f.service.next(stationId, { claimToken }); await f.service.start(stationId, { id: retry.jobId, claimToken });
+  await f.service.finish(stationId, { id: retry.jobId, claimToken, outcome: 'accepted', spool: testSpoolReceipt(retry.jobId) });
+  assert.equal(f.current(value.id).status, 'packed'); assert.ok(f.order().packedDay); assert.equal(f.order().shippedDay, null);
+});
+
+test('tentativa falha expirada pode reenviar com unidades já conferidas; conferência substituída não é retomada', async () => {
+  const f = await checkoutFixture(), first = await f.queued(), stationId = f.paired.stationId;
+  await f.service.next(stationId, { claimToken }); await f.service.finish(stationId, { id: first.jobId, claimToken, outcome: 'failed' });
+  f.advance(11 * 60000); await f.service.heartbeat(stationId, { printers: ['Térmica USB'] });
+  const retry = await f.service.print(actor, { id: first.value.id, requestId: randomUUID(), label: f.label });
+  assert.notEqual(retry.jobId, first.jobId);
+  await f.service.next(stationId, { claimToken }); await f.service.finish(stationId, { id: retry.jobId, claimToken, outcome: 'failed' });
+  f.advance(11 * 60000); await f.service.heartbeat(stationId, { printers: ['Térmica USB'] });
+  const replacement = await f.scan(); assert.notEqual(replacement.id, first.value.id);
+  await assert.rejects(() => f.service.confirm(actor, { id: first.value.id, unitId: first.value.units[0].id }), /não pode mais ser alterada/);
+  await assert.rejects(() => f.service.print(actor, { id: first.value.id, requestId: randomUUID(), label: f.label }), /substituída/);
+  assert.equal(f.order().packedDay, null);
+});
+
 test('duas unidades exigem duas confirmações distintas e a etiqueta individual é vinculada à geração imutável do Firebase', async () => {
   const f = await checkoutFixture(), value = await f.scan();
   assert.equal(value.units.length, 2); assert.equal(value.units[0].title, 'Caderneta Azul');
@@ -172,11 +207,11 @@ test('agente completa o protocolo HTTP real e somente o recibo posterior à impr
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
-test('pacote autenticado contém somente os cinco arquivos públicos do agente e corresponde às fontes revisadas', async () => {
+test('pacote autenticado contém somente os seis arquivos públicos do agente e corresponde às fontes revisadas', async () => {
   const { WORKSHOP_PRINT_AGENT_PACKAGE } = await import('./workshopPrintAgentPackage');
   const { unzipSync } = await import('fflate'); const { readFileSync } = await import('node:fs');
   const contents = unzipSync(Buffer.from(WORKSHOP_PRINT_AGENT_PACKAGE, 'base64'));
-  assert.deepEqual(Object.keys(contents).sort(), ['Instalar.cmd', 'Instalar.ps1', 'LEIA-ME.md', 'agent.mjs', 'windows-spool.ps1'].sort());
+  assert.deepEqual(Object.keys(contents).sort(), ['Instalar.cmd', 'Instalar.ps1', 'Bandeja.ps1', 'LEIA-ME.md', 'agent.mjs', 'windows-spool.ps1'].sort());
   for (const [name, data] of Object.entries(contents)) {
     let expected = readFileSync(new URL('../../tools/print-agent/' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     if (/\.(ps1|cmd)$/.test(name)) expected = expected.replace(/\n/g, '\r\n');
