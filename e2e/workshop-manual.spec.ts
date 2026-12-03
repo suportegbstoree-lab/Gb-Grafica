@@ -44,13 +44,16 @@ test('categorias recolhem, filtram, ordenam por quantidade e nome; etiquetas abr
 });
 
 test('etiqueta inicia molde de duas páginas com rastreio, guarda rascunho e envia vários pedidos ao mesmo lote sem duplicação', async ({ page, request }) => {
+  test.setTimeout(90000);
   const scope = await open(page); await edit(page, 'Caderno 2');
+  await expect(page.getByLabel('Código de rastreio no editor livre', { exact: true })).toHaveValue('0001234567890001');
   let files = await project(page), data = JSON.parse(strFromU8(files['project.json']));
   expect(data.pages).toHaveLength(2); expect(data.sources).toHaveLength(1);
   expect(Buffer.from(files[data.sources[0].file])).toEqual(await readFile('src/assets/free-pdf-default.pdf'));
-  for (const sheet of data.pages) { expect(sheet.width).toBe(595.5); expect(sheet.height).toBeCloseTo(842.25, 3); expect(sheet.layers.at(-1).value).toBe('0001234567890001'); }
+  for (const sheet of data.pages) { expect(sheet.width).toBe(595.5); expect(sheet.height).toBeCloseTo(842.25, 3); expect(sheet.layers.at(-1).value).toBe('0001234567890001'); expect(sheet.layers.filter(layer => layer.type === 'barcode')).toHaveLength(1); }
   await page.getByRole('button', { name: 'Adicionar texto', exact: true }).click(); await page.getByLabel('Texto do elemento', { exact: true }).fill('Laura');
   await page.getByRole('button', { name: 'Voltar às categorias', exact: true }).click(); await edit(page, 'Caderno 2');
+  await expect(page.getByLabel('Código de rastreio no editor livre', { exact: true })).toHaveValue('0001234567890001');
   await page.getByRole('button', { name: 'Selecionar elemento Texto 1', exact: true }).click(); await expect(page.getByLabel('Texto do elemento', { exact: true })).toHaveValue('Laura');
   files = await project(page); data = JSON.parse(strFromU8(files['project.json'])); expect(data.pages[0].layers.at(-1).type).toBe('barcode');
   await page.getByTestId('free-pdf-canvas').scrollIntoViewIfNeeded(); await page.screenshot({ path: test.info().outputPath('pedido-manual-desktop.png'), fullPage: true });
@@ -59,6 +62,7 @@ test('etiqueta inicia molde de duas páginas com rastreio, guarda rascunho e env
   await send.click(); await expect(send).toBeEnabled();
   let state = await (await request.get('/__e2e/manual/' + scope + '/inspect')).json(); expect(state.items).toHaveLength(1); expect(state.documents).toHaveLength(1); expect(state.documents[0].label.barcode).toBe('0001234567890001');
   await page.getByRole('button', { name: 'Voltar às categorias', exact: true }).click(); await edit(page, 'Caderno 10');
+  await expect(page.getByLabel('Código de rastreio no editor livre', { exact: true })).toHaveValue('0001234567890000');
   await page.getByRole('button', { name: 'Enviar ao lote de fabricação', exact: true }).click(); await expect(page.getByRole('status').filter({ hasText: /Pedido enviado ao lote/ })).toBeVisible({ timeout: 60000 });
   state = await (await request.get('/__e2e/manual/' + scope + '/inspect')).json(); expect(state.items).toHaveLength(2); expect(new Set(state.items.map(item => item.batchId)).size).toBe(1);
   await page.getByText(/^Lotes anteriores/).click(); await page.locator('summary').filter({ hasText: /^Personalizados ·/ }).click();
@@ -82,6 +86,7 @@ test('etiqueta excluída durante a edição impede envio ao lote e tela de categ
 
 test('novos trabalhos livres começam com o molde fornecido e permitem remover o fundo sem alterar dimensões', async ({ page }) => {
   await page.goto('/__e2e/free-pdf?owner=' + randomUUID()); await expect(page.getByTestId('free-pdf-canvas')).toBeVisible();
+  await expect(page.getByLabel('Código de rastreio no editor livre', { exact: true })).toHaveValue('');
   const files = await project(page), data = JSON.parse(strFromU8(files['project.json'])); expect(data.pages).toHaveLength(2); expect(data.pages.every(page => page.sourceId)).toBe(true);
   await page.getByText('Página e fundo', { exact: true }).click(); await page.getByRole('button', { name: 'Remover base desta página', exact: true }).click();
   const next = JSON.parse(strFromU8((await project(page))['project.json'])); expect(next.pages[0].sourceId).toBeUndefined(); expect(next.pages[1].sourceId).toBeTruthy(); expect(next.pages[0].width).toBe(595.5);

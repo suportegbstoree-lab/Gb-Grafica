@@ -23,7 +23,8 @@ test('cria sem base ou molde, mantém formatação, salva rascunho e exporta PDF
   await page.reload(); await expect(page.getByRole('button', { name: 'Adicionar texto', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Selecionar elemento Texto 1', exact: true }).click();
   await expect(page.getByLabel('Texto do elemento', { exact: true })).toHaveValue('Laura\nCaderneta de Saúde');
-  await page.getByRole('button', { name: 'Duplicar página', exact: true }).click();
+  await page.getByRole('button', { name: 'Opções da página e camadas', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Duplicar página', exact: true }).click();
   const download = page.waitForEvent('download'); await page.getByRole('button', { name: 'Baixar PDF', exact: true }).click();
   const file = await download; const output = test.info().outputPath('editor-livre.pdf'); await file.saveAs(output);
   const pdf = await PDFDocument.load(await readFile(output)); expect(pdf.getPageCount()).toBe(2);
@@ -116,7 +117,9 @@ test('camadas, bloqueio e código de barras mantêm a edição e aceitam colar p
   await page.getByRole('button', { name: 'Adicionar texto', exact: true }).click();
   await page.getByRole('button', { name: 'Bloquear Texto 1', exact: true }).click(); await expect(page.getByLabel('Texto do elemento', { exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Desbloquear Texto 1', exact: true }).click(); await expect(page.getByLabel('Texto do elemento', { exact: true })).toBeEnabled();
-  await page.getByRole('button', { name: 'Atrás', exact: true }).click();
+  await page.getByRole('button', { name: 'Opções da página e camadas', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Mover camada', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Uma camada para trás', exact: true }).click();
   const before = JSON.parse(strFromU8(unzipSync(await projectBytes(page))['project.json'])); expect(before.pages[0].layers[0].type).toBe('text');
   await page.getByText('Código de barras', { exact: true }).click(); await page.getByLabel('Código de rastreio no editor livre', { exact: true }).fill('BR123456789012A'); await page.getByRole('button', { name: 'Adicionar código de barras', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Selecionar elemento Rastreio BR123456789012A', exact: true })).toBeVisible();
