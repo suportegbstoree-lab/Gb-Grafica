@@ -148,3 +148,40 @@ test('designs manuais atualizam entre telas e a apresentação ocupa toda a tela
   await page.getByRole('button', { name: 'Sair da apresentação', exact: true }).click();
   await expect(page.getByRole('table')).toBeVisible(); await otherPanel.close();
 });
+
+
+for (const [day, previous, width] of [['2026-12-04', '2026-12-03', 1920], ['2024-01-01', '2023-12-31', 390]] as const) {
+  test(`enviados ontem muda à meia-noite e acompanha registros em duas telas em ${day}`, async ({ page, context }) => {
+    const store = randomUUID(), base = '/__e2e/production-api/' + store;
+    await page.clock.setFixedTime(new Date(previous + 'T23:59:59.999-03:00'));
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1080 });
+    expect((await page.request.post(base + '/import', { data: { orders: [code, other].map((barcode, index) => ({ barcode, reference: 'Envio ' + index, dueDay: previous, units: ['["modelo",0]'] })) } })).ok()).toBe(true);
+    await page.goto('/__e2e/production?production-store=' + store);
+    await page.getByLabel('Mostrar', { exact: true }).selectOption('all');
+    const row = page.getByRole('row').filter({ hasText: code });
+    await row.getByRole('button', { name: 'Marcar enviado', exact: true }).click(); await confirm(page);
+    await expect(metric(page, 'Pedidos enviados ontem')).toHaveText('0');
+    await page.clock.setFixedTime(new Date(day + 'T00:00:00-03:00'));
+    await expect(metric(page, 'Pedidos enviados ontem')).toHaveText('1');
+    await expect(page.getByRole('article', { name: 'Pedidos enviados ontem', exact: true })).toContainText(previous.split('-').reverse().join('/'));
+    const viewer = await context.newPage(); await viewer.clock.setFixedTime(new Date(day + 'T00:00:00-03:00'));
+    await viewer.goto('/__e2e/production?production-role=view&production-store=' + store);
+    await expect(metric(viewer, 'Pedidos enviados ontem')).toHaveText('1');
+    await page.getByRole('row').filter({ hasText: other }).getByRole('button', { name: 'Marcar enviado', exact: true }).click(); await confirm(page);
+    await expect(metric(viewer, 'Pedidos enviados ontem')).toHaveText('1'); // Today's shipment is not yesterday's.
+    await row.getByRole('button', { name: 'Desfazer registro', exact: true }).click(); await confirm(page);
+    for (const panel of [page, viewer]) await expect(metric(panel, 'Pedidos enviados ontem')).toHaveText('0');
+    await page.getByLabel('Data do registro', { exact: true }).fill(previous);
+    await row.getByRole('button', { name: 'Marcar enviado', exact: true }).click(); await confirm(page);
+    for (const panel of [page, viewer]) await expect(metric(panel, 'Pedidos enviados ontem')).toHaveText('1');
+    if (day === '2024-01-01') {
+      await expect(metric(page, 'Pedidos enviados na semana')).toHaveText('1');
+      await expect(metric(page, 'Pedidos enviados no mês')).toHaveText('1');
+    }
+    await page.getByRole('button', { name: 'Modo apresentação', exact: true }).click();
+    await expect(metric(page, 'Pedidos enviados ontem')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: test.info().outputPath('producao-enviados-ontem.png'), fullPage: true });
+    await viewer.close();
+  });
+}

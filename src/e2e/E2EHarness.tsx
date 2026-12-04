@@ -266,6 +266,8 @@ function StoreFixture({ panelAccess, panelAccessNeedsCheck = false }: { panelAcc
   const { products, config } = React.useContext(FixtureCatalog);
   const [cart, setCart] = React.useState<CartItem[]>([]);
   const [checkoutRedirect, setCheckoutRedirect] = React.useState('');
+  const [fixtureUser, setFixtureUser] = React.useState<FirebaseUser | null>(() => new URLSearchParams(location.search).has('guest') ? null : FIXTURE_USER);
+  const [signInAttempts, setSignInAttempts] = React.useState(0), [signInActivated, setSignInActivated] = React.useState(false);
   const modelBlobs = React.useRef(new Map<string, Blob>());
   const personalizationModelStorage = React.useMemo<PersonalizationModelStorage>(() => ({
     async uploadModel(model, name) {
@@ -282,7 +284,15 @@ function StoreFixture({ panelAccess, panelAccessNeedsCheck = false }: { panelAcc
   return (
     <div data-testid="e2e-store">
       <output hidden data-testid="e2e-cart">{JSON.stringify(cart)}</output>
+      <output hidden data-testid="e2e-signin-attempts">{signInAttempts}</output>
+      <output hidden data-testid="e2e-signin-activated">{String(signInActivated)}</output>
       <Home
+        onSignIn={async () => {
+          setSignInAttempts(count => count + 1); setSignInActivated(navigator.userActivation.isActive);
+          const code = new URLSearchParams(location.search).get('login-error');
+          if (code) throw Object.assign(new Error('Falha simulada do provedor'), { code });
+          setFixtureUser(FIXTURE_USER);
+        }}
         emailApi={fixtureEmailApi}
         customerApi={fixtureCustomerApi}
         products={products}
@@ -293,8 +303,8 @@ function StoreFixture({ panelAccess, panelAccessNeedsCheck = false }: { panelAcc
         setCart={setCart}
         orders={FIXTURE_ORDERS}
         orderModelLoader={fixtureOrderModelLoader}
-        user={FIXTURE_USER}
-        canAccessPanel={panelAccess ?? true}
+        user={fixtureUser}
+        canAccessPanel={Boolean(fixtureUser) && (panelAccess ?? true)}
         panelAccessNeedsCheck={panelAccessNeedsCheck}
         productsReady
         productsError={null}

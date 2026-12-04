@@ -34,7 +34,7 @@ test('prazos inválidos ou conflitantes não são inventados, e rastreios vazios
 test('dia de São Paulo e semana civil preservam a fronteira entre meses e anos', () => {
   assert.equal(productionDay(Date.parse('2026-12-01T02:59:59Z')), '2026-11-30');
   assert.equal(productionDay(Date.parse('2026-12-01T03:00:00Z')), '2026-12-01');
-  assert.deepEqual(productionPeriod('2027-01-01'), { week: '2026-12-28', month: '2027-01-01', start: '2026-12-28' });
+  assert.deepEqual(productionPeriod('2027-01-01'), { week: '2026-12-28', month: '2027-01-01', yesterday: '2026-12-31', start: '2026-12-28' });
 });
 test('um pedido produzido hoje continua atrasado até o envio; pedidos únicos e datas manuais têm recortes próprios', () => {
   const order = (change: Partial<ProductionOrder> = {}) => ({ imported: true, cancelled: false, dueDay: '2026-11-29',
@@ -42,7 +42,34 @@ test('um pedido produzido hoje continua atrasado até o envio; pedidos únicos e
   const data = [order(), order({ dueDay: '2026-11-30', productionComplete: false, producedAt: null }),
     order({ dueDay: '2026-11-30', producedAt: Date.parse('2026-11-29T15:00Z'), packedDay: '2026-11-30', shippedDay: '2026-11-30' }),
     order({ dueDay: null, producedAt: null }), order({ cancelled: true }), order({ imported: false })];
-  assert.deepEqual(productionMetrics(data, '2026-11-30'), { today: 2, designed: 1, printed: 1, pendingDesign: 1, packed: 1, overdue: 1, week: 1, month: 1, missingDates: 1 });
+  assert.deepEqual(productionMetrics(data, '2026-11-30'), { today: 2, designed: 1, printed: 1, pendingDesign: 1, packed: 1, overdue: 1, shippedYesterday: 0, week: 1, month: 1, missingDates: 1 });
   assert.equal(productionMetrics([order({ shippedDay: '2026-11-30' })], '2026-11-30').overdue, 0);
   assert.equal(productionMetrics(data, '2026-12-01').designed, 0);
+});
+
+test('enviados ontem segue o dia civil de São Paulo, contando planilha e etiquetas avulsas sem cancelados', () => {
+  const order = (change: Partial<ProductionOrder> = {}) => ({ imported: true, cancelled: false, producedAt: null,
+    dueDay: null, packedDay: null, shippedDay: '2026-12-03', ...change } as ProductionOrder);
+  const orders = [order(), order({ imported: false, labelCheckout: { manifest: 'etiqueta', items: [{ id: 'item', title: 'Caderno', quantity: 3 }], units: [0, 1, 2].map(id => ({ id: String(id), title: 'Caderno' })), reviewed: true } }),
+    order({ shippedDay: '2026-12-02' }), order({ shippedDay: '2026-12-04' }),
+    order({ shippedDay: null }), order({ cancelled: true }), order({ imported: false })];
+  const before = productionDay(Date.parse('2026-12-03T23:59:59.999-03:00'));
+  const after = productionDay(Date.parse('2026-12-04T00:00:00-03:00'));
+  assert.equal(productionMetrics(orders, before).shippedYesterday, 1);
+  assert.equal(after, '2026-12-04');
+  assert.equal(productionPeriod(after).yesterday, '2026-12-03');
+  assert.equal(productionMetrics(orders, after).shippedYesterday, 2);
+});
+test('a consulta inclui ontem em viradas de mês, semana, ano e fevereiro bissexto', () => {
+  for (const [day, yesterday] of [['2024-01-01', '2023-12-31'], ['2026-06-01', '2026-05-31'],
+    ['2024-03-01', '2024-02-29'], ['2026-03-01', '2026-02-28']]) {
+    const period = productionPeriod(day);
+    assert.equal(period.yesterday, yesterday);
+    assert.ok(period.start <= yesterday, 'O listener deve carregar pedidos enviados ontem, mesmo fechados fora da semana/mês atual');
+    const orders = [{ imported: true, cancelled: false, producedAt: null, dueDay: null, shippedDay: yesterday } as ProductionOrder];
+    const metrics = productionMetrics(orders, day);
+    assert.equal(metrics.shippedYesterday, 1);
+    assert.equal(metrics.month, 0);
+    if (day === '2024-01-01' || day === '2026-06-01') assert.equal(metrics.week, 0);
+  }
 });

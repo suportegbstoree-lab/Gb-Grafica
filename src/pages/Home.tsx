@@ -148,6 +148,7 @@ const FIREBASE_PERSONALIZATION_MODEL_STORAGE: PersonalizationModelStorage = {
 };
 
 interface HomeProps {
+  onSignIn?: () => Promise<unknown>;
   emailApi?: EmailApi;
   customerApi?: CustomerApi;
   products: Anuncio[];
@@ -169,7 +170,7 @@ interface HomeProps {
   orderModelLoader?: typeof loadOrderPersonalizationDocument;
 }
 
-export default function Home({ emailApi, customerApi = defaultCustomerApi,
+export default function Home({ emailApi, customerApi = defaultCustomerApi, onSignIn = loginWithGoogle,
   products,
   config,
   categories,
@@ -233,6 +234,14 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi,
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const mobileAccount = useRef<HTMLDetailsElement>(null);
   const mobileAccountTrigger = useRef<HTMLElement>(null);
+  React.useEffect(() => {
+    const dismissOutside = (event: PointerEvent) => {
+      const account = mobileAccount.current;
+      if (account?.open && event.target instanceof Node && !account.contains(event.target)) account.open = false;
+    };
+    document.addEventListener('pointerdown', dismissOutside, true);
+    return () => document.removeEventListener('pointerdown', dismissOutside, true);
+  }, []);
   const mobileFiltersId = React.useId();
   const navigate = useNavigate();
   const { categoryId, productId } = useParams();
@@ -717,7 +726,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi,
   const handleLogin = async () => {
     setIsLoggingIn(true);
     try {
-      await loginWithGoogle();
+      await onSignIn();
       return true;
     } catch (error: unknown) {
       console.error('Login error:', error);
@@ -935,7 +944,8 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi,
 
         <div className="store-header-actions flex gap-4 items-center lg:justify-self-end">
           <details ref={mobileAccount} className="store-mobile-account md:hidden"
-            onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) closeMobileAccount(); }}
+            // Touch browsers can blur without focusing the tapped link/button. Closing here would swallow its click.
+            onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closeMobileAccount(); }}
             onKeyDown={event => { if (event.key === 'Escape' && mobileAccount.current?.open) { event.stopPropagation(); closeMobileAccount(true); } }}>
             <summary ref={mobileAccountTrigger} className="store-header-action">
               <UserRound size={21} aria-hidden="true" />

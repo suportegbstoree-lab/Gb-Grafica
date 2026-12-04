@@ -38,7 +38,9 @@ export function productionPeriod(day: string) {
   const weekday = new Date(day + 'T12:00:00Z').getUTCDay();
   const week = new Date(Date.parse(day + 'T00:00:00Z') - ((weekday + 6) % 7) * 86400000).toISOString().slice(0, 10);
   const month = day.slice(0, 7) + '-01';
-  return { week, month, start: week < month ? week : month };
+  const yesterday = new Date(Date.parse(day + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+  // Yesterday may fall outside both periods when a month starts on Monday.
+  return { week, month, yesterday, start: [week, month, yesterday].sort()[0] };
 }
 export function validProductionUnit(value: unknown): value is ProductionUnit {
   const row = value as ProductionUnit;
@@ -92,7 +94,7 @@ export function readProductionCsv(
   return { orders: [...orders.values()], units, missingBarcode, missingDeadline };
 }
 export function productionMetrics(orders: ProductionOrder[], day: string) {
-  const { week, month } = productionPeriod(day);
+  const { week, month, yesterday } = productionPeriod(day);
   const tracked = orders.filter(order => (order.imported || order.labelCheckout) && !order.cancelled);
   const active = tracked.filter(order => order.imported);
   const due = active.filter(order => order.dueDay === day);
@@ -102,6 +104,7 @@ export function productionMetrics(orders: ProductionOrder[], day: string) {
     pendingDesign: due.filter(order => !order.productionComplete).length,
     packed: tracked.filter(order => order.packedDay === day).length,
     overdue: active.filter(order => order.dueDay && order.dueDay < day && !order.shippedDay).length,
+    shippedYesterday: tracked.filter(order => order.shippedDay === yesterday).length,
     week: tracked.filter(order => order.shippedDay && order.shippedDay >= week && order.shippedDay <= day).length,
     month: tracked.filter(order => order.shippedDay && order.shippedDay >= month && order.shippedDay <= day).length,
     missingDates: active.filter(order => !order.dueDay && !order.shippedDay).length,

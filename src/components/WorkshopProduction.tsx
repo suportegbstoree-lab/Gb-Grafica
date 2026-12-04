@@ -2,7 +2,7 @@ import { createPortal, flushSync } from 'react-dom';
 import type { ManualDesignMetrics } from '../lib/workshopManualMetrics';
 import React from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
-import { productionDay, productionMetrics, type ProductionOrder, type ProductionSnapshot, type ProductionStage, type WorkshopProductionApi } from '../lib/workshopProduction';
+import { productionDay, productionMetrics, productionPeriod, type ProductionOrder, type ProductionSnapshot, type ProductionStage, type WorkshopProductionApi } from '../lib/workshopProduction';
 import type { LabelCategoryApi } from '../lib/staffLabelImport';
 import { retryStaffPdfRateLimit } from '../services/staffPdfBatchService';
 import { findStaffLabelMatches } from '../services/staffLabelMatches';
@@ -164,8 +164,8 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
       </div>
       {Boolean(manualMetrics?.withoutTracking) && <p className="text-xs text-amber-200">{manualMetrics!.withoutTracking} etiqueta(s) sem rastreio legível não entram nos indicadores manuais.</p>}
     </section>
-    <div className="production-summary grid gap-3 md:grid-cols-3">
-      {([['Pedidos atrasados', metrics.overdue, 'Prazo vencido e envio não registrado'], ['Pedidos enviados na semana', metrics.week, 'Semana atual'], ['Pedidos enviados no mês', metrics.month, 'Mês atual']] as const).map(([label, value, description]) =>
+    <div className="production-summary grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {([['Pedidos atrasados', metrics.overdue, 'Prazo vencido e envio não registrado'], ['Pedidos enviados ontem', metrics.shippedYesterday, dateLabel(productionPeriod(day).yesterday)], ['Pedidos enviados na semana', metrics.week, 'Semana atual'], ['Pedidos enviados no mês', metrics.month, 'Mês atual']] as const).map(([label, value, description]) =>
         <article aria-label={label} key={label} className="flex items-center justify-between gap-4 rounded-xl border border-gray-800 bg-[#151518] p-5">
           <div><h3 className="font-semibold">{label}</h3><p className="mt-1 text-xs text-gray-400">{description}</p></div>
           <strong data-testid="metric-value" className={`text-4xl font-bold tabular-nums ${label === 'Pedidos atrasados' ? 'text-red-300' : 'text-purple-300'}`}>{snapshot ? value.toLocaleString('pt-BR') : '—'}</strong>
