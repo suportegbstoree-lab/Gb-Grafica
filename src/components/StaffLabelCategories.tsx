@@ -1,3 +1,5 @@
+import { ADMIN_ICON_ACTION, ADMIN_DELETE_ACTION } from './AdminActionButton';
+import { Edit2, Trash2, Eye, Printer } from 'lucide-react';
 import StaffLabelBaseLinks from "./StaffLabelBaseLinks";
 import StaffLabelRetentionControls from "./StaffLabelRetentionControls";
 import { staffPdfApi, type StaffPdfApi } from "../services/staffPdfService";
@@ -620,27 +622,23 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                         <>
                           <span>{c.name}</span>
                           <button
-                            className={button}
+                            className={ADMIN_ICON_ACTION}
                             disabled={busy}
                             aria-label={"Editar categoria " + c.name}
                             onClick={() => {
                               setEditing(c);
                               setEditName(c.name);
                             }}
-                          >
-                            Editar
-                          </button>
+                          ><Edit2 size={16} aria-hidden="true" /></button>
                           <button
-                            className={button}
+                            className={ADMIN_DELETE_ACTION}
                             disabled={busy}
                             aria-label={"Excluir categoria " + c.name}
                             onClick={() => {
                               setError("");
                               setRemoval({ kind: "category", category: c });
                             }}
-                          >
-                            Excluir
-                          </button>
+                          ><Trash2 size={16} aria-hidden="true" /></button>
                         </>
                       )}
                     </li>
@@ -705,8 +703,8 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                       <h5 className="font-semibold">{title}</h5>
                       <p className="text-sm text-gray-400">{pages.length} etiqueta(s)</p>
                       <div className="flex flex-wrap gap-2">
-                        <button
-                          className={button}
+                        <button aria-label="Visualizar" title="Visualizar"
+                          className={ADMIN_ICON_ACTION}
                           disabled={busy || header.state !== "ready" || !pages.length}
                           onClick={() =>
                             showPages(
@@ -715,9 +713,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                               kind,
                             )
                           }
-                        >
-                          Visualizar
-                        </button>
+                        ><Eye size={16} aria-hidden="true" /></button>
                         <button
                           className={button}
                           disabled={busy || header.state !== "ready" || !pages.length}
@@ -726,7 +722,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                           Baixar PDF
                         </button>
                         <button
-                          className={button}
+                          className={ADMIN_ICON_ACTION}
                           aria-label={
                             kind === "active" ? "Imprimir PDF completo" : "Imprimir PDF de excluídos"
                           }
@@ -738,9 +734,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                               kind,
                             )
                           }
-                        >
-                          Imprimir
-                        </button>
+                        ><Printer size={16} aria-hidden="true" /></button>
                       </div>
                     </section>
                   );
@@ -813,17 +807,15 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                     <p className="text-xs text-gray-300">
                       Presente em {pages.length} etiqueta(s) deste PDF.
                     </p>
-                    <button
+                    <button aria-label="Excluir" title="Excluir"
                       type="button"
-                      className={button}
+                      className={ADMIN_DELETE_ACTION}
                       disabled={busy}
                       onClick={() => {
                         setError("");
                         setRemoval({ kind: "page", header: header!, numbers: pages });
                       }}
-                    >
-                      Excluir
-                    </button>
+                    ><Trash2 size={16} aria-hidden="true" /></button>
                     {!!directory.categories.length && (
                       <>
                         <label className="grid w-fit max-w-full gap-1 text-sm">
@@ -890,17 +882,15 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                           })
                         }
                       />
-                      <button
+                      <button aria-label="Excluir etiqueta" title="Excluir etiqueta"
                         type="button"
-                        className={button}
+                        className={ADMIN_DELETE_ACTION}
                         disabled={busy}
                         onClick={() => {
                           setError("");
                           setRemoval({ kind: "page", header: header!, numbers: [page.number!] });
                         }}
-                      >
-                        Excluir etiqueta
-                      </button>
+                      ><Trash2 size={16} aria-hidden="true" /></button>
                     </div>
                   ),
               )}
@@ -943,30 +933,24 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                       <b>Página {p.number ?? i + 1}</b>
                       {header?.state === "ready" && (
                         <div className="my-1 flex flex-wrap gap-2">
-                          <button
-                            className={button}
+                          <button aria-label="Visualizar" title="Visualizar"
+                            className={ADMIN_ICON_ACTION}
                             disabled={busy}
                             onClick={() => showPages([p.number!])}
-                          >
-                            Visualizar
-                          </button>
-                          <button
-                            className={button}
+                          ><Eye size={16} aria-hidden="true" /></button>
+                          <button aria-label="Imprimir" title="Imprimir"
+                            className={ADMIN_ICON_ACTION}
                             disabled={busy}
                             onClick={() => showPages([p.number!], true)}
-                          >
-                            Imprimir
-                          </button>
-                          <button
-                            className={button}
+                          ><Printer size={16} aria-hidden="true" /></button>
+                          <button aria-label="Excluir etiqueta" title="Excluir etiqueta"
+                            className={ADMIN_DELETE_ACTION}
                             disabled={busy}
                             onClick={() => {
                               setError("");
                               setRemoval({ kind: "page", header, numbers: [p.number!] });
                             }}
-                          >
-                            Excluir etiqueta
-                          </button>
+                          ><Trash2 size={16} aria-hidden="true" /></button>
                         </div>
                       )}
                       {incompleteLabelReading(p) && <p className="text-amber-200">Identificação pendente</p>}

@@ -614,3 +614,115 @@ label:has(input[type="checkbox"]:enabled) { cursor: pointer; }
     box-shadow: 0 -6px 16px rgb(46 14 34 / .07);
   }
 }
+
+/* Admin row actions share the Bases e moldes pattern. Primary workflow actions keep text. */
+.admin-icon-action {
+  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
+  width: 2rem; height: 2rem; padding: .5rem; border: 0; border-radius: .375rem;
+  background: transparent; color: #6b7280; line-height: 1;
+}
+.admin-icon-action svg { width: 1rem; height: 1rem; flex-shrink: 0; }
+.admin-icon-action:enabled:hover, label.admin-icon-action:hover { color: #ff4d79; }
+.admin-icon-action-danger:enabled:hover { color: #ef4444; }
+.admin-icon-action:disabled, .admin-icon-action:has(input:disabled) { opacity: .35; cursor: not-allowed; }
+@media (pointer: coarse) { .admin-icon-action { width: 2.75rem; height: 2.75rem; } }
+
+/* The editor follows its available width, including the admin sidebar. */
+.free-pdf-editor { container: free-editor / inline-size; }
+.free-pdf-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 1rem; }
+.free-pdf-controls, .free-pdf-stage, .free-pdf-inspector { min-width: 0; }
+.free-pdf-controls { display: grid; gap: 1rem; }
+.free-pdf-controls :is(button:not(.admin-icon-action), input, select) { max-width: 100%; }
+@container free-editor (min-width: 46rem) {
+  .free-pdf-layout { grid-template-columns: 16rem minmax(0, 1fr); }
+  .free-pdf-controls { grid-column: 1; grid-row: 1 / span 2; }
+  .free-pdf-stage { grid-column: 2; grid-row: 1; }
+  .free-pdf-inspector { grid-column: 2; grid-row: 2; }
+}
+@container free-editor (min-width: 72rem) {
+  .free-pdf-layout { grid-template-columns: 17rem minmax(0, 1fr) 18rem; }
+  .free-pdf-inspector { grid-column: 3; grid-row: 1; }
+}
+
+/* Presentation uses the complete viewport; shorter screens can scroll instead of clipping text. */
+.workshop-production-presentation {
+  position: fixed; inset: 0; z-index: 95; width: 100%; height: 100dvh;
+  display: flex; flex-direction: column; gap: clamp(.75rem, 1.6vh, 1.5rem);
+  overflow: auto; padding: clamp(1rem, 2.5vw, 2.5rem); background: #0b0b0d;
+}
+.workshop-production-presentation > * { margin-top: 0; }
+.workshop-production-presentation > header { flex-shrink: 0; }
+.workshop-production-presentation .production-daily { flex: 1.5; }
+.workshop-production-presentation .production-manual { flex: 1; display: flex; flex-direction: column; }
+.workshop-production-presentation .production-manual-cards { flex: 1; }
+.workshop-production-presentation .production-summary { flex: .65; }
+.workshop-production-presentation article { justify-content: center; min-height: 0; }
+.workshop-production-presentation .production-daily strong { margin-block: auto; padding-block: .5rem; font-size: clamp(2.5rem, 6vh, 6rem); }
+.workshop-production-presentation .production-manual strong { font-size: clamp(2rem, 4.5vh, 4.5rem); }
+@media (min-width: 1000px) {
+  .workshop-production-presentation .production-daily { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@media (max-width: 699px), (max-height: 640px) {
+  .workshop-production-presentation .production-daily,
+  .workshop-production-presentation .production-manual,
+  .workshop-production-presentation .production-summary { flex: 0 0 auto; }
+  .workshop-production-presentation article { min-height: 8rem; }
+}
+
+/* Phone workspaces: a visible page and short, reachable tool panels. */
+.mobile-pdf-toolbar {
+  position: fixed; z-index: 45; inset-inline: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: .25rem; border-top: 1px solid #374151; background: #111111f5;
+  padding: .5rem max(.5rem, env(safe-area-inset-right)) max(.5rem, env(safe-area-inset-bottom)) max(.5rem, env(safe-area-inset-left));
+}
+.mobile-pdf-toolbar button { display: flex; min-width: 0; min-height: 3rem; flex-direction: column; align-items: center; justify-content: center; gap: .25rem; border-radius: .5rem; font-size: .6875rem; color: #e5e7eb; }
+.mobile-pdf-toolbar button:disabled { opacity: .35; }
+.mobile-pdf-toolbar button:enabled:hover { background: #ec489922; color: #f9a8d4; }
+.mobile-free-pdf-editor { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
+.mobile-free-pdf-editor .free-pdf-layout { grid-template-columns: minmax(0, 1fr); }
+.mobile-free-pdf-editor .free-pdf-stage { grid-column: auto; grid-row: auto; }
+.mobile-workspace-tabs { display: flex; position: sticky; top: 0; z-index: 20; gap: .375rem; padding-block: .5rem; background: #060606; }
+.mobile-workspace-tabs button { flex: 1; min-width: 0; border: 1px solid #374151; border-radius: .5rem; padding: .625rem; font-size: .875rem; }
+.mobile-workspace-tabs button[aria-selected="true"] { border-color: #f472b6; color: #f9a8d4; background: #ec48991a; }
+.pdf-touch-viewport { touch-action: none; overscroll-behavior: contain; }
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .admin-sidebar { position: sticky; top: 0; z-index: 40; }
+  .admin-sidebar > div:first-child { padding: .5rem .75rem; }
+  .admin-controls :where(button:not([data-admin-backdrop]), select, summary, label:has(input[type="file"])) { min-height: 2.75rem; }
+  .admin-controls :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]):not([type="file"]), select, textarea) { min-height: 2.75rem; min-width: 0; font-size: 1rem; scroll-margin-block: 4rem; }
+  .admin-controls :where(button, label, select, input, textarea) { max-width: 100%; }
+  .admin-controls button:not([data-admin-backdrop]) { min-width: 2.75rem; }
+  .admin-sidebar a { min-height: 2.75rem; display: flex; align-items: center; }
+  .admin-controls textarea { line-height: 1.5; }
+  .staff-pdf-workspace { padding: .75rem; }
+  .staff-pdf-workspace > div:first-child > p { display: none; }
+  .staff-pdf-workspace > div:first-child h3 { font-size: 1rem; }
+  .pdf-interactive-preview .pdf-touch-viewport { height: clamp(18rem, 58svh, 38rem); min-height: 0; }
+  [data-editor-modal] { align-items: stretch; padding: 0; }
+  [data-editor-modal] > section { max-width: none; max-height: 100%; height: 100%; border-radius: 0; }
+  [data-editor-modal] > section > header, [data-editor-modal] > section > footer { padding: .75rem 1rem; flex-shrink: 0; }
+  [data-editor-modal-body] { flex: 1; min-height: 0; padding: 1rem; }
+  [data-editor-modal] > section > footer { padding-bottom: max(.75rem, env(safe-area-inset-bottom)); }
+  [data-editor-modal] > section > footer > p { display: none; }
+  [data-editor-modal] > section > footer > div { width: 100%; justify-content: flex-end; }
+  [data-editor-modal][data-mobile-sheet] { align-items: flex-end; }
+  [data-editor-modal][data-mobile-sheet] > section { height: auto; max-height: min(86dvh, var(--editor-visible-height, 86dvh)); border-radius: 1rem 1rem 0 0; }
+  [data-editor-modal][data-mobile-sheet] [data-editor-modal-body] { flex: 0 1 auto; }
+}
+
+@media (max-height: 500px) and (pointer: coarse) {
+  .pdf-interactive-preview .pdf-touch-viewport { height: max(10rem, calc(100svh - 12rem)); }
+}
+@media (max-width: 639px) {
+  .admin-record-table { display: block; }
+  .admin-record-table thead { display: none; }
+  .admin-record-table tbody { display: grid; gap: .75rem; }
+  .admin-record-table tbody tr { display: grid; border: 1px solid #374151; border-radius: .75rem; padding: .5rem; }
+  .admin-record-table td { display: block; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+  .admin-record-table td[data-label]::before { display: block; margin-bottom: .25rem; content: attr(data-label); font-size: .75rem; color: #9ca3af; }
+  .admin-record-table td button { white-space: normal; }
+}
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .admin-controls label:has(input[type="checkbox"]), .admin-controls label:has(input[type="radio"]) { min-height: 2.75rem; }
+  .admin-controls :is(input[type="checkbox"], input[type="radio"]) { width: 1.25rem; height: 1.25rem; flex-shrink: 0; }
+}

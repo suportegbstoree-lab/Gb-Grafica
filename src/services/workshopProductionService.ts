@@ -1,9 +1,32 @@
-import { collection, onSnapshot, query, where, limit } from 'firebase/firestore';
+import { MANUAL_DESIGN_SIGNAL } from '../lib/workshopManualMetrics';
+import { collection, doc, onSnapshot, query, where, limit } from 'firebase/firestore';
 import { db } from '../firebase';
 import { staffPdfRequest } from './staffPdfRequest';
 import { PRODUCTION_ORDERS, PRODUCTION_EVENTS, productionPeriod, type ProductionOrder, type WorkshopProductionApi } from '../lib/workshopProduction';
 
 export const workshopProductionApi: WorkshopProductionApi = {
+  watchManualDesigns(day, next, error) {
+    let live = true, running = false, dirty = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = async () => {
+      dirty = true;
+      if (running || !live) return;
+      running = true;
+      try {
+        while (live && dirty) {
+          dirty = false;
+          const result = await staffPdfRequest('/production/manual-designs', { day });
+          if (live) next(result.metrics);
+        }
+      } catch { if (live) error(new Error('Não foi possível atualizar os designs manuais. Reconecte o painel para tentar novamente.')); }
+      finally { running = false; }
+    };
+    const schedule = () => { clearTimeout(timer); timer = setTimeout(() => void refresh(), 150); };
+    const stop = onSnapshot(doc(db, PRODUCTION_EVENTS, MANUAL_DESIGN_SIGNAL), { includeMetadataChanges: true }, schedule,
+      () => { if (live) error(new Error('A leitura dos indicadores manuais foi recusada. Confira a conexão e o acesso ao painel.')); });
+    const fallback = setInterval(schedule, 60000);
+    window.addEventListener('online', schedule); window.addEventListener('gb:manual-orders-updated', schedule);
+    return () => { live = false; stop(); clearTimeout(timer); clearInterval(fallback); window.removeEventListener('online', schedule); window.removeEventListener('gb:manual-orders-updated', schedule); };
+  },
   async deadlines(barcodes) {
     let days: Record<string, string | null> = {};
     const codes = [...new Set(barcodes)];

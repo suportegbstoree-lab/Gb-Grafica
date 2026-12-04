@@ -1,3 +1,4 @@
+import { touchManualDesigns } from './workshopManualSignals.js';
 import express from "express";
 import { createHash, randomUUID } from "node:crypto";
 import type { Firestore } from "firebase-admin/firestore";
@@ -242,6 +243,7 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
           return false;
         if (old.get("state") === "ready") return true;
         const count = header.count + 1;
+        if (count === header.total) touchManualDesigns(database(), tx, true);
         if (item.parts) {
           for (let part = 1; part <= item.parts; part++)
             tx.delete(page.collection("parts").doc(String(part)));
@@ -333,6 +335,7 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
         if(doc.get("state")!=="ready" || doc.get("excluded") || !old || old.tracking) return;
         tx.update(a.pages.doc(String(update.number)),{label:{...old,tracking:update.tracking}});
         writeLabelTracking(tx,database(),{id:body.id,revision:body.revision},update.number,update.tracking);
+        touchManualDesigns(database(), tx, true);
       });
     });
   });
@@ -411,6 +414,7 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
         confirmed: fresh.length ? false : header.confirmed,
       };
       if (!fresh.length) return result;
+      touchManualDesigns(database(), tx, true);
       const cancellations = fresh.map(doc => ({
         barcode: doc.get('label')?.tracking?.barcode ?? '',
         key: productionLabelKey({ importId: body.id, revision: body.revision, number: doc.get('number') }),
@@ -477,12 +481,14 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
       if (!parent) return "done";
       const header = a.check(parent);
       if (!page || (header.state === "deleting" && header.count <= 1)) {
+        touchManualDesigns(database(), tx, true);
         tx.update(a.ref, { state: "deleting",removalReason:header.removalReason??"manual" });
         return "all";
       }
       if (header.state !== "ready") throw conflict();
       const old = await tx.get(page);
       if (!old.exists) return "done";
+      touchManualDesigns(database(), tx, true);
       tx.update(page, { state: "deleting" });
       return "single";
     });

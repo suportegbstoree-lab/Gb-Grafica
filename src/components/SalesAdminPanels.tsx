@@ -1,3 +1,5 @@
+import AdminActionButton from './AdminActionButton';
+import { Edit2, Trash2 } from 'lucide-react';
 import React, { useEffect, useState } from "react";
 import { formatMoney } from "../lib/commerce";
 import {
@@ -129,23 +131,13 @@ export function VariationTypesPanel({
           >
             <span className="font-medium">{row.name}</span>
             <div className="flex gap-2">
-              <button
-                type="button"
-                className={secondary}
-                disabled={busy}
-                aria-label={`Editar tipo ${row.name}`}
+              <AdminActionButton icon={Edit2} disabled={busy} label={`Editar tipo ${row.name}`}
                 onClick={() => {
                   setPrevious(row);
                   setName(row.name);
                 }}
-              >
-                Editar
-              </button>
-              <button
-                type="button"
-                className={secondary + " text-red-300"}
-                disabled={busy}
-                aria-label={`Excluir tipo ${row.name}`}
+              />
+              <AdminActionButton icon={Trash2} danger disabled={busy} label={`Excluir tipo ${row.name}`}
                 onClick={() =>
                   confirmDelete(row.name, () =>
                     run(async () => {
@@ -158,9 +150,7 @@ export function VariationTypesPanel({
                     }),
                   )
                 }
-              >
-                Excluir
-              </button>
+              />
             </div>
           </li>
         ))}
@@ -518,11 +508,7 @@ export function CouponsPanel({
               </p>
             </div>
             <div className="flex gap-2">
-              <button
-                type="button"
-                className={secondary}
-                disabled={busy}
-                aria-label={`Editar cupom ${row.code}`}
+              <AdminActionButton icon={Edit2} disabled={busy} label={`Editar cupom ${row.code}`}
                 onClick={() => {
                   setPrevious(row);
                   setDraft({
@@ -531,14 +517,8 @@ export function CouponsPanel({
                     minimumSubtotal: row.minimumSubtotalCents ? (row.minimumSubtotalCents / 100).toFixed(2) : "",
                   });
                 }}
-              >
-                Editar
-              </button>
-              <button
-                type="button"
-                className={secondary + " text-red-300"}
-                disabled={busy}
-                aria-label={`Excluir cupom ${row.code}`}
+              />
+              <AdminActionButton icon={Trash2} danger disabled={busy} label={`Excluir cupom ${row.code}`}
                 onClick={() =>
                   confirmDelete(row.code, () =>
                     run(async () => {
@@ -551,9 +531,7 @@ export function CouponsPanel({
                     }),
                   )
                 }
-              >
-                Excluir
-              </button>
+              />
             </div>
           </li>
         ))}

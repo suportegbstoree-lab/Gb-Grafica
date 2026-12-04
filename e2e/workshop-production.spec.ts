@@ -84,6 +84,9 @@ test('registros manuais podem ser desfeitos e a apresentação mantém os indica
   await page.goto('/__e2e/production?production-store=' + store);
   await expect(metric(page, 'Pedidos atrasados')).toHaveText('1');
   const row = page.getByRole('row').filter({ hasText: code });
+  const selectPage = page.getByRole('checkbox', { name: 'Selecionar pedidos desta página', exact: true });
+  await selectPage.check(); await expect(row.getByRole('checkbox')).toBeChecked();
+  await selectPage.uncheck(); await expect(row.getByRole('checkbox')).not.toBeChecked();
   await row.getByRole('button', { name: 'Marcar enviado', exact: true }).click(); await confirm(page);
   await expect(metric(page, 'Pedidos enviados no mês')).toHaveText('1');
   await page.getByLabel('Mostrar', { exact: true }).selectOption('all');
@@ -121,4 +124,27 @@ test('painel vincula retroativamente etiquetas já enviadas sem reimportar a pla
   await expect(metric(page, 'Pedidos para hoje')).toHaveText('1');
   await expect(metric(page, 'Pedidos embalados')).toHaveText('0');
   await expect(metric(page, 'Pedidos impressos')).toHaveText('0');
+});
+
+test('designs manuais atualizam entre telas e a apresentação ocupa toda a tela', async ({ page, context }) => {
+  const store = randomUUID(), base = '/__e2e/production-api/' + store, otherPanel = await context.newPage();
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto('/__e2e/production?production-store=' + store);
+  await otherPanel.goto('/__e2e/production?production-role=view&production-store=' + store);
+  await expect(metric(page, 'Designs manuais a fazer')).toHaveText('0');
+  const seed = (data: object) => page.request.post(base + '/seed-manual', { data });
+  expect((await seed({ barcode: code, dueDay: yesterday(), number: 1 })).ok()).toBe(true);
+  for (const panel of [page, otherPanel]) { await expect(metric(panel, 'Designs manuais a fazer')).toHaveText('1'); await expect(metric(panel, 'Designs manuais atrasados')).toHaveText('1'); }
+  await seed({ barcode: code, dueDay: yesterday(), number: 2 }); // Same shipping label reimported.
+  await expect(metric(otherPanel, 'Designs manuais a fazer')).toHaveText('1');
+  await seed({ barcode: code, dueDay: yesterday(), done: true, number: 1 });
+  for (const panel of [page, otherPanel]) { await expect(metric(panel, 'Designs manuais a fazer')).toHaveText('0'); await expect(metric(panel, 'Designs manuais feitos hoje')).toHaveText('1'); await expect(metric(panel, 'Designs manuais atrasados')).toHaveText('0'); }
+  await page.getByRole('button', { name: 'Modo apresentação', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Painel de produção', exact: true });
+  const layout = await panel.evaluate(node => { const r = node.getBoundingClientRect(), last = node.querySelector('.production-summary')!.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, bottom: last.bottom, viewport: innerHeight, scroll: node.scrollHeight, client: node.clientHeight }; });
+  expect(layout.x).toBe(0); expect(layout.y).toBe(0); expect(layout.width).toBe(1920); expect(layout.height).toBe(1080);
+  expect(layout.bottom).toBeGreaterThan(1000); expect(layout.scroll).toBeLessThanOrEqual(layout.client + 1);
+  await page.screenshot({ path: test.info().outputPath('producao-apresentacao.png') });
+  await page.getByRole('button', { name: 'Sair da apresentação', exact: true }).click();
+  await expect(page.getByRole('table')).toBeVisible(); await otherPanel.close();
 });

@@ -1,3 +1,4 @@
+export const MANUAL_ORDERS = '_workshopManualOrders';
 import { labelBarcode } from './staffLabelTracking.js';
 import type { LabelArchiveHeader, ImportedLabel, LabelCategoryDirectory } from './staffLabelImport.js';
 import { compareStaffPdfNames } from './staffPdf.js';

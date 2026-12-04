@@ -6,7 +6,8 @@ import { PDFDocument } from 'pdf-lib';
 
 async function open(page: Page, scope = randomUUID()) {
   await page.goto('/__e2e/manual-orders?scope=' + scope);
-  await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
+  if (page.viewportSize()!.width < 768) await page.getByLabel('Área de PDFs').selectOption('manual');
+  else await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
   await expect(page.getByRole('button', { name: /Cadernos com foto.*[12] etiqueta/ })).toBeEnabled();
   return scope;
 }
@@ -17,7 +18,7 @@ async function edit(page: Page, title: string) {
   await expect(preview.locator('canvas')).toBeVisible();
   await preview.getByRole('button', { name: 'Editar pedido', exact: true }).click();
   await expect(page.getByTestId('free-pdf-canvas')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Adicionar texto', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: page.viewportSize()!.width < 768 ? 'Adicionar elemento' : 'Adicionar texto', exact: true })).toBeEnabled();
 }
 async function project(page: Page) {
   const event = page.waitForEvent('download'); await page.getByRole('button', { name: 'Salvar projeto editável', exact: true }).click();
@@ -119,6 +120,7 @@ test('etiqueta excluída durante a edição impede envio ao lote e tela de categ
   await page.screenshot({ path: test.info().outputPath('pedidos-manuais-mobile.png'), fullPage: true });
   await edit(page, 'Caderno 2');
   const response = await request.post('/__e2e/manual/' + scope + '/library/label-categories/archive/exclude', { data: { id: 'a'.repeat(64), revision: 'b'.repeat(32), numbers: [2] } }); expect(response.ok()).toBe(true);
+  await page.getByRole('button', { name: 'Salvar e exportar', exact: true }).click();
   await page.getByRole('button', { name: 'Adicionar à fila principal', exact: true }).click();
   await page.getByRole('button', { name: 'Processar fila', exact: true }).click(); await expect(page.getByRole('alert')).toContainText('A etiqueta foi excluída');
   const state = await (await request.get('/__e2e/manual/' + scope + '/inspect')).json(); expect(state.items).toHaveLength(0);

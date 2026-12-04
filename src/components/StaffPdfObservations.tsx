@@ -1,3 +1,5 @@
+import AdminActionButton from './AdminActionButton';
+import { Eye, Edit2, Trash2 } from 'lucide-react';
 import React from "react";
 import { staffPdfDeadline, staffPdfDaysToDeadline } from "../lib/staffPdfCsv";
 import ConfirmDialog from "./ConfirmDialog";
@@ -76,9 +78,9 @@ export default function StaffPdfObservations({
                   <td className="min-w-36 p-3"><span className="block">{order.deadline || "—"}</span><span className="text-xs font-semibold">{dueLabel(days)}</span></td>
                   <td className="min-w-44 max-w-xs whitespace-pre-wrap break-words p-3">{order.note}</td>
                   <td className="p-3"><div className="flex min-w-44 flex-wrap gap-2">
-                    <button type="button" className={action} disabled={working || disabled} onClick={() => onOpen(order.id, false)}>Visualizar</button>
-                    <button type="button" className={action} disabled={working || disabled} onClick={() => onOpen(order.id, true)}>Editar</button>
-                    <button type="button" className={action} disabled={working || disabled} onClick={() => setRemoving(order)}>Excluir</button>
+                    <AdminActionButton icon={Eye} label="Visualizar" disabled={working || disabled} onClick={() => onOpen(order.id, false)} />
+                    <AdminActionButton icon={Edit2} label="Editar" disabled={working || disabled} onClick={() => onOpen(order.id, true)} />
+                    <AdminActionButton icon={Trash2} danger label="Excluir" disabled={working || disabled} onClick={() => setRemoving(order)} />
                     <button type="button" className="rounded-lg bg-pink-700 px-3 py-1.5 text-sm disabled:opacity-40"
                       disabled={working || disabled} onClick={() => void run(() => onQueue(order.id))}>Enviar à fila de PDF</button>
                   </div></td>

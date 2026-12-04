@@ -1,3 +1,5 @@
+import { useCompactLayout } from '../hooks/useCompactLayout';
+import { ADMIN_ICON_ACTION, ADMIN_DELETE_ACTION } from './AdminActionButton';
 import React from "react";
 import { Edit2, FolderOpen, TextCursorInput, Trash2 } from "lucide-react";
 import EditorModal from "./EditorModal";
@@ -38,8 +40,8 @@ import type { StaffPdfApi, StaffPdfLibrary } from "../services/staffPdfService";
 import { downloadPersonalization } from "../services/personalizationExport";
 const searchKey = (value: string) =>
   value.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase();
-const iconButton = "rounded-md p-2 text-gray-500 transition-colors hover:text-[#ff4d79] disabled:opacity-30";
-const deleteIconButton = "rounded-md p-2 text-gray-500 transition-colors hover:text-red-500 disabled:opacity-30";
+const iconButton = ADMIN_ICON_ACTION;
+const deleteIconButton = ADMIN_DELETE_ACTION;
 const input =
   "mt-1 block w-full min-w-0 rounded-lg border border-gray-700 bg-black p-2";
 export default function StaffPdfLibraryEditor({
@@ -53,6 +55,8 @@ export default function StaffPdfLibraryEditor({
   fonts: PersonalizationFont[];
   reload: () => Promise<void>;
 }) {
+  const compact = useCompactLayout();
+  const [mobileMoldPanel, setMobileMoldPanel] = React.useState<'settings' | 'preview'>('settings');
   const [markerEditor, setMarkerEditor] = React.useState(false);
   const [operationBusy, setBusy] = React.useState(false),
     [error, setError] = React.useState(""),
@@ -151,6 +155,7 @@ export default function StaffPdfLibraryEditor({
     return name;
   }
   const open = (row?: StaffPdfLayoutView, selectedBase?: StaffPdfBase) => {
+    setMobileMoldPanel('settings');
     const linked = selectedBase || (row && baseForPdfLayout(row, data.bases));
     setEditing(
       row
@@ -307,6 +312,26 @@ export default function StaffPdfLibraryEditor({
       </>
     );
   }
+  const saveMoldButton = editing && (<button
+                disabled={busy}
+                className={`${compact ? "flex-1" : "w-full"} rounded-xl bg-pink-500 p-3 font-bold disabled:opacity-40`}
+                onClick={() =>
+                  void run(async () => {
+                    const layout = normalizePdfLayout(editing.layout);
+                    await api.saveLayout(
+                      editing.name,
+                      layout,
+                      editing.revision,
+                      editing.id,
+                    );
+                    await reload();
+                    setEditing(null);
+                    setMessage("Molde salvo.");
+                  })
+                }
+              >
+                Salvar molde
+              </button>);
   return (
     <section className="space-y-6">
       <div className="rounded-2xl border border-gray-800 p-5">
@@ -567,14 +592,17 @@ export default function StaffPdfLibraryEditor({
         <EditorModal
           wide
           title="Editor de molde PDF"
+          footerActions={compact ? saveMoldButton : undefined}
           busy={busy}
           onClose={() => setEditing(null)}
           closeLabel="Fechar editor de molde"
           doneLabel="Voltar"
           footerText="Salvar atualiza o molde dos produtos vinculados. Itens já na fila precisam ser abertos novamente."
         >
+          {compact && error && <p role="alert" className="text-red-300">{error}</p>}
+          {compact && <div role="tablist" aria-label="Editar molde no celular" className="mobile-workspace-tabs"><button type="button" role="tab" aria-selected={mobileMoldPanel === 'settings'} onClick={() => setMobileMoldPanel('settings')}>Ajustes</button><button type="button" role="tab" aria-selected={mobileMoldPanel === 'preview'} onClick={() => setMobileMoldPanel('preview')}>Prévia</button></div>}
           <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-            <div className="min-w-0 space-y-4 lg:max-h-[67vh] lg:overflow-y-auto lg:pr-2">
+            <div hidden={compact && mobileMoldPanel !== "settings"} className="min-w-0 space-y-4 lg:max-h-[67vh] lg:overflow-y-auto lg:pr-2">
               <label className="block">
                 Nome do molde
                 <input
@@ -777,33 +805,14 @@ export default function StaffPdfLibraryEditor({
                   className={input}
                 />
               </label>
-              {error && (
+              {!compact && error && (
                 <p role="alert" className="text-red-300">
                   {error}
                 </p>
               )}
-              <button
-                disabled={busy}
-                className="w-full rounded-xl bg-pink-500 p-3 font-bold disabled:opacity-40"
-                onClick={() =>
-                  void run(async () => {
-                    const layout = normalizePdfLayout(editing.layout);
-                    await api.saveLayout(
-                      editing.name,
-                      layout,
-                      editing.revision,
-                      editing.id,
-                    );
-                    await reload();
-                    setEditing(null);
-                    setMessage("Molde salvo.");
-                  })
-                }
-              >
-                Salvar molde
-              </button>
+              {!compact && saveMoldButton}
             </div>
-            <div className="min-w-0 space-y-3">
+            <div hidden={compact && mobileMoldPanel !== "preview"} className="min-w-0 space-y-3">
               {initialError && (
                 <p role="alert" className="mb-2 text-sm text-red-300">
                   {initialError}

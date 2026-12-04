@@ -19,7 +19,7 @@ test('importação é idempotente por rastreio, consolidados parciais unem unida
   const memory = memoryFirestore();
   await importProductionOrders(memory.db, [row], now);
   await importProductionOrders(memory.db, [row], now);
-  assert.equal(memory.docs.size, 1);
+  assert.equal([...memory.docs.keys()].filter(path => path.startsWith(PRODUCTION_ORDERS + '/')).length, 1);
   assert.equal(memory.docs.get(orderPath)!.version, 1, 'Reimportar os mesmos dados não invalida registros manuais concorrentes');
   await event(memory, 'lote-1', [first], now - 1000);
   assert.equal(memory.docs.get(orderPath)!.productionComplete, false);

@@ -1814,7 +1814,7 @@ test('excluir 200 etiquetas preserva a resposta rápida e cancela os pedidos sem
     const response = await request('/library/label-categories/archive/exclude', 'generator', { id, revision, numbers: orders.map((_, index) => index + 1) });
     assert.equal(response.status, 200);
     assert.equal((await response.json()).excludedCount, 200);
-    assert.equal(maxWrites, 402);
+    assert.equal(maxWrites, 403); // Includes one lightweight manual-metrics invalidation.
     assert.equal(downloads.length, 0);
     assert.equal((await request('/library/production/reconcile', 'generator', {})).status, 200);
     for (const order of orders) assert.equal(docs.get(PRODUCTION_ORDERS + '/' + productionOrderId(order.barcode)).cancelled, true);

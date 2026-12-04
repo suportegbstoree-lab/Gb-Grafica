@@ -1,3 +1,4 @@
+import { ADMIN_ICON_ACTION, ADMIN_DELETE_ACTION } from './AdminActionButton';
 import React from "react";
 import { Download, Eye, Link2, Mail, Printer, Trash2, Unlink } from "lucide-react";
 import StaffPdfWorkspace from './StaffPdfWorkspace';
@@ -14,8 +15,8 @@ import {
   type StaffDocumentView,
 } from "../services/staffDocumentService";
 import { workApi, type WorkApi } from "../services/workService";
-const iconButton = "rounded-md p-2 text-gray-500 hover:text-[#ff4d79] disabled:opacity-40";
-const deleteButton = "rounded-md p-2 text-gray-500 hover:text-red-500 disabled:opacity-40";
+const iconButton = ADMIN_ICON_ACTION;
+const deleteButton = ADMIN_DELETE_ACTION;
 const fileActions = [
   { mode: "view", label: "Visualizar", Icon: Eye },
   { mode: "download", label: "Baixar PDF", Icon: Download },

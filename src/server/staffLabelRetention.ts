@@ -1,3 +1,4 @@
+import { touchManualDesigns } from './workshopManualSignals.js';
 import express from "express";
 import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import type { LabelBucket } from "./staffLabelArchive.js";
@@ -57,6 +58,7 @@ export async function changeLabelLifecycle(db:Firestore,body:any,now=Date.now())
       throw new OperationsError("A semana mudou ou já entrou em limpeza. Atualize a lista.",409);
     const closed=body.closed??(typeof header.closedAt==="number"),protectedFile=body.protected??header.protected??false;
     const closedAt=closed?(header.closedAt??now):undefined;
+    touchManualDesigns(db, tx, true);
     tx.update(ref,{
       closedAt:closedAt??FieldValue.delete(),protected:protectedFile,
       cleanupClosedAt:closed&&!protectedFile?closedAt:FieldValue.delete(),

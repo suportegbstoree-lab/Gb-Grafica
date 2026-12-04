@@ -1,3 +1,4 @@
+import { ADMIN_DELETE_ACTION } from './AdminActionButton';
 import React, { useEffect, useState } from "react";
 import { ImagePlus, Plus, Trash2, X } from "lucide-react";
 import {
@@ -90,7 +91,7 @@ function OptionControls({
         </label>
         <button
           type="button"
-          className="rounded p-2 text-red-300"
+          className={ADMIN_DELETE_ACTION}
           aria-label={`Remover opção ${label}`}
           onClick={onRemove}
         >

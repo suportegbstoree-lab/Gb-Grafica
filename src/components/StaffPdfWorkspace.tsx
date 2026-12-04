@@ -1,3 +1,5 @@
+import { useCompactLayout } from '../hooks/useCompactLayout';
+import { ADMIN_ICON_ACTION, ADMIN_DELETE_ACTION } from './AdminActionButton';
 import { DEFAULT_STAFF_PDF_COMPOUND_MARKER, staffPdfRepeatedBarcodes, normalizeStaffPdfCompoundMarker } from "../lib/staffPdfCompound";
 import React from "react";
 import { isManualQueueItem, isTemplateQueueItem, type StaffPdfQueueItem, type TemplateQueueItem, type ManualQueueItem, type PreparedManualPdf } from '../lib/staffPdfQueue';
@@ -126,6 +128,8 @@ export default function StaffPdfWorkspace({
   storageOwner?: string;
   startInFreeEditor?: boolean;
 }) {
+  const compact = useCompactLayout();
+  const [mobileSection, setMobileSection] = React.useState<'order' | 'preview' | 'queue'>('order');
   const { queue, current: savedQueue, update: setQueue, flush: flushQueue, ready: queueReady, error: queueError } =
     useStaffPdfQueue<QueueItem>(canGenerate ? storageOwner : undefined);
   const batchDraft = useStaffPdfDraft(canGenerate ? storageOwner : undefined, "batchName", "");
@@ -504,7 +508,7 @@ export default function StaffPdfWorkspace({
       return existing ? old.map(item => item.id === existing.id ? { ...next, id: existing.id, job: { ...next.job, marketplace: marketplace ?? existing.job.marketplace } } : item) : [...old, next];
     });
     const index = savedQueue.current.findIndex(item => isManualQueueItem(item) && item.status !== 'ready' && item.job.barcode === barcode);
-    setQueuePage(Math.floor(Math.max(0, index) / QUEUE_PAGE_SIZE)); setManualEditingId(undefined); setTab('edit');
+    setQueuePage(Math.floor(Math.max(0, index) / QUEUE_PAGE_SIZE)); setManualEditingId(undefined); setMobileSection('queue'); setTab('edit');
     setMessage('Pedido manual adicionado à fila principal. Processe a fila para gerar o lote.');
     return 'Pedido adicionado à fila principal.';
   }
@@ -665,6 +669,7 @@ export default function StaffPdfWorkspace({
       items.sort((a, b) => value.items.findIndex(item => item.requestId === a.requestId) - value.items.findIndex(item => item.requestId === b.requestId));
       if (alive.current) {
         await setQueue((old) => [...old, ...items]);
+        setMobileSection("queue");
         setMessage(`${items.length} pedido(s) recuperado(s) do JSON da fila.`);
       }
     } catch (e) {
@@ -675,6 +680,7 @@ export default function StaffPdfWorkspace({
     }
   }
   async function choose(id: string, item?: TemplateQueueItem) {
+    setMobileSection("order");
     const version = ++revision.current;
     setBaseId(id);
     setLoaded(null);
@@ -1140,6 +1146,7 @@ export default function StaffPdfWorkspace({
       setBarcode("");
       setBarcodeOverride(undefined);
       setEditingId(null);
+      setMobileSection("queue");
       setMessage(
         editingId
           ? "Pedido atualizado na fila."
@@ -1291,7 +1298,7 @@ export default function StaffPdfWorkspace({
   }
   const main = lines[0];
   return (
-    <section className="space-y-5 rounded-2xl border border-gray-800 p-4 sm:p-6">
+    <section className="staff-pdf-workspace space-y-5 rounded-2xl border border-gray-800 p-4 sm:p-6">
       <div>
         <h3 className="text-xl font-bold">Oficina de PDFs da equipe</h3>
         <p className="mt-2 text-sm text-gray-400">
@@ -1299,8 +1306,11 @@ export default function StaffPdfWorkspace({
           geração em lote.
         </p>
       </div>
+      {compact && <label className="grid gap-1 text-xs text-gray-400">Área de PDFs<select aria-label="Área de PDFs" className="w-full rounded-lg border border-gray-700 bg-black p-3 text-white" value={tab} disabled={busy} onChange={event => { const value = event.target.value as typeof tab; if (value === 'manual') setManualOpened(true); if (value === 'free') setFreeOpened(true); setTab(value); }}>
+        {canGenerate && <option value="edit">Edição e fila</option>}{canManage && <option value="library">Bases e moldes</option>}{canGenerate && <><option value="csv">Planilha e CSV</option><option value="observations">Pedidos em Observação</option><option value="manual">Pedidos manuais</option><option value="free">Editor livre</option></>}
+      </select></label>}
       <nav
-        aria-label="Ferramentas PDF da equipe"
+        aria-label="Ferramentas PDF da equipe" hidden={compact}
         className="flex flex-wrap gap-2"
       >
         {canGenerate && (
@@ -1413,7 +1423,7 @@ export default function StaffPdfWorkspace({
             manualOrders={api.manualOrders}
             fallback={{ baseId: loaded?.base.id || "", layoutId }}
             onAdd={importOrders}
-            onReviewQueue={() => setTab("edit")}
+            onReviewQueue={() => { setTab("edit"); setMobileSection("queue"); }}
             onReviseRow={reviseCsvRow}
             onMarketplace={updateQueuedMarketplace}
             reviewRequest={csvReview}
@@ -1429,8 +1439,12 @@ export default function StaffPdfWorkspace({
       )}
       {visible && tab === "edit" && canGenerate && (
         <>
+          {compact && <div role="tablist" aria-label="Editor e fila no celular" className="mobile-workspace-tabs">
+            {([['order', 'Pedido'], ['preview', 'Prévia'], ['queue', `Fila · ${queue.length}`]] as const).map(([panel, label]) => <button type="button" role="tab" key={panel} aria-selected={mobileSection === panel} onClick={() => setMobileSection(panel)}>{label}</button>)}
+          </div>}
           <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(17rem,1fr)_minmax(0,2fr)]">
-            <div className="min-w-0 space-y-4 rounded-xl border border-gray-800 p-4 lg:max-h-[75vh] lg:overflow-y-auto">
+            <div hidden={compact && mobileSection === "preview"} className="min-w-0 space-y-4 rounded-xl border border-gray-800 p-4 lg:max-h-[75vh] lg:overflow-y-auto">
+              <div hidden={compact && mobileSection === "queue"} className="space-y-4">
               <h4 className="text-base font-bold">Configuração do pedido</h4>
               <label className="block text-sm">
                 Nome do arquivo final (opcional)
@@ -1619,7 +1633,8 @@ export default function StaffPdfWorkspace({
               >
                 Importar CSV ou XLSX
               </button>
-              <section className="space-y-3 border-t border-gray-800 pt-5">
+              </div>
+              <section hidden={compact && mobileSection !== "queue"} className="space-y-3 border-t border-gray-800 pt-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h4 className="text-lg font-bold">
                     Fila principal · {queue.length}
@@ -1747,7 +1762,7 @@ export default function StaffPdfWorkspace({
                           title="Editar código de barras"
                           disabled={busy || Boolean(item.batchId) || item.status === "ready"}
                           onClick={() => openBarcodeEditor(item)}
-                          className="rounded-md p-2 text-gray-500 hover:text-[#ff4d79] disabled:opacity-40"
+                          className={ADMIN_ICON_ACTION}
                         >
                           <Barcode size={16} aria-hidden="true" />
                         </button>}
@@ -1757,7 +1772,7 @@ export default function StaffPdfWorkspace({
                           title="Editar item da fila"
                           disabled={busy || item.status === "ready" || (isManualQueueItem(item) && Boolean(item.batchId || item.batchPlan))}
                           onClick={() => { if (isManualQueueItem(item)) { setManualEditingId(item.id); setManualOpened(true); setTab("manual"); } else void choose(item.job.baseId, item); }}
-                          className="rounded-md p-2 text-gray-500 hover:text-[#ff4d79] disabled:opacity-40"
+                          className={ADMIN_ICON_ACTION}
                         >
                           <Edit2 size={16} aria-hidden="true" />
                         </button>
@@ -1767,7 +1782,7 @@ export default function StaffPdfWorkspace({
                           title="Excluir da fila"
                           disabled={busy}
                           onClick={() => setRemoveId(item.id)}
-                          className="rounded-md p-2 text-gray-500 hover:text-red-500 disabled:opacity-40"
+                          className={ADMIN_DELETE_ACTION}
                         >
                           <Trash2 size={16} aria-hidden="true" />
                         </button>
@@ -1776,7 +1791,7 @@ export default function StaffPdfWorkspace({
                   ))}
               </section>
             </div>
-            <div className="min-w-0 space-y-3 rounded-xl border border-gray-800 p-3">
+            <div hidden={compact && mobileSection !== "preview"} className="min-w-0 space-y-3 rounded-xl border border-gray-800 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-base font-bold">Prévia do PDF</h4>
                 {loaded && mold && main && lines.length === 1 && (
@@ -1836,6 +1851,7 @@ export default function StaffPdfWorkspace({
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-3 border-t border-gray-800 pt-3">
+            <div className={compact && mobileSection !== "queue" ? "hidden" : "contents"}>
             <button
               type="button"
               disabled={busy || !queue.some((item) => item.status !== "ready")}
@@ -1858,6 +1874,8 @@ export default function StaffPdfWorkspace({
                 }}
               />
             </label>
+            </div>
+            <div className={compact && mobileSection === "queue" ? "hidden" : "contents"}>
             <button
               type="button"
               disabled={
@@ -1886,6 +1904,9 @@ export default function StaffPdfWorkspace({
                 Cancelar revisão
               </button>
             )}
+            {compact && <button type="button" className="rounded-lg border border-gray-700 px-4 py-3" onClick={() => setMobileSection(mobileSection === 'preview' ? 'order' : 'preview')}>{mobileSection === 'preview' ? 'Editar pedido' : 'Ver prévia'}</button>}
+            </div>
+            <div className={compact && mobileSection !== "queue" ? "hidden" : "contents"}>
             {api.batches && (
               <input
                 type="text"
@@ -1933,6 +1954,7 @@ export default function StaffPdfWorkspace({
                   : "Parar após este pedido"}
               </button>
             )}
+            </div>
           </div>
         </>
       )}

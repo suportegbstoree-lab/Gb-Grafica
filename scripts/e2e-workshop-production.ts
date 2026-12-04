@@ -1,3 +1,6 @@
+import { recordManualWorksheet, prepareManualCompletion } from '../src/server/workshopManualOrders.js';
+import { touchManualDesigns } from '../src/server/workshopManualSignals.js';
+import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { createHash } from 'node:crypto';
 import { memoryFirestore } from '../test/helpers/memoryFirestore.js';
@@ -24,7 +27,20 @@ export function mountE2EWorkshopProduction(app: express.Express) {
       res.flushHeaders(); memory.listeners.add(res); publish();
       req.on('close', () => memory.listeners.delete(res)); return;
     }
-    res.on('finish', publish);
+    if (req.path !== '/manual-designs') res.on('finish', publish);
+    if (req.path === '/seed-manual') {
+      if (role !== 'admin') return void res.sendStatus(403);
+      void (async () => {
+        const { barcode, dueDay = null, done = false, automatic = false, number = 1 } = req.body;
+        const importId = 'c'.repeat(64), revision = 'd'.repeat(32);
+        memory.docs.set('_staffLabelImports/' + importId, { state: 'ready', revision });
+        memory.docs.set(`_staffLabelImports/${importId}/versions/${revision}/pages/${number}`, { state: 'ready', label: { tracking: { barcode } } });
+        await memory.db.runTransaction(async tx => { touchManualDesigns(memory.db, tx, true); });
+        await recordManualWorksheet(memory.db, randomUUID(), [{ barcode, matched: automatic, dueDay }], res.locals.user, Date.now());
+        if (done) await memory.db.runTransaction(async tx => { const save = await prepareManualCompletion(memory.db, tx, barcode, { batchId: 'a'.repeat(32), documentId: 'b'.repeat(32), completedAt: new Date().toISOString() }, res.locals.user); save(); });
+        res.json({ ok: true });
+      })().catch(next); return;
+    }
     if (req.path === '/seed-label') {
       if (role !== 'admin') { res.sendStatus(403); return; }
       const importId = 'a'.repeat(64), revision = 'b'.repeat(32), barcode = String(req.body.barcode);

@@ -1,3 +1,5 @@
+import { useCompactLayout } from '../hooks/useCompactLayout';
+import { usePdfTouchGestures } from '../hooks/usePdfTouchGestures';
 import React from "react";
 import {
   staffBarcodeCanvas,
@@ -63,11 +65,13 @@ export default function StaffPdfPreview({
   barcode?: string;
   barcodeSize?: StaffBarcodeSize;
 }) {
+  const compact = useCompactLayout();
   const [page, setPage] = React.useState(1);
   const pageNumber = Math.max(1, Math.min(page, pageCount));
   const orientation = editedStaffPdfPage(pageNumber - 1, pageCount);
   const [zoom, setZoom] = React.useState<number | null>(null);
   const [fit, setFit] = React.useState(0.24);
+  const previewScale = zoom === null ? fit : zoom * 72 / 300;
   const [asset, setAsset] = React.useState<{
     original: Blob;
     page: number;
@@ -274,11 +278,11 @@ export default function StaffPdfPreview({
       }
       const box = boxes.current.get(current.id) ?? current[orientation];
       ctx.strokeStyle = "#ec4899";
-      ctx.lineWidth = Math.max(c.width / 400, 2);
+      ctx.lineWidth = compact ? 1.5 / previewScale : Math.max(c.width / 400, 2);
       ctx.setLineDash([ctx.lineWidth * 3, ctx.lineWidth * 2]);
       ctx.strokeRect(box.x, box.y, box.width, box.height);
       if (onResize) {
-        const size = ctx.lineWidth * 5;
+        const size = compact ? 20 / previewScale : ctx.lineWidth * 5;
         ctx.fillStyle = "#ec4899";
         ctx.fillRect(
           box.x + box.width - size / 2,
@@ -305,7 +309,7 @@ export default function StaffPdfPreview({
     fontIds,
     barcode,
     barcodeSize,
-    barcodeImage,
+    barcodeImage, compact, previewScale,
   ]);
 
   const point = (
@@ -348,6 +352,7 @@ export default function StaffPdfPreview({
     );
   };
   const scale = zoom === null ? fit : (zoom * 72) / 300;
+  const gestures = usePdfTouchGestures(viewport, canvas, scale, next => setZoom(next * 300 / 72), () => { dragging.current = null; }, !onMove);
   const percent =
     zoom === null
       ? Math.round(((fit * 300) / 72) * 100)
@@ -357,7 +362,7 @@ export default function StaffPdfPreview({
   const error = loadError || fontError || drawError || barcodeError;
 
   return (
-    <div className="min-w-0 space-y-2 rounded-xl bg-gray-950 p-2">
+    <div className="pdf-interactive-preview min-w-0 space-y-2 rounded-xl bg-gray-950 p-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <button
@@ -396,7 +401,7 @@ export default function StaffPdfPreview({
             ›
           </button>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           <button
             type="button"
             aria-label="Diminuir zoom"
@@ -450,7 +455,8 @@ export default function StaffPdfPreview({
       )}
       <div
         ref={viewport}
-        className="h-[clamp(16rem,58vh,48rem)] overflow-auto rounded-lg border border-gray-800 bg-[#17191f] p-3"
+        {...gestures}
+        className="pdf-touch-viewport h-[clamp(16rem,58vh,48rem)] overflow-auto rounded-lg border border-gray-800 bg-[#17191f] p-3"
       >
         {!image && !loadError && (
           <p role="status" className="p-4 text-sm">
@@ -473,7 +479,7 @@ export default function StaffPdfPreview({
             if (!p) return;
             const current = lines.find((line) => line.id === selected);
             const box = current && (boxes.current.get(current.id) ?? current[orientation]);
-            const radius = 10 / scale;
+            const radius = (e.pointerType === 'touch' ? 28 : 10) / scale;
             const resize = Boolean(
               onResize &&
                 box &&
@@ -544,7 +550,7 @@ export default function StaffPdfPreview({
           }}
         />
       </div>
-      <p className="text-xs text-gray-400">
+      <p className="text-xs text-gray-400"><span className="mb-1 block md:hidden">Use dois dedos para ampliar e mover a página.</span>
         {orientation && onResize
           ? "Arraste a caixa ou use a alça para redimensionar."
           : orientation && onMove

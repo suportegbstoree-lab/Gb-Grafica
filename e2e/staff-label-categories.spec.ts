@@ -706,7 +706,7 @@ test("XLSX localiza a etiqueta ao importar e mantém o mesmo vínculo nas cópia
   });
   await expect(page.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
   const ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-  const values=[["Pedido","SKU","Número de Rastreio","Qtd. do Produto"],["001","CADERNO - Kit de teste - BR",code,"2"]];
+  const values=[["Pedido","SKU","Número de Rastreio","Qtd. do Produto"],["001","Kit de teste",code,"2"]];
   const sheet=values.map((row,i)=>`<row r="${i+1}">${row.map((value,j)=>`<c r="${String.fromCharCode(65+j)}${i+1}" t="inlineStr"><is><t>${value}</t></is></c>`).join("")}</row>`).join("");
   const bytes=zipSync({
     "xl/workbook.xml":strToU8(`<workbook xmlns="${ns}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Dados" r:id="s1"/></sheets></workbook>`),

@@ -1,3 +1,5 @@
+import { createPortal, flushSync } from 'react-dom';
+import type { ManualDesignMetrics } from '../lib/workshopManualMetrics';
 import React from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { productionDay, productionMetrics, type ProductionOrder, type ProductionSnapshot, type ProductionStage, type WorkshopProductionApi } from '../lib/workshopProduction';
@@ -11,6 +13,7 @@ const dateLabel = (day: string | null) => day ? day.split('-').reverse().join('/
 export default function WorkshopProduction({ api, canManage = false, labelCategories }: { api?: WorkshopProductionApi; canManage?: boolean; labelCategories?: LabelCategoryApi }) {
   const [day, setDay] = React.useState(() => productionDay());
   const [snapshot, setSnapshot] = React.useState<ProductionSnapshot>();
+  const [manualMetrics, setManualMetrics] = React.useState<ManualDesignMetrics>(), [manualError, setManualError] = React.useState('');
   const [error, setError] = React.useState(''), [message, setMessage] = React.useState('');
   const [linkStatus, setLinkStatus] = React.useState('');
   const linkController = React.useRef<AbortController>();
@@ -35,6 +38,17 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
       setError(failure.message || 'Não foi possível acompanhar a produção. Confira a conexão e as permissões.');
     });
   }, [api, day, revision]);
+  React.useEffect(() => {
+    setManualMetrics(undefined); setManualError('');
+    return api?.watchManualDesigns?.(day, value => { setManualMetrics(value); setManualError(''); }, failure => setManualError(failure.message));
+  }, [api, day, revision]);
+  React.useEffect(() => {
+    if (!presentation) return;
+    const overflow = document.body.style.overflow; document.body.style.overflow = 'hidden';
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.fullscreenElement) setPresentation(false); };
+    document.addEventListener('keydown', key);
+    return () => { document.body.style.overflow = overflow; document.removeEventListener('keydown', key); };
+  }, [presentation]);
   React.useEffect(() => {
     const changed = () => { if (!document.fullscreenElement) setPresentation(false); };
     document.addEventListener('fullscreenchange', changed);
@@ -109,11 +123,11 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
   async function togglePresentation() {
     if (presentation) { if (document.fullscreenElement) await document.exitFullscreen(); setPresentation(false); }
     else {
-      setPresentation(true);
+      flushSync(() => setPresentation(true));
       await root.current?.requestFullscreen?.().catch(() => undefined);
     }
   }
-  return <section ref={root} aria-label="Painel de produção" className={`space-y-5 text-white ${presentation ? 'overflow-auto bg-[#0b0b0d] p-6 lg:p-10' : ''}`}>
+  const panel = <section ref={root} aria-label="Painel de produção" className={`space-y-5 text-white ${presentation ? 'workshop-production-presentation admin-controls' : ''}`}>
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="text-sm font-semibold uppercase tracking-widest text-pink-300">Produção dos marketplaces</p>
         <h2 className="mt-1 text-2xl font-bold lg:text-3xl">Painel de produção</h2>
@@ -132,14 +146,25 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
     {error && <div role="alert" className="rounded-xl border border-red-400/40 bg-red-400/5 p-4 text-red-200">{error}<button className={button + ' ml-3'} onClick={() => setRevision(value => value + 1)}>Reconectar painel</button></div>}
     {snapshot?.pending && <p role="status" className="rounded-lg border border-amber-400/40 p-3 text-sm text-amber-200">Há registros de produção com atualização pendente. Recuperando as alterações automaticamente.</p>}
     {metrics.missingDates > 0 && <p className="rounded-lg border border-amber-400/40 p-3 text-sm text-amber-200">{metrics.missingDates} pedido(s) sem prazo válido. Corrija o prazo na planilha e importe novamente. Eles não são classificados como pedidos de hoje ou atrasados.</p>}
-    <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
+    <div className="production-daily grid grid-cols-2 gap-3 xl:grid-cols-5">
       {cards.map(([label, value, description]) => <article key={label} aria-label={label} className={`flex min-h-40 flex-col rounded-xl border border-gray-800 bg-[#151518] p-4 sm:min-h-52 sm:p-5 ${label === 'Pedidos embalados' ? 'col-span-2 sm:col-span-1' : ''}`}>
         <h3 className="min-h-12 text-sm font-semibold text-gray-200 sm:text-base">{label}</h3>
         <strong data-testid="metric-value" className="my-4 text-4xl font-bold tabular-nums tracking-tight text-pink-300 sm:text-5xl lg:text-6xl">{snapshot ? value.toLocaleString('pt-BR') : '—'}</strong>
         <p className="mt-auto border-t border-pink-400/30 pt-3 text-xs leading-relaxed text-gray-400">{description}</p>
       </article>)}
     </div>
-    <div className="grid gap-3 md:grid-cols-3">
+    <section aria-label="Design manual" className="production-manual space-y-3">
+      <h3 className="text-sm font-semibold uppercase tracking-wider text-pink-200">Design manual</h3>
+      {manualError && <p role="alert" className="text-sm text-amber-200">{manualError} <button className={button} onClick={() => setRevision(value => value + 1)}>Reconectar indicadores</button></p>}
+      {!api?.watchManualDesigns && <p className="text-xs text-gray-400">Os indicadores manuais não estão disponíveis nesta sessão.</p>}
+      <div className="production-manual-cards grid gap-3 sm:grid-cols-3">
+        {([['Designs manuais a fazer', manualMetrics?.pending, 'Pedidos de etiquetas ativas, sem correspondência automática'], ['Designs manuais feitos hoje', manualMetrics?.doneToday, 'Concluídos no lote hoje, inclusive atrasados'], ['Designs manuais atrasados', manualMetrics?.overdue, 'A fazer com prazo de postagem vencido']] as const).map(([label, value, description]) => <article aria-label={label} key={label} className="flex flex-col rounded-xl border border-gray-800 bg-[#151518] p-5">
+          <h4 className="text-sm font-semibold text-gray-200">{label}</h4><strong data-testid="metric-value" className={`my-3 text-4xl font-bold tabular-nums ${label.endsWith('atrasados') ? 'text-red-300' : 'text-purple-300'}`}>{value === undefined ? '—' : value.toLocaleString('pt-BR')}</strong><p className="mt-auto text-xs leading-relaxed text-gray-400">{description}</p>
+        </article>)}
+      </div>
+      {Boolean(manualMetrics?.withoutTracking) && <p className="text-xs text-amber-200">{manualMetrics!.withoutTracking} etiqueta(s) sem rastreio legível não entram nos indicadores manuais.</p>}
+    </section>
+    <div className="production-summary grid gap-3 md:grid-cols-3">
       {([['Pedidos atrasados', metrics.overdue, 'Prazo vencido e envio não registrado'], ['Pedidos enviados na semana', metrics.week, 'Semana atual'], ['Pedidos enviados no mês', metrics.month, 'Mês atual']] as const).map(([label, value, description]) =>
         <article aria-label={label} key={label} className="flex items-center justify-between gap-4 rounded-xl border border-gray-800 bg-[#151518] p-5">
           <div><h3 className="font-semibold">{label}</h3><p className="mt-1 text-xs text-gray-400">{description}</p></div>
@@ -157,20 +182,21 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
         {canManage && <label className="grid gap-1 text-sm">Data do registro<input type="date" max={day} value={recordDay} className="rounded-lg border border-gray-700 bg-black p-2" onChange={event => setRecordDay(event.target.value)} /></label>}
       </div>
       {canManage && <div className="mb-4 flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2 text-sm sm:hidden"><input aria-label="Selecionar pedidos desta página" type="checkbox" disabled={busy || !rows.some(row => !row.cancelled)} checked={rows.some(row => !row.cancelled) && rows.filter(row => !row.cancelled).every(row => selected.has(row.id))} onChange={event => rows.filter(row => !row.cancelled).forEach(row => select(row.id, event.target.checked))} />Selecionar esta página</label>
         <span className="mr-2 text-sm text-gray-400">{chosen.length} selecionado(s)</span>
         <button className={button} disabled={busy || !chosen.length || !recordDay || recordDay > day || snapshot?.fromCache} onClick={() => setAction({ rows: chosen, stage: 'packed', day: recordDay })}>Marcar selecionados como embalados</button>
         <button className={button} disabled={busy || !chosen.length || !recordDay || recordDay > day || snapshot?.fromCache} onClick={() => setAction({ rows: chosen, stage: 'shipped', day: recordDay })}>Marcar selecionados como enviados</button>
       </div>}
-      <p className="mb-2 text-xs text-gray-400 md:hidden">Deslize a tabela para ver todas as etapas e ações.</p>
-      <div className="max-w-full overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-gray-400"><tr>
+
+      <div className="max-w-full overflow-x-auto"><table className="admin-record-table w-full text-left text-sm"><thead className="text-gray-400"><tr>
         {canManage && <th className="p-3"><input aria-label="Selecionar pedidos desta página" type="checkbox" disabled={busy || !rows.some(row => !row.cancelled)} checked={rows.some(row => !row.cancelled) && rows.filter(row => !row.cancelled).every(row => selected.has(row.id))} onChange={event => rows.filter(row => !row.cancelled).forEach(row => select(row.id, event.target.checked))} /></th>}
         <th className="p-3">Pedido e rastreio</th><th className="p-3">Prazo</th><th className="p-3">Produção</th><th className="p-3">Embalagem</th><th className="p-3">Envio</th>
       </tr></thead><tbody>{rows.map(order => <tr key={order.id} className="border-t border-gray-800 align-top">
-        {canManage && <td className="p-3"><input type="checkbox" aria-label={'Selecionar ' + order.barcode} disabled={busy || order.cancelled} checked={selected.has(order.id)} onChange={event => select(order.id, event.target.checked)} /></td>}
-        <td className="p-3"><strong className="block">{order.reference}</strong><span className="block font-mono text-xs text-gray-400">{order.barcode}</span><span className="text-xs text-gray-400">{order.marketplace === 'tiktok' ? 'TikTok' : order.marketplace === 'shopee' ? 'Shopee' : 'Origem não informada'} · {order.labels.length ? 'Etiqueta vinculada' : 'Sem etiqueta ativa vinculada'}</span></td>
-        <td className="p-3">{dateLabel(order.dueDay)}{order.cancelled ? <span className="block text-gray-400">Cancelado</span> : order.dueDay && order.dueDay < day && !order.shippedDay && <span className="block text-red-300">Atrasado</span>}</td>
-        <td className="p-3">{!order.imported ? 'Produção personalizada · sem planilha' : order.productionComplete ? 'Design e impressão concluídos' : 'Aguardando consolidado'}<span className="block text-xs text-gray-400">{order.imported ? `${order.required.filter(key => Number.isFinite(order.completed[key])).length}/${order.required.length} itens` : `${order.labelCheckout?.units.length || '—'} unidade(s) na etiqueta`}</span></td>
-        {(['packed', 'shipped'] as const).map(stage => { const value = stage === 'packed' ? order.packedDay : order.shippedDay; return <td key={stage} className="p-3">
+        {canManage && <td className="p-3" data-label="Selecionar"><input type="checkbox" aria-label={'Selecionar ' + order.barcode} disabled={busy || order.cancelled} checked={selected.has(order.id)} onChange={event => select(order.id, event.target.checked)} /></td>}
+        <td className="p-3" data-label="Pedido"><strong className="block">{order.reference}</strong><span className="block font-mono text-xs text-gray-400">{order.barcode}</span><span className="text-xs text-gray-400">{order.marketplace === 'tiktok' ? 'TikTok' : order.marketplace === 'shopee' ? 'Shopee' : 'Origem não informada'} · {order.labels.length ? 'Etiqueta vinculada' : 'Sem etiqueta ativa vinculada'}</span></td>
+        <td className="p-3" data-label="Prazo">{dateLabel(order.dueDay)}{order.cancelled ? <span className="block text-gray-400">Cancelado</span> : order.dueDay && order.dueDay < day && !order.shippedDay && <span className="block text-red-300">Atrasado</span>}</td>
+        <td className="p-3" data-label="Produção">{!order.imported ? 'Produção personalizada · sem planilha' : order.productionComplete ? 'Design e impressão concluídos' : 'Aguardando consolidado'}<span className="block text-xs text-gray-400">{order.imported ? `${order.required.filter(key => Number.isFinite(order.completed[key])).length}/${order.required.length} itens` : `${order.labelCheckout?.units.length || '—'} unidade(s) na etiqueta`}</span></td>
+        {(['packed', 'shipped'] as const).map(stage => { const value = stage === 'packed' ? order.packedDay : order.shippedDay; return <td key={stage} className="p-3" data-label={stage === "packed" ? "Embalagem" : "Envio"}>
           <span className="block">{value ? dateLabel(value) : 'Pendente'}</span>
           {canManage && !order.cancelled && <button className={button + ' mt-2 whitespace-nowrap'} disabled={busy || (!value && (!recordDay || recordDay > day)) || snapshot?.fromCache} onClick={() => setAction({ rows: [order], stage, day: value ? null : recordDay })}>{value ? 'Desfazer registro' : stage === 'packed' ? 'Marcar embalado' : 'Marcar enviado'}</button>}
         </td>; })}
@@ -182,4 +208,5 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
       message={`${action?.day ? 'Registrar' : 'Desfazer'} ${action?.stage === 'packed' ? 'embalagem' : 'envio'} de ${action?.rows.length ?? 0} pedido(s)${action?.day ? ' em ' + dateLabel(action.day) : ''}?`}
       confirmLabel="Confirmar registro" onConfirm={() => void save()} onCancel={() => { if (!busy) setAction(undefined); }} />}
   </section>;
+  return presentation ? createPortal(panel, document.body) : panel;
 }

@@ -1,19 +1,21 @@
+import { touchManualDesigns } from './workshopManualSignals.js';
 import express from 'express';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { OperationsError, validDay } from '../lib/operations.js';
 import { labelBarcode } from '../lib/staffLabelTracking.js';
 import { PRODUCTION_ORDERS } from '../lib/workshopProduction.js';
-import type { ManualOrderStatus, ManualWorksheetOrder } from '../lib/workshopManualOrders.js';
+import { MANUAL_ORDERS, type ManualOrderStatus, type ManualWorksheetOrder } from '../lib/workshopManualOrders.js';
 import { productionOrderId } from './workshopProduction.js';
 import type { WorkActor } from './workRouter.js';
 import { isStaffPdfMarketplace } from '../lib/staffPdfMarketplace.js';
 
-export const MANUAL_ORDERS = '_workshopManualOrders';
+export { MANUAL_ORDERS } from '../lib/workshopManualOrders.js';
 export const manualOrderRef = (db: Firestore, code: string) => db.collection(MANUAL_ORDERS).doc(productionOrderId(code));
 export async function prepareManualCompletion(db: Firestore, tx: Transaction, barcode: string, item: { batchId: string; documentId: string; completedAt: string }, actor: WorkActor) {
   const ref = manualOrderRef(db, barcode), old = (await tx.get(ref)).data();
   return () => {
     if (old?.barcode === barcode && Number.isFinite(old.completedAt)) return;
+    touchManualDesigns(db, tx);
     tx.set(ref, { barcode, completedAt: Date.parse(item.completedAt), completedBy: actor.uid, batchId: item.batchId, documentId: item.documentId }, { merge: true });
   };
 }
@@ -40,11 +42,14 @@ export async function recordManualWorksheet(db: Firestore, sourceId: unknown, in
     throw new OperationsError('Correspondência da planilha inválida.');
   await db.runTransaction(async tx => {
     const refs = orders.map(order => manualOrderRef(db, order.barcode)), saved = await Promise.all(refs.map(ref => tx.get(ref)));
+    let changed = false;
     orders.forEach((order, index) => {
       const old = saved[index].data();
       if (old?.barcode === order.barcode && old.worksheetSource === sourceId && old.worksheetMatch === order.matched && old.dueDay === order.dueDay && (old.marketplace ?? undefined) === order.marketplace) return;
+      changed = true;
       tx.set(refs[index], { barcode: order.barcode, worksheetSource: sourceId, worksheetMatch: order.matched, dueDay: order.dueDay, marketplace: order.marketplace ?? null, worksheetUpdatedAt: now, worksheetUpdatedBy: actor.uid }, { merge: true });
     });
+    if (changed) touchManualDesigns(db, tx);
   });
 }
 export function workshopManualOrdersRouter(database: () => Firestore, now = () => Date.now()) {

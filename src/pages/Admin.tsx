@@ -1,3 +1,4 @@
+import { ADMIN_ICON_ACTION, ADMIN_DELETE_ACTION } from '../components/AdminActionButton';
 import { CouponsPanel, VariationTypesPanel } from '../components/SalesAdminPanels';
 import { parseShippingProfile, shippingOptionLabel } from '../lib/shipping';
 import { salesAdminApi, type SalesAdminApi } from '../services/salesService';
@@ -232,6 +233,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
   orderModelLoader = loadOrderPersonalizationDocument,
   onLogout = logout,
 }: AdminProps) {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [modelSource, setModelSource] = useState<{ orderId: string; itemId: string } | null>(null);
   const [modelDocument, setModelDocument] = useState<PersonalizationDocument | null>(null);
   const modelRequest = React.useRef(0);
@@ -1335,22 +1337,25 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
         Ir para o conteúdo
       </a>
       {/* Sidebar Admin */}
-      <aside className="w-full lg:w-64 bg-[#111111] border-b lg:border-b-0 lg:border-r border-gray-800 flex flex-col shrink-0 lg:min-h-0 lg:overflow-y-auto">
+      <aside className="admin-sidebar w-full lg:w-64 bg-[#111111] border-b lg:border-b-0 lg:border-r border-gray-800 flex flex-col shrink-0 lg:min-h-0 lg:overflow-y-auto">
         <div className="p-4 sm:p-6 lg:p-8">
-          <div className="text-xl font-black tracking-tighter text-white mb-4 lg:mb-8">
-            GB <span className="text-[#ff4d79]">ADMIN</span>
+          <div className="flex items-center justify-between gap-3 text-xl font-black tracking-tighter text-white lg:mb-8">
+            <span>GB <span className="text-[#ff4d79]">ADMIN</span></span>
+            <button type="button" className="flex min-h-11 items-center gap-2 rounded-lg border border-gray-700 px-3 text-sm font-semibold lg:hidden" aria-expanded={mobileMenuOpen} aria-controls="admin-navigation-content" onClick={() => setMobileMenuOpen(open => !open)}>{mobileMenuOpen ? 'Fechar menu' : 'Abrir menu'}<ChevronDown size={16} aria-hidden="true" /></button>
           </div>
+          <div id="admin-navigation-content" className={mobileMenuOpen ? 'mt-4 lg:mt-0' : 'hidden lg:block'}>
 
           <Link to="/?preview=customer" className="mb-4 block rounded-lg border border-gray-700 px-4 py-3 text-sm">Visualizar como cliente</Link>
           <AdminNavigation allowed={allowedSections} active={activeTab} roles={staffRoles}
-            layout={menuLayout} onSelect={requestTabChange} />
+            layout={menuLayout} onSelect={(section, roles) => { requestTabChange(section, roles); setMobileMenuOpen(false); }} />
           <button type="button" onClick={toggleMenuLayout}
             className="mt-3 rounded-md px-3 py-2 text-xs text-gray-400 hover:bg-gray-800 hover:text-white">
             {menuLayout === 'organized' ? 'Voltar ao menu clássico' : 'Usar menu organizado'}
           </button>
+          </div>
         </div>
 
-        <div className="mt-auto flex flex-wrap gap-4 px-4 pb-4 sm:px-6 sm:pb-6 lg:flex-col lg:p-8">
+        <div className={`${mobileMenuOpen ? "flex" : "hidden lg:flex"} mt-auto flex-wrap gap-4 px-4 pb-4 sm:px-6 sm:pb-6 lg:flex-col lg:p-8`}>
           <Link to="/" onClick={handleStoreLink} className="flex items-center gap-2 text-xs text-gray-500 hover:text-white transition-colors">
             <ArrowLeft size={14} /> Voltar para a Loja
           </Link>
@@ -1361,7 +1366,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
       </aside>
 
       {/* Main Content Admin */}
-      <main id="admin-main" className="min-w-0 flex-grow p-4 sm:p-6 lg:p-12 overflow-y-visible lg:min-h-0 lg:overflow-y-auto relative">
+      <main id="admin-main" tabIndex={-1} className="min-w-0 flex-grow p-4 sm:p-6 lg:p-12 overflow-y-visible lg:min-h-0 lg:overflow-y-auto relative">
         <AnimatePresence>
           {successMessage && (
             <motion.div
@@ -1476,12 +1481,12 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                   {can('products.manage') && <button type="button" disabled={Boolean(savingHighlight)} aria-pressed={p.destaque === true} onClick={() => void toggleHighlight(p)} className="flex w-full items-center justify-center gap-2 border-b border-gray-800 px-4 py-3 text-xs font-bold text-pink-400 hover:bg-pink-500/10 disabled:opacity-40"><Sparkles size={14} />{p.destaque ? 'Remover de destaque' : 'Adicionar a destaque'}</button>}
                   <div className="aspect-video bg-gray-900 relative">
                     <img src={p.imagem} alt={p.nome} className="w-full h-full object-cover" loading="lazy" decoding="async" referrerPolicy="no-referrer" />
-                    <div className="absolute inset-0 bg-black/60 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity flex items-center justify-center gap-4">
-                      <button type="button" onClick={() => openProductEditor(p)} aria-label={`Editar ${p.nome}`} className="p-3 bg-white text-black rounded-full hover:scale-110 transition-transform">
-                        <Edit2 size={18} />
+                    <div className="absolute bottom-2 right-2 flex items-center gap-1 rounded-lg border border-gray-800 bg-black/90 p-1">
+                      <button type="button" onClick={() => openProductEditor(p)} aria-label={`Editar ${p.nome}`} className={ADMIN_ICON_ACTION}>
+                        <Edit2 size={16} />
                       </button>
-                      {can('products.manage') && <button type="button" onClick={() => handleDeleteProduct(p.id)} aria-label={`Excluir ${p.nome}`} className="p-3 bg-red-500 text-white rounded-full hover:scale-110 transition-transform">
-                        <Trash2 size={18} />
+                      {can('products.manage') && <button type="button" onClick={() => handleDeleteProduct(p.id)} aria-label={`Excluir ${p.nome}`} className={ADMIN_DELETE_ACTION}>
+                        <Trash2 size={16} />
                       </button>}
                     </div>
                   </div>
@@ -1570,10 +1575,10 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                     <span className="font-bold text-sm uppercase tracking-wider">{cat.nome}</span>
                   </div>
                   <div className="flex items-center gap-1">
-                    <button type="button" onClick={() => void moveCategory(cat.id, -1)} disabled={index === 0 || isSaving} aria-label={`Mover ${cat.nome} para cima`} className="p-2 text-gray-500 hover:text-white disabled:opacity-20"><ArrowUp size={16} /></button>
-                    <button type="button" onClick={() => void moveCategory(cat.id, 1)} disabled={index === categories.length - 1 || isSaving} aria-label={`Mover ${cat.nome} para baixo`} className="p-2 text-gray-500 hover:text-white disabled:opacity-20"><ArrowDown size={16} /></button>
-                    <button type="button" onClick={() => startCategoryEdit(cat)} aria-label={`Editar ${cat.nome}`} className="p-2 text-gray-500 hover:text-[#ff4d79]"><Edit2 size={16} /></button>
-                    <button type="button" onClick={() => handleDeleteCategory(cat.id)} aria-label={`Excluir ${cat.nome}`} className="p-2 text-gray-500 hover:text-red-500 transition-colors"><Trash2 size={16} /></button>
+                    <button type="button" onClick={() => void moveCategory(cat.id, -1)} disabled={index === 0 || isSaving} aria-label={`Mover ${cat.nome} para cima`} className={ADMIN_ICON_ACTION}><ArrowUp size={16} /></button>
+                    <button type="button" onClick={() => void moveCategory(cat.id, 1)} disabled={index === categories.length - 1 || isSaving} aria-label={`Mover ${cat.nome} para baixo`} className={ADMIN_ICON_ACTION}><ArrowDown size={16} /></button>
+                    <button type="button" onClick={() => startCategoryEdit(cat)} aria-label={`Editar ${cat.nome}`} className={ADMIN_ICON_ACTION}><Edit2 size={16} /></button>
+                    <button type="button" onClick={() => handleDeleteCategory(cat.id)} aria-label={`Excluir ${cat.nome}`} className={ADMIN_DELETE_ACTION}><Trash2 size={16} /></button>
                   </div>
                 </div>
               ))}
@@ -1819,12 +1824,12 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                     ) : (
                       <div className="flex h-full items-center justify-center bg-black text-gray-700"><Image size={36} /></div>
                     )}
-                    <div className="absolute inset-0 bg-black/60 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity flex items-center justify-center gap-4">
-                      <button type="button" onClick={() => openPromotionEditor(promo)} aria-label={`Editar ${promo.titulo}`} className="p-3 bg-white text-black rounded-full hover:scale-110 transition-transform">
-                        <Edit2 size={18} />
+                    <div className="absolute bottom-2 right-2 flex items-center gap-1 rounded-lg border border-gray-800 bg-black/90 p-1">
+                      <button type="button" onClick={() => openPromotionEditor(promo)} aria-label={`Editar ${promo.titulo}`} className={ADMIN_ICON_ACTION}>
+                        <Edit2 size={16} />
                       </button>
-                      <button type="button" onClick={() => handleDeletePromotion(promo.id)} aria-label={`Excluir ${promo.titulo}`} className="p-3 bg-red-500 text-white rounded-full hover:scale-110 transition-transform">
-                        <Trash2 size={18} />
+                      <button type="button" onClick={() => handleDeletePromotion(promo.id)} aria-label={`Excluir ${promo.titulo}`} className={ADMIN_DELETE_ACTION}>
+                        <Trash2 size={16} />
                       </button>
                     </div>
                     {!promotionActiveAt(promo) && (

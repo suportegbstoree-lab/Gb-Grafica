@@ -1,3 +1,5 @@
+import { ADMIN_ICON_ACTION, ADMIN_DELETE_ACTION } from './AdminActionButton';
+import { Edit2, Trash2 } from 'lucide-react';
 import EditorModal from './EditorModal';
 import React from 'react';
 import type { Anuncio, Category } from '../types';
@@ -80,18 +82,18 @@ export default function BundleManagement({
             <h3 className="font-bold">{p.nome}</h3>
             <p className="text-sm text-gray-400">{p.pacote!.components.length} componentes</p>
             <button
-              className="mr-4 text-sm font-bold text-pink-400"
+              aria-label={`Editar ${p.nome}`} title={`Editar ${p.nome}`} className={ADMIN_ICON_ACTION}
               onClick={() => {
                 setDraft(structuredClone(p));
                 setError('');
                 setMessage('');
               }}
             >
-              Editar {p.nome}
+              <Edit2 size={16} aria-hidden="true" />
             </button>
             <button
               disabled={busy}
-              className="text-sm text-red-400"
+              aria-label="Excluir pacote" title="Excluir pacote" className={ADMIN_DELETE_ACTION}
               onClick={() => {
                 if (!window.confirm(`Excluir o pacote “${p.nome}”? Os pedidos anteriores serão preservados.`)) return;
                 setBusy(true);
@@ -102,7 +104,7 @@ export default function BundleManagement({
                   .finally(() => setBusy(false));
               }}
             >
-              Excluir pacote
+              <Trash2 size={16} aria-hidden="true" />
             </button>
           </article>
         ))}
@@ -282,7 +284,7 @@ export default function BundleManagement({
                     </label>
                     <button
                       type="button"
-                      className="text-sm text-red-400"
+                      aria-label="Excluir pacote" title="Excluir pacote" className={ADMIN_DELETE_ACTION}
                       onClick={() => changeBundle({ components: bundle.components.filter((_, i) => i !== index) })}
                     >
                       Remover componente

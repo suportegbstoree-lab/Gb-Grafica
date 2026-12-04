@@ -1,3 +1,4 @@
+import type { ManualDesignMetrics } from './workshopManualMetrics.js';
 import type { LabelCheckout } from './workshopCheckout.js';
 import { labelBarcode, type LabelReference } from './staffLabelTracking.js';
 import { staffPdfDeadline } from './staffPdfCsv.js';
@@ -23,6 +24,7 @@ export interface ProductionOrder {
 export type ProductionStage = 'packed' | 'shipped';
 export interface ProductionSnapshot { orders: ProductionOrder[]; pending: boolean; fromCache: boolean }
 export interface WorkshopProductionApi {
+  watchManualDesigns?(day: string, next: (metrics: ManualDesignMetrics) => void, error: (error: Error) => void): () => void;
   deadlines?(barcodes: string[]): Promise<Record<string, string | null>>;
   importOrders(orders: ProductionImportOrder[]): Promise<void>;
   reconcile(): Promise<void>;

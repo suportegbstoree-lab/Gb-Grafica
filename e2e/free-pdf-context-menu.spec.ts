@@ -5,9 +5,12 @@ import { unzipSync, strFromU8 } from 'fflate';
 
 async function open(page: Page) {
   await page.goto('/__e2e/free-pdf?owner=' + randomUUID());
+  const mobile = page.viewportSize()!.width < 768;
+  if (mobile) await page.getByRole('button', { name: 'Configurar página e trabalho', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Novo em branco', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Novo em branco', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
+  if (mobile) await page.getByRole('button', { name: 'Voltar à página', exact: true }).click();
   await expect(page.getByTestId('free-pdf-canvas')).toBeVisible();
 }
 async function options(page: Page) {
@@ -94,6 +97,7 @@ test('menu cabe no celular, aceita teclado e preserva o menu nativo dos campos d
   expect(rect.x).toBeGreaterThanOrEqual(8); expect(rect.y).toBeGreaterThanOrEqual(8); expect(rect.x + rect.width).toBeLessThanOrEqual(382); expect(rect.y + rect.height).toBeLessThanOrEqual(836);
   await page.screenshot({ path: test.info().outputPath('menu-editor-mobile.png') });
   await page.getByRole('heading', { name: 'Editor livre', exact: true }).click(); await expect(menu).toHaveCount(0);
+  await page.getByRole('button', { name: 'Configurar página e trabalho', exact: true }).click();
   const prevented = await page.getByLabel('Nome do trabalho', { exact: true }).evaluate(node => { const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }); node.dispatchEvent(event); return event.defaultPrevented; });
   expect(prevented).toBe(false); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

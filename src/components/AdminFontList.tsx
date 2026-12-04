@@ -1,3 +1,4 @@
+import { ADMIN_DELETE_ACTION } from './AdminActionButton';
 import React from "react";
 import { Trash2 } from "lucide-react";
 import FontSample from "./FontSample";
@@ -101,7 +102,7 @@ export default function AdminFontList({
               type="button"
               onClick={() => onRemove(index)}
               aria-label={`Remover fonte ${font.nome}`}
-              className="p-2 text-gray-500 hover:text-red-500"
+              className={ADMIN_DELETE_ACTION}
             >
               <Trash2 size={17} />
             </button>

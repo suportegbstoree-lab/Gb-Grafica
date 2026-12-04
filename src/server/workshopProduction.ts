@@ -1,3 +1,5 @@
+import { touchManualDesigns } from './workshopManualSignals.js';
+import { readManualDesignMetrics } from './workshopManualMetrics.js';
 import express from 'express';
 import { createHash } from 'node:crypto';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
@@ -43,6 +45,7 @@ export async function importProductionOrders(db: Firestore, input: unknown, now 
   await db.runTransaction(async tx => {
     const refs = orders.map(order => db.collection(PRODUCTION_ORDERS).doc(productionOrderId(order.barcode)));
     const saved = await Promise.all(refs.map(ref => tx.get(ref)));
+    let changed = false;
     orders.forEach((input, index) => {
       const old = saved[index].data() as Omit<ProductionOrder, 'id'> | undefined;
       const unitTitles = { ...(old?.unitTitles ?? {}) };
@@ -61,8 +64,10 @@ export async function importProductionOrders(db: Firestore, input: unknown, now 
         old.marketplace === order.marketplace && old.cancelled === order.cancelled &&
         JSON.stringify(old.required) === JSON.stringify(order.required) && JSON.stringify(old.labels) === JSON.stringify(order.labels) &&
         JSON.stringify(old.unitTitles ?? {}) === JSON.stringify(unitTitles)) return;
+      changed = true;
       tx.set(refs[index], finishOrder(order, now));
     });
+    if (changed) touchManualDesigns(db, tx);
   });
 }
 export type ProductionBinding = NonNullable<ReturnType<typeof productionBinding>>;
@@ -122,13 +127,13 @@ export async function prepareProductionExclusions(tx: Transaction, db: Firestore
     groups.set(id, [...(groups.get(id) ?? []), page.key]);
   }
   const entries = [...groups], docs = await Promise.all([...groups.keys()].map(id => tx.get(db.collection(PRODUCTION_ORDERS).doc(id))));
-  return () => entries.forEach(([id, keys], index) => {
+  return () => { if (entries.length) touchManualDesigns(db, tx); entries.forEach(([id, keys], index) => {
     const old = docs[index].data() as Omit<ProductionOrder, 'id'> | undefined;
     if (!old) return;
     const excludedLabels = [...new Set([...old.excludedLabels, ...keys])];
     const cancelled = old.labels.length > 0 && old.labels.every(label => excludedLabels.includes(productionLabelKey(label)));
     tx.set(db.collection(PRODUCTION_ORDERS).doc(id), finishOrder({ ...old, excludedLabels, cancelled }, now));
-  });
+  }); };
 }
 /** Refreshes only live label references; production, dates and packing receipts are untouched. */
 export async function syncProductionLabels(db: Firestore, input: any = {}) {
@@ -152,14 +157,17 @@ export async function syncProductionLabels(db: Firestore, input: any = {}) {
       if (header.data()?.state === 'ready' && header.data()?.revision === label.revision && page.data()?.state === 'ready' && !page.data()?.excluded)
         valid.set(productionLabelKey(label), page.data()?.label?.tracking?.barcode ?? '');
     }));
+    let statusChanged = false;
     orders.forEach((_, index) => {
       const old = current[index].data() as Omit<ProductionOrder, 'id'> | undefined;
       if (!old) return;
       const labels = matches[old.barcode].filter(label => valid.get(productionLabelKey(label)) === old.barcode && !old.excludedLabels.includes(productionLabelKey(label)));
       if (labels.length) linked++; else missing++;
       if (JSON.stringify(old.labels) === JSON.stringify(labels)) return;
+      statusChanged ||= Boolean(old.cancelled && labels.length);
       tx.update(refs[index], { labels, ...(labels.length ? { cancelled: false, open: !old.shippedDay } : {}), version: old.version + 1 });
     });
+    if (statusChanged) touchManualDesigns(db, tx);
   });
   return { checked: orders.length, linked, missing, ...(!input.barcodes && source.length === 25 ? { next: source.at(-1)!.id } : {}) };
 }
@@ -186,6 +194,9 @@ export function workshopProductionRouter(database: () => Firestore, now = () => 
   const post = (path: string, handler: (req: express.Request, actor: WorkActor) => Promise<void>) => router.post(path, (req, res, next) => {
     void handler(req, res.locals.user).then(() => res.json({ ok: true })).catch(next);
   });
+  router.post('/manual-designs', (req, res, next) => {
+    void readManualDesignMetrics(database(), req.body?.day).then(metrics => res.json({ metrics })).catch(next);
+  });
   router.post('/sync-labels', (req, res, next) => {
     void syncProductionLabels(database(), req.body ?? {}).then(value => res.json(value)).catch(next);
   });
@@ -208,6 +219,7 @@ export function workshopProductionRouter(database: () => Firestore, now = () => 
       if (!old || (!old.imported && !old.labelCheckout)) throw new OperationsError('Pedido não encontrado.', 404);
       if (old.version !== version) throw new OperationsError('Este pedido foi atualizado por outra pessoa. Confira os dados e tente novamente.', 409);
       if (old.cancelled) throw new OperationsError('Este pedido foi cancelado.', 409);
+      if (stage === 'shipped') touchManualDesigns(db, tx);
       tx.set(ref, { ...finishOrder({ ...old, [stage === 'packed' ? 'packedDay' : 'shippedDay']: day }, now()),
         updatedBy: actor.uid, updatedAt: now() });
     });

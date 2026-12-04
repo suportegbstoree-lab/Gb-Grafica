@@ -1,3 +1,4 @@
+import { ADMIN_ICON_ACTION } from './AdminActionButton';
 import React from "react";
 import { Download, FileDown, Printer, TextCursorInput } from "lucide-react";
 import { STAFF_PDF_MARKETPLACE_LABELS } from "../lib/staffPdfMarketplace";
@@ -13,7 +14,7 @@ import { readStaffPdf } from "../services/staffPdfRequest";
 
 const button =
   "rounded-lg border border-gray-700 px-3 py-2 text-sm disabled:opacity-40";
-const iconButton = "inline-flex rounded-md p-2 text-gray-500 hover:text-[#ff4d79] disabled:opacity-40";
+const iconButton = ADMIN_ICON_ACTION;
 const searchable = (value: string) =>
   value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 function downloadFile({ url, name }: { url: string; name: string }) {
