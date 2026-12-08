@@ -41,7 +41,10 @@ function readRows(csv: string, separator: string, limit: number): string[][] {
     else if (char === "\n" || char === "\r") {
       if (char === "\r" && csv[i + 1] === "\n") i++;
       record();
-    } else if (closed) throw new Error("Há conteúdo fora das aspas no CSV.");
+    } else if (closed) {
+      // Some spreadsheet exporters add padding after a quoted field.
+      if (char !== ' ' && char !== '\t') throw new Error(`Há conteúdo fora das aspas no CSV (registro ${rows.length + 1}).`);
+    }
     else if (char === '"' && cell === "") quoted = true;
     else cell += char;
   }
@@ -50,31 +53,46 @@ function readRows(csv: string, separator: string, limit: number): string[][] {
   return rows;
 }
 
+/** Excel CSV files may use UTF-16 with BOM or Windows-1252 instead of UTF-8. */
+export function decodeStaffPdfCsv(bytes: Uint8Array): string {
+  if (bytes.byteLength > 10 * 1024 * 1024) throw new Error("Envie um CSV de até 10 MB.");
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le', { fatal: true }).decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be', { fatal: true }).decode(bytes);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+  catch { return new TextDecoder('windows-1252').decode(bytes); }
+}
+
 export function readStaffPdfCsv(input: string, separator?: string) {
   const csv = input.replace(/^\ufeff/, "");
-  if (csv.length > 10 * 1024 * 1024)
-    throw new Error("Envie um CSV de até 10 MB.");
-  if (!separator) {
-    const candidates = separators.map((value) => {
-      try {
-        const sample = readRows(csv, value, 12);
-        const columns = sample[0]?.length || 0;
-        const matches = sample.filter((row) => row.length === columns).length;
-        return { value, score: columns > 1 ? matches : 0, columns };
-      } catch {
-        return { value, score: -1, columns: 0 };
-      }
-    });
-    candidates.sort((a, b) => b.score - a.score || b.columns - a.columns);
-    separator = candidates[0].value;
+  if (csv.length > 10 * 1024 * 1024) throw new Error("Envie um CSV de até 10 MB.");
+  const read = (value: string) => {
+    if (!separators.includes(value)) throw new Error("Separador CSV inválido.");
+    const rows = readRows(csv, value, MAX_CSV_RECORDS + 2);
+    if (rows.length > MAX_CSV_RECORDS + 1) throw new Error("O CSV excede 10.000 registros.");
+    if (!rows.length) throw new Error("O CSV está vazio.");
+    return { rows, separator: value };
+  };
+  if (separator !== undefined) return read(separator);
+  const candidates = separators.map(value => {
+    try {
+      const sample = readRows(csv, value, 12), columns = sample[0]?.length || 0;
+      return { value, score: columns > 1 ? sample.filter(row => row.length === columns).length : 0, columns };
+    } catch {
+      // Keep a valid header's delimiter eligible so malformed data is reported,
+      // rather than silently reinterpreting the entire file as one column.
+      try { return { value, score: 0, columns: readRows(csv, value, 1)[0]?.length || 0 }; }
+      catch { return { value, score: -1, columns: 0 }; }
+    }
+  }).sort((a, b) => b.score - a.score || b.columns - a.columns);
+  const viable = candidates.filter(candidate => candidate.columns > 1 && candidate.score >= 0);
+  if (!viable.length) return read(candidates[0].value);
+  let failure: unknown;
+  // A sample can tie on two delimiters. Validate the complete file before committing to one.
+  for (const candidate of viable) {
+    try { return read(candidate.value); }
+    catch (error) { failure ??= error; }
   }
-  if (!separators.includes(separator))
-    throw new Error("Separador CSV inválido.");
-  const rows = readRows(csv, separator, MAX_CSV_RECORDS + 2);
-  if (rows.length > MAX_CSV_RECORDS + 1)
-    throw new Error("O CSV excede 10.000 registros.");
-  if (!rows.length) throw new Error("O CSV está vazio.");
-  return { rows, separator };
+  throw failure;
 }
 
 export function parseStaffPdfCsv(input: string, separator?: string) {

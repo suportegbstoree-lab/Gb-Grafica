@@ -18,10 +18,11 @@ export default function StaffPdfWorkbookReport({ report, disabled, onName }: { r
     <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="min-w-0 break-words text-lg font-bold">Relatório · {report.name}</h3>
       <button type="button" disabled={disabled || working || !report.name.trim()} className="rounded-lg border border-gray-700 px-4 py-2 text-sm disabled:opacity-40" onClick={() => void download()}>Baixar relatório PDF</button></div>
     {working && <p role="status" className="text-sm text-pink-200">Gerando relatório PDF…</p>}{error && <p role="alert" className="text-sm text-red-300">{error}</p>}
-    <p className="text-sm text-gray-400">{workbookReportDate(report.createdAt)} · {report.matched} unidade(s) com base · {report.unmatched} unidade(s) para produção manual.</p>
+    <p className="text-sm text-gray-400">{workbookReportDate(report.createdAt)} · {report.matched} unidade(s) com base identificada · {report.unmatched} unidade(s) sem base identificada. Todas as linhas estão no CSV.</p>
+    {report.incomplete && <p role="status" className="text-sm text-amber-200">Biblioteca de bases incompleta. As contagens são provisórias; o CSV mantém todas as linhas.</p>}
     <details><summary className="cursor-pointer text-sm font-semibold">Conferir categorias e nome do lote</summary>
       <label className="mt-3 grid gap-1 text-sm">Nome do lote no relatório<input className="min-w-0 w-full rounded-lg border border-gray-700 bg-black p-2" maxLength={120} disabled={disabled || working} value={report.name} onChange={event => onName(event.target.value)} /></label>
-      <p className="my-3 text-xs text-gray-400">Contagem das unidades com base correspondente, conforme a quantidade do XLSX. Pedidos sem base não entram nas categorias e ficam em Pedidos manuais quando sua etiqueta estiver importada. O relatório registra o momento da conversão.</p>
+      <p className="my-3 text-xs text-gray-400">Contagem das unidades com base identificada, conforme a quantidade do XLSX. Todas as linhas permanecem no CSV para revisão. A separação de pedidos manuais ocorre nas etiquetas pelo rastreio e pela base identificada. O relatório registra o momento da conversão.</p>
       <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th scope="col" className="p-2">Categoria</th><th scope="col" className="p-2 text-right">Quantidade</th></tr></thead><tbody>{report.categories.map(row => <tr className="border-t border-gray-800" key={row.category}><th scope="row" className="p-2 font-normal">{row.category}</th><td className="p-2 text-right tabular-nums">{row.quantity}</td></tr>)}</tbody></table></div>
     </details>
   </section>;

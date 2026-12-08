@@ -50,7 +50,8 @@ export async function staffWorkbookReportPdf(report: StaffWorkbookReport): Promi
   }
   const summary = [
     `Com base correspondente: ${report.matched} unidade(s).`,
-    `Sem base correspondente: ${report.unmatched} unidade(s) para produção manual. A etiqueta correspondente fica em Pedidos manuais após a importação.`,
+    `Sem base identificada: ${report.unmatched} unidade(s). Todas as linhas permanecem no CSV para revisão.`,
+    ...(report.incomplete ? ['Biblioteca incompleta: contagens provisórias.'] : []),
     'Contagem conforme a quantidade do XLSX. Categorias sem unidades correspondentes aparecem com zero.',
   ].map(value => linesFor(value, regular, 10, width));
   const summaryHeight = 25 + summary.reduce((sum, lines) => sum + lines.length * 14 + 7, 0);

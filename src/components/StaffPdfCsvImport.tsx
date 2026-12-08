@@ -2,6 +2,8 @@ import React from "react";
 import { staffTrackingBarcode } from "../lib/staffPdfBarcode";
 import type { StaffPdfLibrary } from "../services/staffPdfService";
 import {
+  decodeStaffPdfCsv,
+  createStaffSkuMatcher,
   staffPdfBarcodeColumn,
   staffSheetColumn,
   defaultStaffPdfCsvColumns,
@@ -32,7 +34,7 @@ import StaffPdfMarketplaceSelect from "./StaffPdfMarketplaceSelect";
 import StaffSpreadsheetCsv, { type StaffWorkbookDraft } from "./StaffSpreadsheetCsv";
 import StaffSpreadsheetPicker from "./StaffSpreadsheetPicker";
 import StaffPdfWorkbookReport from './StaffPdfWorkbookReport';
-import { workbookManualRouting, type StaffWorkbookConversion, type StaffWorkbookReport } from '../lib/staffWorkbookConversion';
+import { restoreWorkbookRows, workbookManualRouting, type StaffWorkbookConversion, type StaffWorkbookReport } from '../lib/staffWorkbookConversion';
 import type { StaffManualOrdersApi } from '../lib/workshopManualOrders';
 import { useStaffPdfDraft } from "../services/staffPdfLocalState";
 import type { LabelCategoryApi } from "../lib/staffLabelImport";
@@ -214,12 +216,27 @@ export default function StaffPdfCsvImport({
       setTable(true);
     }
   }, [reviewRequest, source]);
+  const [routingError, setRoutingError] = React.useState('');
+  const failedRouting = React.useRef<{ sourceId: string; orders: Parameters<StaffManualOrdersApi['recordWorksheet']>[1] } | undefined>(undefined);
+  const routingWrites = React.useRef<Promise<void>>(Promise.resolve()), routingLive = React.useRef(true);
+  React.useEffect(() => { routingLive.current = true; return () => { routingLive.current = false; }; }, []);
+  function saveRouting(sourceId: string, orders: Parameters<StaffManualOrdersApi['recordWorksheet']>[1]) {
+    const write = routingWrites.current.catch(() => {}).then(async () => { await manualOrders?.recordWorksheet(sourceId, orders); });
+    routingWrites.current = write;
+    return write.then(() => { failedRouting.current = undefined; window.dispatchEvent(new Event('gb:manual-orders-updated')); }, error => { failedRouting.current = { sourceId, orders }; throw error; });
+  }
+  function retryRouting() {
+    const failed = failedRouting.current;
+    if (!failed) return;
+    setRoutingError('');
+    void saveRouting(failed.sourceId, failed.orders).catch(error => { if (routingLive.current) setRoutingError(error.message || 'Não foi possível atualizar a separação das etiquetas.'); });
+  }
   const block = busy || reading || !csv.ready || !workbook.ready;
   const resolveModel = React.useMemo(() => {
-    const models = new Map<string, ReturnType<typeof resolveStaffPdfCsvModel>>();
+    const models = new Map<string, ReturnType<typeof resolveStaffPdfCsvModel>>(), cleanSku = createStaffSkuMatcher(data.layouts);
     return (name: string) => {
       if (!models.has(name)) {
-        models.set(name, resolveStaffPdfCsvModel(name, data.bases, data.layouts));
+        models.set(name, resolveStaffPdfCsvModel(name, data.bases, data.layouts) ?? resolveStaffPdfCsvModel(cleanSku(name), data.bases, data.layouts));
       }
       return models.get(name);
     };
@@ -251,20 +268,28 @@ export default function StaffPdfCsvImport({
     if ([...queuedRows, ...lockedOrigins].some(key => key.startsWith(conversion.sourceId + ':')) || source?.id === conversion.sourceId && csv.value.added.length)
       throw new Error('Este XLSX já possui pedidos enviados à fila. Revise a importação atual para evitar duplicar os pedidos.');
     const headers = conversion.rows[0], columns = defaultStaffPdfCsvColumns(headers), barcodeColumn = staffPdfBarcodeColumn(headers), quantityColumn = staffPdfQuantityColumn(headers);
-    const rejected = new Set(conversion.rejected.map(row => row.index));
-    if (manualOrders) await manualOrders.recordWorksheet(conversion.sourceId, workbookManualRouting(conversion));
     await csv.save(current => {
       if (!review) return { ...current, workbookReport: conversion.report };
       return { ...emptyDraft, hasHeader: true, observations: current.observations, workbookReport: conversion.report, columns, overrides: conversion.models,
         source: { id: conversion.sourceId, name: conversion.name, separator: ',', quantityColumn, workbookId: conversion.workbookId,
-          manualRows: conversion.rejected.map(({ index }) => ({ index, row: [...conversion.rows[index]] })),
-          width: headers.length, rows: conversion.rows.map((row, index) => rejected.has(index) ? null : [...row]) } };
+          width: headers.length, rows: conversion.rows.map(row => [...row]) } };
     });
-    window.dispatchEvent(new Event('gb:manual-orders-updated'));
+    if (!review && manualOrders && !conversion.report.incomplete) {
+      setRoutingError('');
+      void saveRouting(conversion.sourceId, workbookManualRouting(conversion)).catch(error => { if (routingLive.current) setRoutingError(error.message || 'Não foi possível atualizar a separação das etiquetas.'); });
+    }
     if (review) { setPage(0); setTable(false); }
-    setMessage(`${conversion.report.matched} unidade(s) com base correspondente. ${conversion.report.unmatched} unidade(s) de produção manual, disponíveis em Pedidos manuais quando a etiqueta estiver importada.`);
+    setMessage(`${conversion.rows.length - 1} unidade(s) convertida(s). Todas as linhas foram mantidas no CSV para revisão.`);
     setError('');
   }
+  React.useEffect(() => {
+    if (!csv.ready || !source?.workbookId || !source.manualRows?.length) return;
+    void csv.save(current => {
+      if (current.source?.id !== source.id) return current;
+      const observed = new Set((current.observations ?? []).filter(row => row.sourceId === source.id).map(row => row.index));
+      return { ...current, source: restoreWorkbookRows(current.source, observed) };
+    });
+  }, [csv.ready, source?.id, source?.manualRows]);
   const headerIndex = source?.rows.findIndex((row) => row !== null) ?? -1;
   const quantityColumn = hasHeader ? source?.quantityColumn ?? -1 : -1;
   const headers = source
@@ -396,6 +421,24 @@ export default function StaffPdfCsvImport({
     deadline: staffPdfDeadlineColumn(headers),
   }, getBarcode, source?.productionUnits), [source, imported, columns, marketplaceColumn, barcodeIndex, codes, observations]);
   const productionSignature = JSON.stringify(productionData.orders);
+  const worksheetRouting = React.useMemo(() => {
+    const missing = new Set<string>(), baseIds = new Set(data.bases.map(base => base.id));
+    for (const { row, index } of [...imported, ...(source?.manualRows ?? []), ...observations.filter(order => order.sourceId === source?.id).map(order => ({ row: order.cells, index: order.index }))]) {
+      const model = overrides[index] ?? ((row[columns.template] ?? '').trim() ? resolveModel(row[columns.template]) : fallback);
+      if (!model?.baseId || !baseIds.has(model.baseId)) missing.add(labelBarcode(getBarcode(row, index)));
+    }
+    return productionData.orders.map(order => ({ barcode: order.barcode, dueDay: order.dueDay, matched: !missing.has(order.barcode), ...(order.marketplace ? { marketplace: order.marketplace } : {}) }));
+  }, [productionSignature, source, imported, observations, overrides, columns.template, resolveModel, data.bases, fallback, codes, barcodeIndex]);
+  const routingSignature = JSON.stringify(worksheetRouting);
+  React.useEffect(() => {
+    if (!source || !csv.ready || !manualOrders || data.truncated || !worksheetRouting.length) return;
+    let live = true; setRoutingError('');
+    const timer = setTimeout(() => {
+      void saveRouting(source.id, worksheetRouting).catch(error => { if (live) setRoutingError(error.message || 'Não foi possível atualizar a separação das etiquetas.'); });
+    }, 350);
+    return () => { live = false; clearTimeout(timer); };
+  }, [manualOrders, source?.id, csv.ready, data.truncated, routingSignature]);
+
   const [productionStatus, setProductionStatus] = React.useState(''), [productionError, setProductionError] = React.useState('');
   const [productionRetry, setProductionRetry] = React.useState(0);
   React.useEffect(() => {
@@ -746,6 +789,7 @@ export default function StaffPdfCsvImport({
       <div hidden={!visible} className="space-y-4">
       <StaffSpreadsheetCsv onConvert={useWorkbook} library={data}
         draft={workbook.value} save={workbook.save} disabled={block} />
+      {routingError && <p role="alert" className="text-sm text-amber-200">{routingError} A planilha foi mantida. <button type="button" className="underline" onClick={retryRouting}>Tentar atualizar etiquetas</button></p>}
       {csv.value.workbookReport && <StaffPdfWorkbookReport report={csv.value.workbookReport} disabled={block} onName={name => void csv.save(current => current.workbookReport ? { ...current, workbookReport: { ...current.workbookReport, name } } : current)} />}
       {labels && !source && workbook.value && <section aria-label="Correspondência de etiquetas" className="space-y-2 rounded-lg border border-gray-700 p-3">
         <h4 className="text-sm font-semibold">Vínculo com etiquetas pelo rastreio</h4>
@@ -775,7 +819,7 @@ export default function StaffPdfCsvImport({
           try {
             if (file.size > 10 * 1024 * 1024)
               throw new Error("Envie um CSV de até 10 MB.");
-            await useCsv(await file.text(), file.name);
+            await useCsv(decodeStaffPdfCsv(new Uint8Array(await file.arrayBuffer())), file.name);
           } catch (e) {
             setError((e as Error).message);
           } finally {

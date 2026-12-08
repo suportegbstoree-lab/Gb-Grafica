@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  decodeStaffPdfCsv,
   defaultStaffPdfCsvColumns,
   createStaffSkuMatcher,
   expandStaffPdfQuantities,
@@ -10,6 +11,7 @@ import {
   staffPdfQuantityColumn,
   staffPdfMarketplaceColumn,
   parseStaffPdfCsv,
+  readStaffPdfCsv,
   resolveStaffPdfCsvModel,
 } from "./staffPdfCsv.js";
 import { staffPdfMarketplace } from "./staffPdfMarketplace.js";
@@ -258,4 +260,34 @@ test("UpSeller marketplaces use Plataformas and discard a previously selected fi
   assert.equal(staffPdfMarketplaceColumn(["Nome", "Origem*"]), -1);
   assert.equal(staffPdfMarketplaceColumn(["origem", "Plataformas"], 0), 1);
   assert.equal(staffPdfMarketplaceColumn(["nome", "origem"]), 1);
+});
+
+
+test('detecção do separador não falha quando aspas aparecem depois da amostra inicial', () => {
+  const rows = ['pedido_plataforma;origem,af_clean', ...Array.from({ length: 12 }, (_, i) => `${i};Shopee,Floral`), '"final;Shopee","Floral, azul"'];
+  const parsed = readStaffPdfCsv(rows.join('\r\n'));
+  assert.equal(parsed.separator, ','); assert.deepEqual(parsed.rows.at(-1), ['final;Shopee', 'Floral, azul']);
+});
+
+
+test('CSV exportado pelo sistema reabre com todos os separadores, aspas, quebras de linha e códigos literais', () => {
+  const rows = [['pedido_plataforma', 'barcode', 'af_clean', 'nome'], ['0001', '0000123', 'Floral; \"Azul\"', 'Érica, Ana\r\nMaria'], ['0002', '9998831330000000', 'Pet|Felino', 'D’Ávila\tSilva']];
+  for (const separator of [',', ';', '\t', '|']) {
+    const csv = selectedColumnsCsv(rows, [0, 1, 2, 3], separator);
+    assert.deepEqual(parseStaffPdfCsv(csv), rows);
+    assert.deepEqual(parseStaffPdfCsv(decodeStaffPdfCsv(new TextEncoder().encode(csv))), rows);
+  }
+});
+
+test('leitura aceita CSV do Excel em UTF-16 com BOM e Windows-1252 sem perder acentos e zeros', () => {
+  const text = selectedColumnsCsv([['pedido', 'nome'], ['0001', 'Érica']], [0, 1], ',');
+  const le = Buffer.from(text, 'utf16le'), be = Buffer.from(le); be.swap16();
+  for (const bytes of [le, be]) assert.deepEqual(parseStaffPdfCsv(decodeStaffPdfCsv(bytes)), [['pedido', 'nome'], ['0001', 'Érica']]);
+  assert.deepEqual(parseStaffPdfCsv(decodeStaffPdfCsv(Buffer.from('pedido;nome\r\n0001;Érica', 'latin1'))), [['pedido', 'nome'], ['0001', 'Érica']]);
+});
+
+test('espaços após aspas são tolerados, conteúdo extra e aspas incompletas continuam sendo rejeitados', () => {
+  assert.deepEqual(parseStaffPdfCsv('"pedido" ,"nome" \r\n"0001" ,"Ana" '), [['pedido', 'nome'], ['0001', 'Ana']]);
+  assert.throws(() => parseStaffPdfCsv('pedido,nome\n0001,"Ana"extra'), /fora das aspas/);
+  assert.throws(() => parseStaffPdfCsv('"pedido","nome"\n"0001","Ana'), /aspas de fechamento/);
 });

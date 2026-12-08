@@ -659,4 +659,32 @@ O [formato de impressão e a ficha de produção](docs/print-production.md) perm
 
 ### Oficina de PDFs da equipe
 
-Biblioteca interna, moldes compatíveis com o programa Python, edição por linhas, fila em lote e XLSX para CSV. Consulte [o guia de ativação e uso](docs/staff-pdf-workshop.md). As permissões `documents.generate` e `documents.templates.manage` são independentes.
+Biblioteca interna, moldes compatíveis com o programa Python, edição por linhas, fila em lote e XLSX para CSV. A conversão mantém todas as linhas; a separação das etiquetas em Pedidos manuais exige rastreio e base identificada. Veja a [correção de planilhas e etiquetas](docs/correcao-planilhas-e-etiquetas.md). Consulte [o guia de ativação e uso](docs/staff-pdf-workshop.md). As permissões `documents.generate` e `documents.templates.manage` são independentes.
+
+### Limpeza das etiquetas importadas de teste
+
+Com as credenciais locais do Firebase Admin, rode na raiz do projeto:
+
+```sh
+npm run labels:reset
+```
+
+Esse comando só mostra a prévia. Para aplicar a limpeza, copie o comando com
+`--apply=PROJETO/BANCO/BUCKET` exibido ao final. O destino precisa coincidir
+exatamente com o Firebase configurado, como em `orders:reset`.
+
+A limpeza remove todas as importações de etiquetas (inclusive abertas e
+protegidas), páginas individuais, partes temporárias, PDFs completos/excluídos,
+versões antigas e arquivos órfãos sob `staff-label-imports/`. Também remove o
+índice de rastreios das etiquetas e o histórico de importações removidas.
+Categorias, vínculos SKU/produto → categoria/base, bases, moldes e a política de
+retenção ficam preservados. Os pedidos do site, histórico de produção, designs
+manuais feitos, embalados, lotes e estações de impressão também permanecem.
+
+Durante a aplicação, mantenha importações e impressão sem atividade. A rotina
+confere o Firestore e o Storage ao terminar e pode ser repetida após uma falha
+para remover o que restou. Apaga somente as gerações de objetos que listou; novas
+versões simultâneas fazem a verificação final falhar em vez de serem apagadas sem
+constar no plano. Políticas de retenção/soft delete do bucket continuam valendo.
+Rastreios reimportados conservam os estados anteriores de Feitos/embalagem.
+Os rascunhos e filas locais dos navegadores não são apagados por esse comando.

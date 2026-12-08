@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { zipSync, strToU8 } from 'fflate';
 import { PDFDocument, PDFArray, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
+import { selectedColumnsCsv } from '../src/lib/spreadsheetCsv';
 import { parseStaffPdfCsv } from '../src/lib/staffPdfCsv';
 
 const headers = ['Nº de Pedido da Plataforma', 'SKU', 'Número de rastreio', 'Nome para personalização', 'Prazo de envio', 'Quantidade de itens', 'Plataformas'];
@@ -15,9 +16,13 @@ function workbook(rows: string[][]) {
     'xl/worksheets/sheet1.xml': strToU8(`<worksheet xmlns="${ns}"><sheetData>${[headers, ...rows].map((row, index) => `<row r="${index + 1}">${row.map((value, column) => `<c r="${String.fromCharCode(65 + column)}${index + 1}" t="inlineStr"><is><t>${escape(value)}</t></is></c>`).join('')}</row>`).join('')}</sheetData></worksheet>`),
   }));
 }
+async function area(page: Page, name: string, value: string) {
+  if ((page.viewportSize()?.width ?? 1280) < 768) await page.getByLabel('Área de PDFs', { exact: true }).selectOption(value);
+  else await page.getByRole('button', { name, exact: true }).click();
+}
 async function open(page: Page, rows: string[][], extra = '') {
   await page.goto('/__e2e/staff-pdf?resume&xlsx-categories&owner=' + randomUUID() + extra);
-  await page.getByRole('button', { name: 'Planilha e CSV', exact: true }).click();
+  await area(page, 'Planilha e CSV', 'csv');
   await page.getByLabel('Arquivo XLSX', { exact: true }).setInputFiles({ name: 'Semana 49.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: workbook(rows) });
   await expect(page.getByLabel('SKU', { exact: true })).toHaveValue('B');
 }
@@ -27,20 +32,20 @@ async function download(page: Page, name: string) {
 }
 const row = (id: string, sku: string, quantity = '1') => [id, sku, '000123' + id, 'ANA', '2026-12-05', quantity, 'Shopee'];
 
-test('XLSX separa SKU exato, semelhante, inexistente, ambíguo e molde sem base; relatório é PDF', async ({ page }) => {
+test('XLSX preserva todas as linhas e o tratamento anterior de SKU; relatório continua em PDF', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-12-03T01:30:00Z'));
   await open(page, [row('001', 'Kit de teste', '2'), row('002', 'KIT-Kit de teste-BR'), row('003', 'Sem base', '2'), row('004', 'Livro Receita'), row('005', 'Duplicado'), row('006', 'Molde sozinho')]);
   await page.getByRole('button', { name: 'Converter e revisar pedidos', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: '3 unidade(s) com base correspondente. 5 unidade(s)' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '8 unidade(s) convertida(s). Todas as linhas' })).toBeVisible();
   const csv = parseStaffPdfCsv((await download(page, 'Baixar CSV revisado')).bytes.toString('utf8'));
-  expect(csv.slice(1).map(cells => cells[0])).toEqual(['001', '001', '004']);
+  expect(csv.slice(1).map(cells => cells[0])).toEqual(['001', '001', '002', '003', '003', '004', '005', '006']);
   expect(csv[1][1]).toBe('000123001'); expect(csv[1][2]).toBe('Kit de teste');
   const noMold = page.getByRole('row').filter({ hasText: '004' }); await expect(noMold.getByLabel('Base do registro 7')).toHaveValue('c'.repeat(32));
   await expect(noMold.getByLabel('Molde do registro 7')).toHaveValue('');
   const report = page.getByRole('region', { name: 'Relatório do lote XLSX' });
   await report.getByText('Conferir categorias e nome do lote', { exact: true }).click();
   await report.getByLabel('Nome do lote no relatório').fill('Lote de quinta');
-  await expect(report.getByRole('row').filter({ hasText: 'Caderneta de saúde' })).toContainText('2');
+  await expect(report.getByRole('row').filter({ hasText: 'Caderneta de saúde' })).toContainText('3');
   await expect(report.getByRole('row').filter({ hasText: 'Caderneta do pet' })).toContainText('0');
   const exported = await download(page, 'Baixar relatório PDF'); expect(exported.name).toBe('relatorio-Lote de quinta.pdf');
   await writeFile(test.info().outputPath('relatorio-lote.pdf'), exported.bytes);
@@ -48,7 +53,7 @@ test('XLSX separa SKU exato, semelhante, inexistente, ambíguo e molde sem base;
   const contents = pdf.getPage(0).node.Contents() as PDFArray;
   const commands = Array.from({ length: contents.size() }, (_, index) => Buffer.from(decodePDFRawStream(contents.lookup(index, PDFRawStream)).decode()).toString()).join('\n');
   const texts = [...commands.matchAll(/<([a-f0-9]+)> Tj/gi)].map(match => Buffer.from(match[1], 'hex').toString('latin1')).join(' ');
-  expect(texts).toContain('Caderneta de saúde'); expect(texts).toContain('02/12/2026'); expect(texts).toContain('5 unidade(s)');
+  expect(texts).toContain('Caderneta de saúde'); expect(texts).toContain('02/12/2026'); expect(texts).toContain('4 unidade(s)');
   await page.getByRole('button', { name: 'Pedidos em Observação', exact: true }).click();
   await expect(page.getByText('Nenhum pedido em observação.', { exact: true })).toBeVisible();
 });
@@ -57,27 +62,27 @@ test('baixar CSV não cria observações e conserva o relatório ao recarregar e
   await open(page, [row('001', 'Kit de teste'), row('002', 'Kit de teste COM NOME', '2')]);
   for (let attempt = 0; attempt < 2; attempt++) {
     const csv = parseStaffPdfCsv((await download(page, 'Baixar CSV selecionado')).bytes.toString('utf8'));
-    expect(csv).toHaveLength(2); expect(csv[1][0]).toBe('001');
+    expect(csv).toHaveLength(4); expect(csv.slice(1).map(cells => cells[0])).toEqual(['001', '002', '002']);
   }
   await page.reload(); await page.getByRole('button', { name: 'Pedidos em Observação', exact: true }).click();
   await expect(page.getByText('Nenhum pedido em observação.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Planilha e CSV', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Relatório do lote XLSX' })).toContainText('1 unidade(s) com base');
+  await area(page, 'Planilha e CSV', 'csv');
+  await expect(page.getByRole('region', { name: 'Relatório do lote XLSX' })).toContainText('3 unidade(s) com base');
   await page.getByRole('button', { name: 'Converter e revisar pedidos', exact: true }).click();
-  const reviewed = parseStaffPdfCsv((await download(page, 'Baixar CSV revisado')).bytes.toString('utf8')); expect(reviewed).toHaveLength(2);
+  const reviewed = parseStaffPdfCsv((await download(page, 'Baixar CSV revisado')).bytes.toString('utf8')); expect(reviewed).toHaveLength(4);
 });
 
-test('sem correspondências exporta apenas cabeçalho e relatório indica produção manual', async ({ page }) => {
-  await open(page, [row('001', 'Kit de teste COM NOME')]);
-  const csv = parseStaffPdfCsv((await download(page, 'Baixar CSV selecionado')).bytes.toString('utf8')); expect(csv).toHaveLength(1);
-  await expect(page.getByRole('region', { name: 'Relatório do lote XLSX' })).toContainText('1 unidade(s) para produção manual');
+test('sem base identificada o pedido permanece no CSV, sem criar observações', async ({ page }) => {
+  await open(page, [row('001', 'Personalizado sem base')]);
+  const csv = parseStaffPdfCsv((await download(page, 'Baixar CSV selecionado')).bytes.toString('utf8')); expect(csv).toHaveLength(2); expect(csv[1][2]).toBe('Personalizado sem base');
+  await expect(page.getByRole('region', { name: 'Relatório do lote XLSX' })).toContainText('1 unidade(s) sem base identificada');
 });
 
-test('biblioteca incompleta impede classificação e relatório cabe no celular', async ({ page }) => {
+test('biblioteca incompleta permite conversão sem descartar linhas e relatório cabe no celular', async ({ page }) => {
   await open(page, [row('001', 'Kit de teste')], '&xlsx-truncated');
   await page.getByRole('button', { name: 'Converter e revisar pedidos', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('biblioteca de bases está incompleta');
-  await expect(page.getByRole('region', { name: 'Relatório do lote XLSX' })).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: 'Biblioteca de bases incompleta' })).toBeVisible();
+  expect(parseStaffPdfCsv((await download(page, 'Baixar CSV revisado')).bytes.toString('utf8'))).toHaveLength(2);
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, [row('001', 'Kit de teste'), row('002', 'Não existe')]);
   await page.getByRole('button', { name: 'Converter e revisar pedidos', exact: true }).click();
@@ -89,7 +94,7 @@ test('biblioteca incompleta impede classificação e relatório cabe no celular'
 
 test('XLSX retira só as etiquetas automáticas de Pedidos manuais e deixa as sem base em A fazer', async ({ page }) => {
   const scope = randomUUID(); await page.goto('/__e2e/manual-orders?scope=' + scope);
-  await page.getByRole('button', { name: 'Planilha e CSV', exact: true }).click();
+  await area(page, 'Planilha e CSV', 'csv');
   const automatic = row('001', 'Kit de teste'); automatic[2] = '0001234567890001';
   const manual = row('002', 'Personalizado sem base'); manual[2] = '0001234567890000';
   await page.getByLabel('Arquivo XLSX', { exact: true }).setInputFiles({ name: 'Roteamento.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: workbook([automatic, manual]) });
@@ -103,4 +108,90 @@ test('XLSX retira só as etiquetas automáticas de Pedidos manuais e deixa as se
   await page.reload(); await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
   await expect(page.getByRole('button', { name: /Cadernos com foto.*1 etiqueta/ })).toBeEnabled();
   await page.screenshot({ path: test.info().outputPath('pedidos-roteados.png'), fullPage: true });
+});
+
+test('CSV gerado pelo XLSX reabre com aspas, separadores, quebras de linha e zeros à esquerda', async ({ page }) => {
+  const name = 'MARIA "BIA", JOÃO; ANA | LIA\nDE SOUZA';
+  const automatic = row('00000000000000000001', 'Kit de teste'); automatic[3] = name;
+  const manual = row('00000000000000000002', 'Personalizado, azul; "capa"'); manual[3] = name;
+  await open(page, [automatic, manual]);
+  const converted = await download(page, 'Baixar CSV selecionado');
+  const initial = parseStaffPdfCsv(converted.bytes.toString('utf8'));
+  expect(initial).toHaveLength(3); expect(initial[1][3]).toBe(name); expect(initial[2][2]).toBe(manual[1]);
+  await page.getByLabel('Arquivo CSV', { exact: true }).setInputFiles({ name: converted.name, mimeType: 'text/csv', buffer: converted.bytes });
+  await expect(page.getByLabel('Base do registro 2')).toHaveValue('a'.repeat(32));
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  const reviewed = parseStaffPdfCsv((await download(page, 'Baixar CSV revisado')).bytes.toString('utf8'));
+  expect(reviewed.map(cells => cells.slice(0, 3))).toEqual(initial.map(cells => cells.slice(0, 3)));
+  expect(reviewed[1][3]).toBe('Maria "Bia", João; Ana | Lia\nDe Souza');
+});
+
+test('importação CSV detecta separador além da amostra inicial e lê UTF-16 do Excel', async ({ page }) => {
+  await page.goto('/__e2e/staff-pdf?resume&owner=' + randomUUID()); await area(page, 'Planilha e CSV', 'csv');
+  const csv = ['pedido_plataforma;origem,af_clean', ...Array.from({ length: 12 }, (_, i) => `${i};Shopee,Kit de teste`), '"final;Shopee","Kit de teste, azul"'].join('\r\n');
+  await page.getByLabel('Arquivo CSV', { exact: true }).setInputFiles({ name: 'ambiguo.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await expect(page.getByLabel('Base do registro 14')).toHaveValue('a'.repeat(32));
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  const text = selectedColumnsCsv([['pedido_plataforma', 'barcode', 'af_clean', 'nome'], ['00001', '0001234567890123456789', 'Kit de teste', 'ÉRICA']], [0, 1, 2, 3], ',');
+  await page.getByLabel('Arquivo CSV', { exact: true }).setInputFiles({ name: 'excel.csv', mimeType: 'text/csv', buffer: Buffer.from(text, 'utf16le') });
+  await expect(page.getByLabel('Rastreio do registro 2')).toHaveValue('0001234567890123456789');
+  const reviewed = parseStaffPdfCsv((await download(page, 'Baixar CSV revisado')).bytes.toString('utf8'));
+  expect(reviewed[1].slice(0, 4)).toEqual(['00001', '0001234567890123456789', 'Kit de teste', 'Érica']);
+});
+
+test('rascunho antigo recupera linhas ocultadas sem mudar a identidade da fonte e as revisões', async ({ page }) => {
+  const owner = randomUUID(), sourceId = randomUUID();
+  await page.goto('/__e2e/staff-pdf?resume&owner=' + owner); await area(page, 'Planilha e CSV', 'csv');
+  const draft = { hasHeader: true, columns: { text: 3, template: 2, reference: 0, marketplace: -1 }, overrides: {}, codes: {}, added: [], source: {
+    id: sourceId, name: 'antigo.csv', workbookId: randomUUID(), separator: ',', width: 4,
+    rows: [['pedido_plataforma', 'barcode', 'af_clean', 'nome'], null, ['00002', '000124', 'KIT-Kit de teste-BR', 'NOME REVISTO']],
+    manualRows: [{ index: 1, row: ['00001', '000123', 'Personalizado', 'ANA'] }],
+  } };
+  await page.evaluate(async ({ owner, draft }) => {
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open('gb-staff-pdf', 1);
+      request.onsuccess = () => { const db = request.result, tx = db.transaction('workspace', 'readwrite'); tx.objectStore('workspace').put(draft, [owner, 'csv']); tx.oncomplete = () => { db.close(); resolve(); }; tx.onerror = () => reject(tx.error); };
+      request.onerror = () => reject(request.error);
+    });
+  }, { owner, draft });
+  await page.reload(); await area(page, 'Planilha e CSV', 'csv');
+  await expect(page.getByLabel('Base do registro 3')).toHaveValue('a'.repeat(32));
+  const reviewed = parseStaffPdfCsv((await download(page, 'Baixar CSV revisado')).bytes.toString('utf8'));
+  expect(reviewed.slice(1).map(cells => cells.slice(0, 3))).toEqual([['00001', '000123', 'Personalizado'], ['00002', '000124', 'KIT-Kit de teste-BR']]);
+  expect(reviewed[2][3]).toBe('Nome Revisto');
+  const saved = await page.evaluate(async owner => new Promise<any>((resolve, reject) => { const request = indexedDB.open('gb-staff-pdf', 1); request.onsuccess = () => { const db = request.result, tx = db.transaction('workspace'); const value = tx.objectStore('workspace').get([owner, 'csv']); tx.oncomplete = () => { db.close(); resolve(value.result); }; tx.onerror = () => reject(tx.error); }; }), owner);
+  expect(saved.source.id).toBe(sourceId); expect(saved.source.manualRows).toBeUndefined(); expect(saved.source.rows[1][0]).toBe('00001'); expect(saved.source.rows[2][3]).toBe('NOME REVISTO');
+});
+
+test('etiqueta só sai de Pedidos manuais quando a linha CSV tiver base identificada, inclusive após revisão', async ({ page, request }) => {
+  const scope = randomUUID(); await page.goto('/__e2e/manual-orders?scope=' + scope); await area(page, 'Planilha e CSV', 'csv');
+  const rows = [['pedido_plataforma', 'barcode', 'af_clean', 'nome', 'prazo_envio', 'origem'], ['001', '0001234567890001', 'Kit de teste', 'ANA', '2026-12-05', 'Shopee'], ['002', '0001234567890000', 'SEM BASE', 'BIA', '2026-12-06', 'Shopee']];
+  await page.getByLabel('Arquivo CSV', { exact: true }).setInputFiles({ name: 'pedidos.csv', mimeType: 'text/csv', buffer: Buffer.from(selectedColumnsCsv(rows, [0, 1, 2, 3, 4, 5], ',')) });
+  const lookup = async () => (await (await request.post('/__e2e/manual/' + scope + '/library/manual-orders/lookup', { data: { barcodes: ['0001234567890001', '0001234567890000'] } })).json()).orders;
+  await expect.poll(async () => (await lookup())['0001234567890001'].inWorksheet).toBe(true);
+  expect((await lookup())['0001234567890000'].inWorksheet).toBe(false);
+  expect(parseStaffPdfCsv((await download(page, 'Baixar CSV revisado')).bytes.toString('utf8'))).toHaveLength(3);
+  await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Cadernos com foto.*1 etiqueta/ })).toBeEnabled();
+  await area(page, 'Planilha e CSV', 'csv');
+  await page.getByLabel('Base do registro 3').selectOption('a'.repeat(32));
+  await expect.poll(async () => (await lookup())['0001234567890000'].inWorksheet).toBe(true);
+  await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Cadernos com foto.*0 etiqueta/ })).toBeVisible();
+});
+
+test('falha ao atualizar etiquetas não bloqueia baixar a planilha e permite repetir a atualização', async ({ page, request }) => {
+  const scope = randomUUID(); await page.goto('/__e2e/manual-orders?scope=' + scope); await area(page, 'Planilha e CSV', 'csv');
+  let fail = true;
+  await page.route('**/manual-orders/worksheet', async route => {
+    if (fail) { fail = false; await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Falha simulada ao atualizar etiquetas.' }) }); }
+    else await route.continue();
+  });
+  const automatic = row('001', 'Kit de teste'); automatic[2] = '0001234567890001';
+  await page.getByLabel('Arquivo XLSX', { exact: true }).setInputFiles({ name: 'Pedidos.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: workbook([automatic]) });
+  expect(parseStaffPdfCsv((await download(page, 'Baixar CSV selecionado')).bytes.toString('utf8'))).toHaveLength(2);
+  await expect(page.getByRole('alert')).toContainText('A planilha foi mantida');
+  await page.getByRole('button', { name: 'Tentar atualizar etiquetas', exact: true }).click();
+  await expect.poll(async () => (await (await request.post('/__e2e/manual/' + scope + '/library/manual-orders/lookup', { data: { barcodes: ['0001234567890001'] } })).json()).orders['0001234567890001'].inWorksheet).toBe(true);
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });

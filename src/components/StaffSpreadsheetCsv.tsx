@@ -107,7 +107,6 @@ export default function StaffSpreadsheetCsv({
     converting.current = true; setBusy(true);
     const { name, start, mapping } = draft;
     try {
-      if (library.truncated) throw new Error("A biblioteca de bases está incompleta. Carregue todas as bases antes de converter para evitar correspondências incorretas.");
       if (!Number.isInteger(start) || start < 1 || start > current.rows.length)
         throw new Error("Primeira linha de pedidos inválida.");
       const header = current.rows[0] ?? [];
@@ -137,11 +136,10 @@ export default function StaffSpreadsheetCsv({
       const sourceId = draft.sourceIds?.[draft.sheet] ?? crypto.randomUUID();
       if (!draft.sourceIds?.[draft.sheet]) await save(previous => previous?.id === draft.id ? { ...previous, sourceIds: { ...previous.sourceIds, [draft.sheet]: sourceId } } : previous);
       const conversion = convertStaffWorkbook({ rows: data, columns, orderColumn: orderIndex, firstRow: start, sourceId,
-        name: `${name}-${current.name}`, workbookId: draft.id, sheet: draft.sheet, bases: library.bases, layouts: library.layouts });
+        name: `${name}-${current.name}`, workbookId: draft.id, sheet: draft.sheet, bases: library.bases, layouts: library.layouts, truncated: library.truncated });
       await onConvert(conversion, review);
       if (!review) {
-        const rejected = new Set(conversion.rejected.map(row => row.index));
-        const rows = conversion.rows.filter((_, index) => !rejected.has(index));
+        const rows = conversion.rows;
         const csv = selectedColumnsCsv(rows, conversion.rows[0].map((_, index) => index), ",");
         downloadPersonalization(new Blob([csv], { type: "text/csv;charset=utf-8" }), conversion.name);
       }
@@ -221,7 +219,7 @@ export default function StaffSpreadsheetCsv({
           <p className="text-sm text-gray-400">
             Use a letra da coluna, como AF, ou o texto do cabeçalho. O número do
             pedido é lido pelo cabeçalho da planilha. No UpSeller, use a coluna Plataformas para separar TikTok e Shopee.
-            O SKU precisa corresponder por inteiro ao nome cadastrado ou original de uma única base PDF (sem a extensão .pdf). Os demais ficam fora do CSV automático. A etiqueta correspondente aparece em Pedidos manuais. Maiúsculas, acentos e sufixos precisam coincidir.
+            Todas as linhas são mantidas no CSV. O SKU usa o tratamento de modelos já cadastrado; bases não identificadas ficam disponíveis para revisão. A separação dos pedidos manuais acontece nas etiquetas pelo rastreio, sem retirar linhas da planilha.
             Se você já preencheu os nomes para impressão no XLSX, indique a coluna em Nome para personalização.
           </p>
           <div className="flex flex-wrap gap-3">
