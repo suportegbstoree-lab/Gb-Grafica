@@ -6,8 +6,8 @@ import { memoryFirestore } from '../test/helpers/memoryFirestore.js';
 import { createStaffPdfLibraryRouter } from '../src/server/staffPdfLibrary.js';
 import { createStaffDocumentRouters } from '../src/server/staffDocuments.js';
 import { labelTrackingIndex } from '../src/server/staffLabelTracking.js';
-import { recordManualWorksheet } from '../src/server/workshopManualOrders.js';
-import { importProductionOrders, workshopProductionRouter } from '../src/server/workshopProduction.js';
+import { manualOrderRef } from '../src/server/workshopManualOrders.js';
+import { workshopProductionRouter } from '../src/server/workshopProduction.js';
 
 /** Isolated real routers, Firestore and Storage substitutes. No production credentials or network. */
 export function mountE2EWorkshopManual(app: express.Express) {
@@ -55,14 +55,15 @@ export function mountE2EWorkshopManual(app: express.Express) {
       page.drawText(products[i], { x: 20, y: 390, size: 16, font }); page.drawText(barcode, { x: 20, y: 350, size: 13, font });
       await bucket.file(`staff-label-imports/${importId}/${revision}/${i + 1}.pdf`).save(Buffer.from(await pdf.save()), { metadata: { contentType: 'application/pdf' } });
     }
-    await importProductionOrders(db, [
-      { barcode: '0001234567890000', reference: 'Caderno 10', dueDay: '2026-12-02', units: ['caderno-10'] },
-      { barcode: '0001234567890001', reference: 'Caderno 2', dueDay: '2026-12-05', units: ['caderno-2'] },
-    ]);
-    await recordManualWorksheet(db, '11111111-1111-4111-8111-111111111111', [
-      { barcode: '0001234567890000', matched: false, dueDay: '2026-12-02' },
-      { barcode: '0001234567890001', matched: false, dueDay: '2026-12-05' },
-    ], { uid: 'ana', admin: false }, Date.now());
+    // Orphan labels may have saved deadline/origin metadata, but no worksheet membership.
+    for (const [barcode, dueDay] of [['0001234567890000', '2026-12-02'], ['0001234567890001', '2026-12-05']])
+      docs.set(manualOrderRef(db, barcode).path, { barcode, dueDay });
+    router.post('/seed-manual-metadata', (req, res) => {
+      const { barcode, dueDay = null, marketplace } = req.body;
+      const path = manualOrderRef(db, barcode).path;
+      docs.set(path, { ...docs.get(path), barcode, dueDay, ...(marketplace ? { marketplace } : {}) });
+      res.json({ ok: true });
+    });
     router.use('/production', (_req, res, next) => { res.locals.user = { uid: 'ana', admin: false, permissions: ['documents.generate'] }; next(); }, workshopProductionRouter(() => db));
     router.get('/files/:file', (req, res) => { const entry = objects.get(Buffer.from(req.params.file, 'base64url').toString()); if (!entry) return void res.sendStatus(404); res.type(entry.meta.contentType || 'application/pdf').send(entry.bytes); });
     router.put('/files/:file', express.raw({ type: 'application/pdf', limit: '50mb' }), async (req, res) => {

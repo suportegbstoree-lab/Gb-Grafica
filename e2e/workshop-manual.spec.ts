@@ -136,7 +136,7 @@ test('novos trabalhos livres começam com o molde fornecido e permitem remover o
 });
 
 
-test('etiquetas filtram e ordenam pelo prazo do XLSX sem usar data de importação', async ({ page, request }) => {
+test('etiquetas filtram e ordenam pelo prazo de postagem sem usar data de importação', async ({ page, request }) => {
   const scope = await open(page);
   await page.getByRole('button', { name: /Cadernos com foto.*[12] etiqueta/ }).click();
   const labels = page.getByRole('region', { name: 'Etiquetas de Cadernos com foto' });
@@ -148,7 +148,7 @@ test('etiquetas filtram e ordenam pelo prazo do XLSX sem usar data de importaç�
   await labels.getByLabel('Prazo de postagem', { exact: true }).fill('2026-12-02'); expect(await titles()).toEqual(['Caderno 10']);
   await labels.getByLabel('Buscar etiquetas').fill('SKU1'); await expect(labels.getByText('Nenhuma etiqueta encontrada nesta categoria.')).toBeVisible();
   await labels.getByLabel('Buscar etiquetas').fill(''); await labels.getByRole('button', { name: 'Limpar filtro de prazo' }).click();
-  const result = await request.post('/__e2e/manual/' + scope + '/library/manual-orders/worksheet', { data: { sourceId: '11111111-1111-4111-8111-111111111111', orders: [{ barcode: '0001234567890001', matched: false, dueDay: null }] } }); expect(result.ok()).toBe(true);
+  const result = await request.post('/__e2e/manual/' + scope + '/seed-manual-metadata', { data: { barcode: '0001234567890001', dueDay: null } }); expect(result.ok()).toBe(true);
   await page.getByRole('button', { name: 'Atualizar pedidos manuais' }).click(); await expect(sort).toBeEnabled();
   await expect(labels.getByRole('button', { name: /^Caderno 2 / })).toContainText('Prazo de postagem não identificado');
   for (const value of ['deadline-asc', 'deadline-desc']) { await sort.selectOption(value); expect(await titles()).toEqual(['Caderno 10', 'Caderno 2']); }
@@ -162,10 +162,10 @@ test('falha na correspondência avisa e não libera classificação sem verifica
   await expect(page.getByRole('button', { name: /Cadernos com foto/ })).toBeDisabled();
 });
 
-test('manual conserva origem da planilha e retoma recibo perdido sem duplicar PDF nem lote', async ({ page, request }) => {
+test('manual conserva origem informada e retoma recibo perdido sem duplicar PDF nem lote', async ({ page, request }) => {
   test.setTimeout(60000);
   const scope = await open(page);
-  const routed = await request.post('/__e2e/manual/' + scope + '/library/manual-orders/worksheet', { data: { sourceId: randomUUID(), orders: [{ barcode: '0001234567890001', matched: false, dueDay: '2026-12-05', marketplace: 'shopee' }] } }); expect(routed.ok()).toBe(true);
+  const routed = await request.post('/__e2e/manual/' + scope + '/seed-manual-metadata', { data: { barcode: '0001234567890001', dueDay: '2026-12-05', marketplace: 'shopee' } }); expect(routed.ok()).toBe(true);
   await page.getByRole('button', { name: 'Atualizar pedidos manuais' }).click();
   await edit(page, 'Caderno 2'); await page.getByRole('button', { name: 'Adicionar à fila principal', exact: true }).click();
   await expect(page.getByRole('article')).toContainText('Origem · Shopee');

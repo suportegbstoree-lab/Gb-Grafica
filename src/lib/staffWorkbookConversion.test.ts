@@ -52,6 +52,7 @@ test('sem biblioteca e com biblioteca incompleta a conversão mantém todos os r
   assert.equal(result.rows.length, 3); assert.equal(result.report.unmatched, 2); assert.deepEqual(result.models, {});
   const incomplete = convertStaffWorkbook({ ...settings, rows: [row('Floral')], truncated: true });
   assert.equal(incomplete.rows.length, 2); assert.equal(incomplete.report.incomplete, true); assert.deepEqual(incomplete.models, {});
+  assert.deepEqual(workbookManualRouting(incomplete), [{ barcode: '000123', matched: true, dueDay: '2026-12-04', marketplace: 'shopee' }]);
   for (const quantity of ['0', '1.5', '10001']) assert.throws(() => convertStaffWorkbook({ ...settings, rows: [[...rows[0].slice(0, 5), quantity, '']] }), /quantidade|10.000/);
 });
 
@@ -59,7 +60,7 @@ test('data do relatório usa o dia da conversão em São Paulo', () => {
   assert.equal(workbookReportDate(settings.now), '02/12/2026');
 });
 
-test('a separação das etiquetas exige rastreio completo e base identificada, sem filtrar a planilha', () => {
+test('a separação das etiquetas usa apenas o rastreio completo da planilha, mesmo sem base ou em pedido misto', () => {
   const result = convertStaffWorkbook({ ...settings, rows: [
     ['A', 'KIT-Floral-A5', '000123', 'Ana', '2026-12-04', '1', ''],
     ['B', 'SEM BASE', '000124', 'Bia', '2026-12-05', '1', ''],
@@ -69,8 +70,8 @@ test('a separação das etiquetas exige rastreio completo e base identificada, s
   assert.equal(result.rows.length, 5);
   assert.deepEqual(workbookManualRouting(result), [
     { barcode: '000123', matched: true, dueDay: '2026-12-04' },
-    { barcode: '000124', matched: false, dueDay: '2026-12-05' },
-    { barcode: '000125', matched: false, dueDay: '2026-12-06' },
+    { barcode: '000124', matched: true, dueDay: '2026-12-05' },
+    { barcode: '000125', matched: true, dueDay: '2026-12-06' },
   ]);
 });
 

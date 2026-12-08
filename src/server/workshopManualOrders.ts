@@ -25,14 +25,15 @@ export async function manualOrderStatus(db: Firestore, barcode: string, tx?: Tra
   const record = manual.data(), order = production.data();
   const verified = record?.barcode === barcode ? record : undefined;
   const marketplace = verified && 'marketplace' in verified ? verified.marketplace : order?.barcode === barcode ? order.marketplace : undefined;
-  return { inWorksheet: typeof verified?.worksheetMatch === 'boolean' ? verified.worksheetMatch : order?.barcode === barcode && order.imported === true,
+  // Legacy false meant "base missing", but still proves the tracking code was in a worksheet.
+  return { inWorksheet: typeof verified?.worksheetMatch === 'boolean' || order?.barcode === barcode && order.imported === true,
     ...(isStaffPdfMarketplace(marketplace) ? { marketplace } : {}),
     done: Number.isFinite(verified?.completedAt), dueDay: verified && 'dueDay' in verified ? validDay(verified.dueDay) ? verified.dueDay : null : validDay(order?.dueDay) ? order.dueDay : null,
     ...(Number.isFinite(verified?.completedAt) ? { completedAt: verified!.completedAt, batchId: verified!.batchId, documentId: verified!.documentId } : {}) };
 }
 export async function checkManualOrder(db: Firestore, barcode: string, tx?: Transaction) {
   const status = await manualOrderStatus(db, barcode, tx);
-  if (status.inWorksheet && !status.done) throw new OperationsError('Esta etiqueta já corresponde a um pedido automático da planilha. Atualize os pedidos manuais para evitar duplicação.', 409);
+  if (status.inWorksheet && !status.done) throw new OperationsError('Esta etiqueta já corresponde a um pedido da planilha. Atualize os pedidos manuais para evitar duplicação.', 409);
 }
 export async function recordManualWorksheet(db: Firestore, sourceId: unknown, input: unknown, actor: WorkActor, now: number) {
   if (typeof sourceId !== 'string' || !/^[a-f0-9-]{36}$/.test(sourceId) || !Array.isArray(input) || input.length < 1 || input.length > 25)
@@ -45,9 +46,10 @@ export async function recordManualWorksheet(db: Firestore, sourceId: unknown, in
     let changed = false;
     orders.forEach((order, index) => {
       const old = saved[index].data();
-      if (old?.barcode === order.barcode && old.worksheetSource === sourceId && old.worksheetMatch === order.matched && old.dueDay === order.dueDay && (old.marketplace ?? undefined) === order.marketplace) return;
+      if (old?.barcode === order.barcode && old.worksheetSource === sourceId && old.worksheetMatch === true && old.dueDay === order.dueDay && (old.marketplace ?? undefined) === order.marketplace) return;
       changed = true;
-      tx.set(refs[index], { barcode: order.barcode, worksheetSource: sourceId, worksheetMatch: order.matched, dueDay: order.dueDay, marketplace: order.marketplace ?? null, worksheetUpdatedAt: now, worksheetUpdatedBy: actor.uid }, { merge: true });
+      // Older tabs may send matched:false based on the base; membership is independent of that flag.
+      tx.set(refs[index], { barcode: order.barcode, worksheetSource: sourceId, worksheetMatch: true, dueDay: order.dueDay, marketplace: order.marketplace ?? null, worksheetUpdatedAt: now, worksheetUpdatedBy: actor.uid }, { merge: true });
     });
     if (changed) touchManualDesigns(db, tx);
   });

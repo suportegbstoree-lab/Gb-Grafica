@@ -20,6 +20,7 @@ export interface ManualOrderStatus {
   inWorksheet: boolean; done: boolean; dueDay: string | null;
   completedAt?: number; batchId?: string; documentId?: string;
 }
+// matched is retained for older clients; every submitted row establishes worksheet membership.
 export interface ManualWorksheetOrder { barcode: string; matched: boolean; dueDay: string | null; marketplace?: StaffPdfMarketplace }
 export interface StaffManualOrdersApi {
   lookup(barcodes: string[]): Promise<Record<string, ManualOrderStatus>>;

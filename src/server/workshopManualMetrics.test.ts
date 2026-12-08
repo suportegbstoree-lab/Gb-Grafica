@@ -22,7 +22,8 @@ test('indicadores retroativos deduplicam rastreios, respeitam XLSX, exclusões, 
   m.docs.set(PRODUCTION_ORDERS + '/' + productionOrderId(legacy), { barcode: legacy, imported: true });
   m.docs.set(PRODUCTION_ORDERS + '/' + productionOrderId('CANCELADA'), { barcode: 'CANCELADA', cancelled: true });
   m.docs.set(PRODUCTION_ORDERS + '/' + productionOrderId('ENVIADA'), { barcode: 'ENVIADA', shippedDay: day });
-  await recordManualWorksheet(m.db, 'a'.repeat(36), [{ barcode: manual, matched: false, dueDay: '2026-12-03' }, { barcode: automatic, matched: true, dueDay: day }], actor, now);
+  m.docs.set(manualOrderRef(m.db, manual).path, { barcode: manual, dueDay: '2026-12-03' });
+  await recordManualWorksheet(m.db, 'a'.repeat(36), [{ barcode: automatic, matched: true, dueDay: day }], actor, now);
   assert.deepEqual(await readManualDesignMetrics(m.db, day), { pending: 1, overdue: 1, doneToday: 0, withoutTracking: 1 });
   await m.db.runTransaction(async tx => { const complete = await prepareManualCompletion(m.db, tx, manual, { completedAt: new Date(now).toISOString(), batchId: 'a'.repeat(32), documentId: 'b'.repeat(32) }, actor); complete(); });
   assert.deepEqual(await readManualDesignMetrics(m.db, day), { pending: 0, overdue: 0, doneToday: 1, withoutTracking: 1 });
@@ -60,4 +61,12 @@ test('arquivos encerrados não consomem o limite de arquivos ativos nem bloqueia
   const m = memoryFirestore();
   for (let index = 0; index < 501; index++) m.docs.set('_staffLabelImports/' + index.toString(16).padStart(64, '0'), { state: 'ready', revision: 'b'.repeat(32), closedAt: now });
   assert.deepEqual(await readManualDesignMetrics(m.db, day), { pending: 0, overdue: 0, doneToday: 0, withoutTracking: 0 });
+});
+
+test('indicadores retiram classificações antigas por base e mantêm só etiquetas sem correspondência na planilha', async () => {
+  const m = memoryFirestore();
+  label(m, 1, 'COMPLANILHA'); label(m, 2, 'AVULSA');
+  m.docs.set(manualOrderRef(m.db, 'COMPLANILHA').path, { barcode: 'COMPLANILHA', worksheetMatch: false, dueDay: '2026-12-03' });
+  m.docs.set(manualOrderRef(m.db, 'AVULSA').path, { barcode: 'AVULSA', dueDay: '2026-12-03' });
+  assert.deepEqual(await readManualDesignMetrics(m.db, day), { pending: 1, overdue: 1, doneToday: 0, withoutTracking: 0 });
 });

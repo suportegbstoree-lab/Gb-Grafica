@@ -7,15 +7,15 @@ import { manualOrderStatus, manualOrderRef, recordManualWorksheet, prepareManual
 import { importProductionOrders } from './workshopProduction';
 
 const code = '000123456789', source = '11111111-1111-4111-8111-111111111111', actor = { uid: 'staff', admin: false, permissions: ['documents.generate'] as any }, now = 1800000000000;
-test('correspondência usa o rastreio completo; planilha antiga é reconhecida e sem base permanece manual', async () => {
+test('correspondência usa o rastreio completo; planilha antiga é reconhecida e a ausência de base não transforma a etiqueta em manual', async () => {
   const { db } = memoryFirestore();
   assert.deepEqual(await manualOrderStatus(db, code), { inWorksheet: false, done: false, dueDay: null });
   await importProductionOrders(db, [{ barcode: code, reference: 'Pedido', dueDay: '2026-12-03', units: ['item'] }], now);
   assert.equal((await manualOrderStatus(db, code)).inWorksheet, true);
-  await assert.rejects(() => checkManualOrder(db, code), /pedido automático/);
+  await assert.rejects(() => checkManualOrder(db, code), /pedido da planilha/);
   await recordManualWorksheet(db, source, [{ barcode: code, matched: false, dueDay: null }], actor, now);
-  assert.deepEqual(await manualOrderStatus(db, code), { inWorksheet: false, done: false, dueDay: null });
-  await checkManualOrder(db, code);
+  assert.deepEqual(await manualOrderStatus(db, code), { inWorksheet: true, done: false, dueDay: null });
+  await assert.rejects(() => checkManualOrder(db, code), /pedido da planilha/);
   assert.equal((await manualOrderStatus(db, code.slice(1))).inWorksheet, false, 'Zeros fazem parte da identidade');
 });
 
@@ -56,7 +56,7 @@ test('consulta e classificação exigem permissão para gerar PDFs', async () =>
 });
 
 
-test('origem do XLSX acompanha o manual, pode ser corrigida e não mantém marketplace antigo quando removido', async () => {
+test('origem do XLSX acompanha o rastreio, pode ser corrigida e não mantém marketplace antigo quando removido', async () => {
   const { db } = memoryFirestore();
   await recordManualWorksheet(db, source, [{ barcode: code, matched: false, dueDay: null, marketplace: 'shopee' }], actor, now);
   assert.equal((await manualOrderStatus(db, code)).marketplace, 'shopee');
@@ -65,4 +65,22 @@ test('origem do XLSX acompanha o manual, pode ser corrigida e não mantém marke
   await recordManualWorksheet(db, source, [{ barcode: code, matched: false, dueDay: null }], actor, now + 200);
   assert.equal((await manualOrderStatus(db, code)).marketplace, undefined);
   await assert.rejects(() => recordManualWorksheet(db, source, [{ barcode: code, matched: false, dueDay: null, marketplace: 'outro' } as any], actor, now));
+});
+
+test('classificação antiga sem base é corrigida na leitura, sem reimportar nem perder histórico', async () => {
+  const { db, docs } = memoryFirestore(), path = manualOrderRef(db, code).path;
+  const legacy = { barcode: code, worksheetSource: source, worksheetMatch: false, dueDay: '2026-12-03', marketplace: 'shopee' };
+  docs.set(path, legacy);
+  const before = JSON.stringify([...docs]);
+  assert.deepEqual(await manualOrderStatus(db, code), { inWorksheet: true, done: false, dueDay: '2026-12-03', marketplace: 'shopee' });
+  await assert.rejects(() => checkManualOrder(db, code), /pedido da planilha/);
+  assert.equal(JSON.stringify([...docs]), before, 'A leitura retroativa não altera documentos');
+  await recordManualWorksheet(db, source, [{ barcode: code, matched: false, dueDay: '2026-12-03', marketplace: 'shopee' }], actor, now);
+  assert.equal(docs.get(path)!.worksheetMatch, true, 'Aba antiga não restaura o filtro por base');
+  const saved = JSON.stringify([...docs]);
+  await recordManualWorksheet(db, source, [{ barcode: code, matched: false, dueDay: '2026-12-03', marketplace: 'shopee' }], actor, now + 1);
+  assert.equal(JSON.stringify([...docs]), saved, 'Repetir a mensagem antiga é idempotente');
+  docs.set(path, { ...legacy, completedAt: now, batchId: 'batch', documentId: 'document' });
+  const completed = await manualOrderStatus(db, code);
+  assert.equal(completed.done, true); assert.equal(completed.completedAt, now); assert.equal(completed.documentId, 'document');
 });

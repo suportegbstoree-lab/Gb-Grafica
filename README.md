@@ -659,7 +659,7 @@ O [formato de impressão e a ficha de produção](docs/print-production.md) perm
 
 ### Oficina de PDFs da equipe
 
-Biblioteca interna, moldes compatíveis com o programa Python, edição por linhas, fila em lote e XLSX para CSV. A conversão mantém todas as linhas; a separação das etiquetas em Pedidos manuais exige rastreio e base identificada. Veja a [correção de planilhas e etiquetas](docs/correcao-planilhas-e-etiquetas.md). Consulte [o guia de ativação e uso](docs/staff-pdf-workshop.md). As permissões `documents.generate` e `documents.templates.manage` são independentes.
+Biblioteca interna, moldes compatíveis com o programa Python, edição por linhas, fila em lote e XLSX para CSV. A conversão mantém todas as linhas; somente etiquetas sem rastreio correspondente na planilha ficam em Pedidos manuais, independentemente da identificação de base. Veja a [correção de planilhas e etiquetas](docs/correcao-planilhas-e-etiquetas.md). Consulte [o guia de ativação e uso](docs/staff-pdf-workshop.md). As permissões `documents.generate` e `documents.templates.manage` são independentes.
 
 ### Limpeza das etiquetas importadas de teste
 

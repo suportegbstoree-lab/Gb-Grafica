@@ -274,7 +274,7 @@ export default function StaffPdfCsvImport({
         source: { id: conversion.sourceId, name: conversion.name, separator: ',', quantityColumn, workbookId: conversion.workbookId,
           width: headers.length, rows: conversion.rows.map(row => [...row]) } };
     });
-    if (!review && manualOrders && !conversion.report.incomplete) {
+    if (!review && manualOrders) {
       setRoutingError('');
       void saveRouting(conversion.sourceId, workbookManualRouting(conversion)).catch(error => { if (routingLive.current) setRoutingError(error.message || 'Não foi possível atualizar a separação das etiquetas.'); });
     }
@@ -421,23 +421,19 @@ export default function StaffPdfCsvImport({
     deadline: staffPdfDeadlineColumn(headers),
   }, getBarcode, source?.productionUnits), [source, imported, columns, marketplaceColumn, barcodeIndex, codes, observations]);
   const productionSignature = JSON.stringify(productionData.orders);
-  const worksheetRouting = React.useMemo(() => {
-    const missing = new Set<string>(), baseIds = new Set(data.bases.map(base => base.id));
-    for (const { row, index } of [...imported, ...(source?.manualRows ?? []), ...observations.filter(order => order.sourceId === source?.id).map(order => ({ row: order.cells, index: order.index }))]) {
-      const model = overrides[index] ?? ((row[columns.template] ?? '').trim() ? resolveModel(row[columns.template]) : fallback);
-      if (!model?.baseId || !baseIds.has(model.baseId)) missing.add(labelBarcode(getBarcode(row, index)));
-    }
-    return productionData.orders.map(order => ({ barcode: order.barcode, dueDay: order.dueDay, matched: !missing.has(order.barcode), ...(order.marketplace ? { marketplace: order.marketplace } : {}) }));
-  }, [productionSignature, source, imported, observations, overrides, columns.template, resolveModel, data.bases, fallback, codes, barcodeIndex]);
+  const worksheetRouting = React.useMemo(() => productionData.orders.map(order => ({
+    barcode: order.barcode, dueDay: order.dueDay, matched: true,
+    ...(order.marketplace ? { marketplace: order.marketplace } : {}),
+  })), [productionSignature]);
   const routingSignature = JSON.stringify(worksheetRouting);
   React.useEffect(() => {
-    if (!source || !csv.ready || !manualOrders || data.truncated || !worksheetRouting.length) return;
+    if (!source || !csv.ready || !manualOrders || !worksheetRouting.length) return;
     let live = true; setRoutingError('');
     const timer = setTimeout(() => {
       void saveRouting(source.id, worksheetRouting).catch(error => { if (live) setRoutingError(error.message || 'Não foi possível atualizar a separação das etiquetas.'); });
     }, 350);
     return () => { live = false; clearTimeout(timer); };
-  }, [manualOrders, source?.id, csv.ready, data.truncated, routingSignature]);
+  }, [manualOrders, source?.id, csv.ready, routingSignature]);
 
   const [productionStatus, setProductionStatus] = React.useState(''), [productionError, setProductionError] = React.useState('');
   const [productionRetry, setProductionRetry] = React.useState(0);

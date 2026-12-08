@@ -49,7 +49,7 @@ export async function readManualDesignMetrics(db: Firestore, input: unknown): Pr
     const manualByCode = new Map(manuals.docs.map(doc => [doc.data().barcode, doc.data()])), orderByCode = new Map(orders.docs.map(doc => [doc.data().barcode, doc.data()]));
     for (const code of codes) {
       const manual = manualByCode.get(code), order = orderByCode.get(code);
-      const automatic = typeof manual?.worksheetMatch === 'boolean' ? manual.worksheetMatch : order?.imported === true;
+      const automatic = typeof manual?.worksheetMatch === 'boolean' || order?.imported === true;
       if (automatic || Number.isFinite(manual?.completedAt) || order?.cancelled || order?.shippedDay) continue;
       result.pending++;
       const due = manual && 'dueDay' in manual ? manual.dueDay : order?.dueDay;

@@ -3,7 +3,6 @@ import { createStaffSkuMatcher, expandStaffPdfQuantities, resolveStaffPdfCsvMode
 import { UNCATEGORIZED_PDFS } from './staffPdfCategory.js';
 import { readProductionCsv } from './workshopProduction.js';
 import type { ManualWorksheetOrder } from './workshopManualOrders.js';
-import { labelBarcode } from './staffLabelTracking.js';
 
 export interface StaffWorkbookReport {
   name: string; createdAt: number; matched: number; unmatched: number; incomplete?: true;
@@ -54,10 +53,9 @@ export function convertStaffWorkbook(input: {
 export const workbookReportDate = (timestamp: number) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(timestamp));
 export function workbookManualRouting(conversion: StaffWorkbookConversion): ManualWorksheetOrder[] {
   const rows = conversion.rows.slice(1).map((row, index) => ({ row, index: index + 1 }));
-  const headers = conversion.rows[0], manual = new Set(conversion.unresolved.map(row => row.index));
-  const unresolvedCodes = new Set(rows.filter(row => manual.has(row.index)).map(({ row }) => labelBarcode(row[1] ?? '')));
+  const headers = conversion.rows[0];
   const parsed = readProductionCsv(rows, { reference: 0, template: 2, marketplace: headers.indexOf('origem'), deadline: headers.indexOf('prazo_envio') }, row => row[1] ?? '');
-  return parsed.orders.map(order => ({ barcode: order.barcode, dueDay: order.dueDay, matched: !unresolvedCodes.has(order.barcode), ...(order.marketplace ? { marketplace: order.marketplace } : {}) }));
+  return parsed.orders.map(order => ({ barcode: order.barcode, dueDay: order.dueDay, matched: true, ...(order.marketplace ? { marketplace: order.marketplace } : {}) }));
 }
 
 /** Recover rows hidden by the previous exact-SKU filter, preserving original indices and edits. */

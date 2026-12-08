@@ -1,4 +1,4 @@
-import { recordManualWorksheet, prepareManualCompletion } from '../src/server/workshopManualOrders.js';
+import { recordManualWorksheet, manualOrderRef, prepareManualCompletion } from '../src/server/workshopManualOrders.js';
 import { touchManualDesigns } from '../src/server/workshopManualSignals.js';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
@@ -36,7 +36,8 @@ export function mountE2EWorkshopProduction(app: express.Express) {
         memory.docs.set('_staffLabelImports/' + importId, { state: 'ready', revision });
         memory.docs.set(`_staffLabelImports/${importId}/versions/${revision}/pages/${number}`, { state: 'ready', label: { tracking: { barcode } } });
         await memory.db.runTransaction(async tx => { touchManualDesigns(memory.db, tx, true); });
-        await recordManualWorksheet(memory.db, randomUUID(), [{ barcode, matched: automatic, dueDay }], res.locals.user, Date.now());
+        if (automatic) await recordManualWorksheet(memory.db, randomUUID(), [{ barcode, matched: true, dueDay }], res.locals.user, Date.now());
+        else { const path = manualOrderRef(memory.db, barcode).path; memory.docs.set(path, { ...memory.docs.get(path), barcode, dueDay }); }
         if (done) await memory.db.runTransaction(async tx => { const save = await prepareManualCompletion(memory.db, tx, barcode, { batchId: 'a'.repeat(32), documentId: 'b'.repeat(32), completedAt: new Date().toISOString() }, res.locals.user); save(); });
         res.json({ ok: true });
       })().catch(next); return;

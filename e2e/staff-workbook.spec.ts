@@ -92,15 +92,20 @@ test('biblioteca incompleta permite conversão sem descartar linhas e relatório
 });
 
 
-test('XLSX retira só as etiquetas automáticas de Pedidos manuais e deixa as sem base em A fazer', async ({ page }) => {
+test('XLSX mantém pedidos sem base na planilha e só deixa etiquetas ausentes em Pedidos manuais', async ({ page, request }) => {
   const scope = randomUUID(); await page.goto('/__e2e/manual-orders?scope=' + scope);
   await area(page, 'Planilha e CSV', 'csv');
   const automatic = row('001', 'Kit de teste'); automatic[2] = '0001234567890001';
-  const manual = row('002', 'Personalizado sem base'); manual[2] = '0001234567890000';
-  await page.getByLabel('Arquivo XLSX', { exact: true }).setInputFiles({ name: 'Roteamento.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: workbook([automatic, manual]) });
-  await download(page, 'Baixar CSV selecionado');
+  const withoutBase = row('002', 'Sem base'); withoutBase[2] = '0001234567890002';
+  await page.getByLabel('Arquivo XLSX', { exact: true }).setInputFiles({ name: 'Roteamento.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: workbook([automatic, withoutBase]) });
+  const converted = parseStaffPdfCsv((await download(page, 'Baixar CSV selecionado')).bytes.toString('utf8'));
+  expect(converted).toHaveLength(3); expect(converted[2][2]).toBe('Sem base');
+  const lookup = async (barcode: string) => (await (await request.post('/__e2e/manual/' + scope + '/library/manual-orders/lookup', { data: { barcodes: [barcode] } })).json()).orders[barcode];
+  await expect.poll(async () => (await lookup('0001234567890002')).inWorksheet).toBe(true);
+  expect((await lookup('0001234567890000')).inWorksheet).toBe(false);
   await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
   await expect(page.getByRole('button', { name: /Cadernos com foto.*1 etiqueta/ })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /Adesivos.*0 etiqueta/ })).toBeVisible();
   await page.getByRole('button', { name: /Cadernos com foto.*1 etiqueta/ }).click();
   const labels = page.getByRole('region', { name: 'Etiquetas de Cadernos com foto' });
   await expect(labels.getByRole('button', { name: /^Caderno 10 / })).toBeVisible();
@@ -163,19 +168,24 @@ test('rascunho antigo recupera linhas ocultadas sem mudar a identidade da fonte 
   expect(saved.source.id).toBe(sourceId); expect(saved.source.manualRows).toBeUndefined(); expect(saved.source.rows[1][0]).toBe('00001'); expect(saved.source.rows[2][3]).toBe('NOME REVISTO');
 });
 
-test('etiqueta só sai de Pedidos manuais quando a linha CSV tiver base identificada, inclusive após revisão', async ({ page, request }) => {
+test('CSV reconhece rastreios sem depender da base e revisar o modelo não muda a classificação', async ({ page, request }) => {
   const scope = randomUUID(); await page.goto('/__e2e/manual-orders?scope=' + scope); await area(page, 'Planilha e CSV', 'csv');
+  const sent: boolean[] = [];
+  await page.route('**/manual-orders/worksheet', async route => { sent.push(...route.request().postDataJSON().orders.map((order: any) => order.matched)); await route.continue(); });
   const rows = [['pedido_plataforma', 'barcode', 'af_clean', 'nome', 'prazo_envio', 'origem'], ['001', '0001234567890001', 'Kit de teste', 'ANA', '2026-12-05', 'Shopee'], ['002', '0001234567890000', 'SEM BASE', 'BIA', '2026-12-06', 'Shopee']];
   await page.getByLabel('Arquivo CSV', { exact: true }).setInputFiles({ name: 'pedidos.csv', mimeType: 'text/csv', buffer: Buffer.from(selectedColumnsCsv(rows, [0, 1, 2, 3, 4, 5], ',')) });
   const lookup = async () => (await (await request.post('/__e2e/manual/' + scope + '/library/manual-orders/lookup', { data: { barcodes: ['0001234567890001', '0001234567890000'] } })).json()).orders;
-  await expect.poll(async () => (await lookup())['0001234567890001'].inWorksheet).toBe(true);
-  expect((await lookup())['0001234567890000'].inWorksheet).toBe(false);
+  await expect.poll(async () => (await lookup())['0001234567890000'].inWorksheet).toBe(true);
+  expect((await lookup())['0001234567890001'].inWorksheet).toBe(true);
+  await expect(page.getByLabel('Base do registro 3')).toHaveValue('');
   expect(parseStaffPdfCsv((await download(page, 'Baixar CSV revisado')).bytes.toString('utf8'))).toHaveLength(3);
   await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
-  await expect(page.getByRole('button', { name: /Cadernos com foto.*1 etiqueta/ })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /Cadernos com foto.*0 etiqueta/ })).toBeVisible();
   await area(page, 'Planilha e CSV', 'csv');
   await page.getByLabel('Base do registro 3').selectOption('a'.repeat(32));
-  await expect.poll(async () => (await lookup())['0001234567890000'].inWorksheet).toBe(true);
+  await page.getByLabel('Base do registro 3').selectOption('');
+  expect((await lookup())['0001234567890000'].inWorksheet).toBe(true);
+  expect(sent.length).toBeGreaterThan(0); expect(sent.every(Boolean)).toBe(true);
   await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
   await expect(page.getByRole('button', { name: /Cadernos com foto.*0 etiqueta/ })).toBeVisible();
 });
