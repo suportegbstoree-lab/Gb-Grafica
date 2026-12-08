@@ -38,16 +38,25 @@ export default function StaffPdfBaseImport({
   disabled,
   onBusy,
   onImported,
+  inputRef,
+  onEditBase,
+  onDismiss,
+  editLabel = "Criar molde desta base",
 }: {
   api: StaffPdfApi;
   bases: StaffPdfBase[];
   disabled: boolean;
   onBusy: (busy: boolean) => void;
   onImported: () => Promise<void>;
+  inputRef?: React.Ref<HTMLInputElement>;
+  onEditBase?: (id: string) => void;
+  onDismiss?: () => void;
+  editLabel?: string;
 }) {
   const [rows, setRows] = React.useState<UploadRow[]>();
   const [single, setSingle] = React.useState<File>();
   const [category, setCategory] = React.useState("");
+  const [newCategory, setNewCategory] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
   const [progress, setProgress] = React.useState("");
@@ -114,6 +123,7 @@ export default function StaffPdfBaseImport({
     setSingle(undefined);
     setError("");
     setProgress("");
+    return next;
   }
   function chooseSingle(file?: File) {
     if (!file || busy) return;
@@ -123,6 +133,7 @@ export default function StaffPdfBaseImport({
     }
     setSingle(file);
     setCategory("");
+    setNewCategory(categories.length === 0);
     setError("");
   }
   function chooseFolder(files: File[]) {
@@ -170,8 +181,8 @@ export default function StaffPdfBaseImport({
   const identities = pending.map((row) => key(row.file.name, row.category));
   const repeatedNames = new Set(identities).size !== identities.length;
 
-  async function send() {
-    if (running.current || !pending.length || repeatedNames) return;
+  async function send(selected = pending) {
+    if (running.current || !selected.length || new Set(selected.map(row => key(row.file.name, row.category))).size !== selected.length) return;
     running.current = true;
     stop.current = false;
     setBusy(true);
@@ -180,7 +191,7 @@ export default function StaffPdfBaseImport({
     let count = 0;
     let failures = 0;
     try {
-      for (const row of pending) {
+      for (const row of selected) {
         if (!alive.current || stop.current) break;
         const attempted = count + failures;
         if (attempted && attempted % 20 === 0) {
@@ -196,7 +207,7 @@ export default function StaffPdfBaseImport({
           if (!alive.current || stop.current) break;
         }
         setProgress(
-          `Enviando ${row.file.name} · ${attempted + 1} de ${pending.length}`,
+          `Enviando ${row.file.name} · ${attempted + 1} de ${selected.length}`,
         );
         let storedBaseId = row.storedBaseId;
         try {
@@ -222,7 +233,7 @@ export default function StaffPdfBaseImport({
             setRows((old) =>
               old?.map((item) =>
                 item === row
-                  ? { ...item, status: "ready", error: undefined }
+                  ? { ...item, status: "ready", storedBaseId, error: undefined }
                   : item,
               ),
             );
@@ -284,6 +295,7 @@ export default function StaffPdfBaseImport({
           disabled={disabled || busy}
           type="file"
           aria-label="Selecionar base PDF"
+          ref={inputRef}
           accept="application/pdf,.pdf"
           className="sr-only"
           onChange={(e) => {
@@ -318,7 +330,7 @@ export default function StaffPdfBaseImport({
       {single && (
         <EditorModal
           title="Categoria do PDF"
-          onClose={() => setSingle(undefined)}
+          onClose={() => { setSingle(undefined); onDismiss?.(); }}
           closeLabel="Fechar categoria do PDF"
           doneLabel="Cancelar"
           footerText=""
@@ -327,7 +339,8 @@ export default function StaffPdfBaseImport({
             onSubmit={(e) => {
               e.preventDefault();
               try {
-                plan([{ file: single, category }]);
+                const selected = plan([{ file: single, category }]).filter(row => row.selected);
+                if (selected.length) void send(selected);
               } catch (e) {
                 setError((e as Error).message);
               }
@@ -336,21 +349,21 @@ export default function StaffPdfBaseImport({
             <p className="mb-3 break-words text-sm">{single.name}</p>
             <label className="block text-sm">
               Categoria
-              <input
+              <select
+                aria-label="Categoria"
                 className={field}
-                list="staff-pdf-import-categories"
-                maxLength={100}
                 required
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                placeholder="Escolha ou escreva uma categoria"
-              />
-              <datalist id="staff-pdf-import-categories">
+                value={newCategory ? "__new_category__" : category}
+                onChange={(e) => { setNewCategory(e.target.value === "__new_category__"); setCategory(e.target.value === "__new_category__" ? "" : e.target.value); }}
+              >
+                <option value="">Selecione uma categoria</option>
                 {categories.map((name) => (
-                  <option key={name} value={name} />
+                  <option key={name} value={name}>{name}</option>
                 ))}
-              </datalist>
+                <option value="__new_category__">Criar nova categoria…</option>
+              </select>
             </label>
+            {newCategory && <label className="mt-3 block text-sm">Nome da nova categoria<input className={field} required maxLength={100} value={category} onChange={e => setCategory(e.target.value)} autoComplete="off" /></label>}
             {error && (
               <p role="alert" className="mt-3 text-red-300">
                 {error}
@@ -358,9 +371,9 @@ export default function StaffPdfBaseImport({
             )}
             <button
               type="submit"
-              className="mt-3 rounded-lg bg-pink-600 px-4 py-2"
+              className="admin-primary-action mt-4"
             >
-              Continuar
+              Enviar PDF
             </button>
           </form>
         </EditorModal>
@@ -373,13 +386,18 @@ export default function StaffPdfBaseImport({
           onClose={() => {
             setRows(undefined);
             setError("");
+            onDismiss?.();
           }}
           closeLabel="Fechar importação de bases"
-          doneLabel="Concluir"
+          doneLabel={pending.length ? "Fechar importação" : "Concluir"}
           footerText=""
+          footerActions={<>
+            <button type="button" disabled={busy || !pending.length || repeatedNames} className="admin-primary-action" onClick={() => void send()}>Enviar {pending.length} PDF(s)</button>
+            {busy && <button type="button" className={button} onClick={() => { stop.current = true; wake.current?.(); }}>Parar após este arquivo</button>}
+          </>}
         >
-          <div className="max-h-[55vh] overflow-auto">
-            <table className="w-full min-w-[34rem] text-left text-sm">
+          <div>
+            <table className="admin-record-table w-full text-left text-sm">
               <thead>
                 <tr>
                   <th className="p-2">Enviar</th>
@@ -391,7 +409,7 @@ export default function StaffPdfBaseImport({
               <tbody>
                 {rows.map((row, index) => (
                   <tr key={index} className="border-t border-gray-800">
-                    <td className="p-2">
+                    <td data-label="Enviar" className="p-2">
                       <input
                         type="checkbox"
                         disabled={busy || row.status === "ready"}
@@ -412,7 +430,7 @@ export default function StaffPdfBaseImport({
                         }
                       />
                     </td>
-                    <td className="break-words p-2">
+                    <td data-label="Arquivo" className="break-words p-2">
                       {row.file.name}
                       {row.alphabet && (
                         <span className="block text-xs text-gray-400">
@@ -420,14 +438,15 @@ export default function StaffPdfBaseImport({
                         </span>
                       )}
                     </td>
-                    <td className="p-2">{row.category}</td>
-                    <td className="p-2">
-                      {row.status === "ready"
+                    <td data-label="Categoria" className="p-2">{row.category}</td>
+                    <td data-label="Situação" className="p-2">
+                      <span>{row.status === "ready"
                         ? "Enviado"
                         : row.error ||
                           (row.replacement
                             ? "Já existe. Marque para substituir."
-                            : "Novo PDF")}
+                            : "Novo PDF")}</span>
+                      {row.status === "ready" && row.storedBaseId && onEditBase && <button type="button" disabled={busy || !bases.some(base => base.id === row.storedBaseId)} className="mt-2 block rounded-lg border border-pink-400/50 px-3 py-2 font-semibold text-pink-200" onClick={() => { const id = row.storedBaseId!; setRows(undefined); onEditBase(id); }}>{editLabel}</button>}
                     </td>
                   </tr>
                 ))}
@@ -450,28 +469,6 @@ export default function StaffPdfBaseImport({
               {progress}
             </p>
           )}
-          <div className="mt-3 flex gap-3">
-            <button
-              type="button"
-              disabled={busy || !pending.length || repeatedNames}
-              className={button}
-              onClick={() => void send()}
-            >
-              Enviar {pending.length} PDF(s)
-            </button>
-            {busy && (
-              <button
-                type="button"
-                className={button}
-                onClick={() => {
-                  stop.current = true;
-                  wake.current?.();
-                }}
-              >
-                Parar após este arquivo
-              </button>
-            )}
-          </div>
         </EditorModal>
       )}
     </div>

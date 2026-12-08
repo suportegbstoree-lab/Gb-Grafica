@@ -1,7 +1,7 @@
 import { useCompactLayout } from '../hooks/useCompactLayout';
 import { ADMIN_ICON_ACTION, ADMIN_DELETE_ACTION } from './AdminActionButton';
 import React from "react";
-import { Edit2, FolderOpen, TextCursorInput, Trash2 } from "lucide-react";
+import { Edit2, FolderOpen, Search, TextCursorInput, Trash2 } from "lucide-react";
 import EditorModal from "./EditorModal";
 import ConfirmDialog from "./ConfirmDialog";
 import StaffPdfBaseImport from "./StaffPdfBaseImport";
@@ -58,6 +58,10 @@ export default function StaffPdfLibraryEditor({
   const compact = useCompactLayout();
   const [mobileMoldPanel, setMobileMoldPanel] = React.useState<'settings' | 'preview'>('settings');
   const [markerEditor, setMarkerEditor] = React.useState(false);
+  const [basePicker, setBasePicker] = React.useState(false);
+  const baseImportInput = React.useRef<HTMLInputElement>(null);
+  const baseImportButton = React.useRef<HTMLButtonElement>(null);
+  const baseSelection = React.useRef<HTMLSelectElement>(null);
   const [operationBusy, setBusy] = React.useState(false),
     [error, setError] = React.useState(""),
     [message, setMessage] = React.useState(""),
@@ -190,10 +194,29 @@ export default function StaffPdfLibraryEditor({
     if (rows.length > 1) setEditBase(base);
     else open(rows[0], base);
   }
+  async function selectBase(id: string) {
+    const linked = data.bases.find(item => item.id === id);
+    if (id && !linked) { setError("A base ainda não está disponível. Atualize a biblioteca e tente novamente."); return; }
+    setBaseId(id); setOriginal(null);
+    setEditing(old => old && ({ ...old,
+      name: old.name.trim() || (linked ? unusedName(linked) : ""),
+      layout: { ...old.layout, base_pdf_name: linked ? staffPdfSourceName(linked) : undefined, base_id: id || undefined },
+    }));
+    if (id) await run(async () => setOriginal(await api.baseFile(id)));
+  }
+  function useUploadedBase(id: string) {
+    const linked = data.bases.find(item => item.id === id);
+    if (!linked) { setError("O envio terminou, mas a biblioteca precisa ser atualizada para associar esta base."); return; }
+    if (editing) void selectBase(id).then(() => baseSelection.current?.focus({ preventScroll: true }));
+    else open(undefined, linked);
+  }
   const patch = (value: Partial<StaffPdfLayout>) =>
     setEditing((old) =>
       old ? { ...old, layout: { ...old.layout, ...value } } : old,
     );
+  const linkedBaseIds = React.useMemo(() => new Set(data.bases.filter(base => base.source === "internal" &&
+    data.layouts.some(row => matchPdfLayout(staffPdfSourceName(base), base.pageCount, [row], base.id)),
+  ).map(base => base.id)), [data.bases, data.layouts]);
   function changeExtra(id: string, update: Partial<StaffPdfLine>) {
     const { text, kind, ...style } = update;
     setEditing((old) => old && ({
@@ -312,9 +335,25 @@ export default function StaffPdfLibraryEditor({
       </>
     );
   }
+  const formatToolbar = previewLines.length > 0 ? (
+    <StaffPdfTextEditor lines={previewLines} selected={previewSelection} fonts={fonts}
+                  disabled={busy} editMainStyle allowTextEditing={false} onSelect={setPreviewSelection}
+                  onChange={(id, update) => {
+                    if (id !== "sample") changeExtra(id, update);
+                    else patch({
+                      ...(update.fontId !== undefined ? { font_name: update.fontId === STAFF_PDF_SYSTEM_FONT.id ? "" : update.fontId } : {}),
+                      ...(update.fontSize !== undefined ? { font_size: update.fontSize } : {}),
+                      ...(update.align !== undefined ? { align: update.align } : {}),
+                      ...(update.color !== undefined ? { color: update.color } : {}),
+                      ...(update.rotation !== undefined ? { text_rotation: update.rotation } : {}),
+                      ...(update.effects !== undefined ? { main_effects: update.effects } : {}),
+                    });
+                  }}
+                />
+  ) : null;
   const saveMoldButton = editing && (<button
                 disabled={busy}
-                className={`${compact ? "flex-1" : "w-full"} rounded-xl bg-pink-500 p-3 font-bold disabled:opacity-40`}
+                className="admin-primary-action rounded-xl px-4 py-3 font-bold disabled:opacity-40"
                 onClick={() =>
                   void run(async () => {
                     const layout = normalizePdfLayout(editing.layout);
@@ -334,6 +373,10 @@ export default function StaffPdfLibraryEditor({
               </button>);
   return (
     <section className="space-y-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-lg font-bold">Bases e moldes da equipe</h3>
+        <button type="button" disabled={busy} onClick={() => open()} className="admin-primary-action">Criar molde</button>
+      </header>
       <div className="rounded-2xl border border-gray-800 p-5">
         <h3 className="font-bold">Bases PDF exclusivas da equipe</h3>
         <p className="mt-2 text-sm text-gray-400">
@@ -345,6 +388,10 @@ export default function StaffPdfLibraryEditor({
           disabled={busy}
           onBusy={setImportBusy}
           onImported={reload}
+          inputRef={baseImportInput}
+          onEditBase={useUploadedBase}
+          onDismiss={() => requestAnimationFrame(() => baseImportButton.current?.focus({ preventScroll: true }))}
+          editLabel={editing ? "Usar no molde atual" : "Criar molde desta base"}
         />
         <div className="mt-3">
           <StaffPdfAlphabetImport
@@ -436,9 +483,9 @@ export default function StaffPdfLibraryEditor({
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-1">
-                          <button type="button" disabled={busy} className={iconButton}
-                            title="Editar molde" aria-label={`Editar ${b.name}`} onClick={() => edit(b)}>
-                            <Edit2 size={16} aria-hidden="true" />
+                          <button type="button" disabled={busy} className={linkedBaseIds.has(b.id) ? iconButton : "rounded-lg border border-pink-400/50 px-3 py-2 text-sm font-semibold text-pink-200"}
+                            title={linkedBaseIds.has(b.id) ? "Editar molde" : "Criar molde"} aria-label={linkedBaseIds.has(b.id) ? `Editar ${b.name}` : `Criar molde para ${b.name}`} onClick={() => edit(b)}>
+                            {linkedBaseIds.has(b.id) ? <Edit2 size={16} aria-hidden="true" /> : "Criar molde"}
                           </button>
                           <button type="button" disabled={busy} className={iconButton}
                             title="Renomear base" aria-label={`Renomear ${b.name}`}
@@ -469,13 +516,6 @@ export default function StaffPdfLibraryEditor({
           Escolha onde os nomes e demais textos aparecem em cada arte.
         </p>
         <div className="flex flex-wrap gap-3">
-          <button
-            disabled={busy}
-            onClick={() => open()}
-            className="rounded-lg bg-purple-600 px-4 py-2"
-          >
-            Criar molde
-          </button>
           <details className="admin-help"><summary>Importar ou exportar moldes</summary><div className="admin-help-content">
           <label
             className="cursor-pointer rounded-lg border border-dashed border-gray-600 px-4 py-2"
@@ -591,18 +631,20 @@ export default function StaffPdfLibraryEditor({
       {editing && (
         <EditorModal
           wide
+          workspace
           title="Editor de molde PDF"
-          footerActions={compact ? saveMoldButton : undefined}
+          footerActions={saveMoldButton}
           busy={busy}
           onClose={() => setEditing(null)}
           closeLabel="Fechar editor de molde"
           doneLabel="Voltar"
           footerText="Salvar atualiza o molde dos produtos vinculados. Itens já na fila precisam ser abertos novamente."
         >
-          {compact && error && <p role="alert" className="text-red-300">{error}</p>}
+          {error && <p role="alert" className="mb-3 shrink-0 text-red-300">{error}</p>}
           {compact && <div role="tablist" aria-label="Editar molde no celular" className="mobile-workspace-tabs"><button type="button" role="tab" aria-selected={mobileMoldPanel === 'settings'} onClick={() => setMobileMoldPanel('settings')}>Ajustes</button><button type="button" role="tab" aria-selected={mobileMoldPanel === 'preview'} onClick={() => setMobileMoldPanel('preview')}>Prévia</button></div>}
-          <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-            <div hidden={compact && mobileMoldPanel !== "settings"} className="min-w-0 space-y-4 lg:max-h-[67vh] lg:overflow-y-auto lg:pr-2">
+          {!compact && <div className="mb-3 shrink-0">{formatToolbar}</div>}
+          <div className="pdf-mold-workspace">
+            <div data-pdf-mold-settings hidden={compact && mobileMoldPanel !== "settings"} className="min-w-0 space-y-4 pr-2">
               <label className="block">
                 Nome do molde
                 <input
@@ -614,10 +656,33 @@ export default function StaffPdfLibraryEditor({
                   className={input}
                 />
               </label>
-              <p className="text-xs text-gray-400">
-                Use um nome distinto para cada molde. A base e a categoria
-                escolhidas ficam associadas a ele.
-              </p>
+              <label className="block">
+                Base para associar e testar
+                <select ref={baseSelection}
+                  aria-label="Base para associar e testar"
+                  value={baseId}
+                  disabled={busy}
+                  onChange={(e) => selectBase(e.target.value)}
+                  className={input}
+                >
+                  <option value="">Selecione uma base</option>
+                  {data.bases.slice().sort((a, b) => compareStaffPdfNames(a.name, b.name)).map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ·{" "}
+                      {b.category ||
+                        (b.source === "catalog"
+                          ? "Produtos"
+                          : UNCATEGORIZED_PDFS)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="rounded-lg border border-gray-700 px-3 py-2 text-sm" disabled={busy} onClick={() => setBasePicker(true)}><Search size={16} className="mr-1 inline" aria-hidden="true" />Buscar base</button>
+                <button ref={baseImportButton} type="button" className="rounded-lg border border-gray-700 px-3 py-2 text-sm" disabled={busy} onClick={() => baseImportInput.current?.click()}>Enviar nova base PDF</button>
+                <button type="button" className="rounded-lg border border-gray-700 px-3 py-2 text-sm" disabled={busy} onClick={() => void run(reload)}>Atualizar bases</button>
+              </div>
+
               <div className="grid gap-3 sm:grid-cols-2">
                 <label>
                   Margem de ajuste (0 a 0,5)
@@ -754,40 +819,6 @@ export default function StaffPdfLibraryEditor({
                   Pasta vinculada · {base.initialFolderName}
                 </p>
               )}
-              <label className="block">
-                Base para associar e testar
-                <select
-                  aria-label="Base para associar e testar"
-                  value={baseId}
-                  disabled={busy}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    const linked = data.bases.find((item) => item.id === id);
-                    setBaseId(id);
-                    patch({
-                      base_pdf_name: linked ? staffPdfSourceName(linked) : undefined,
-                      base_id: id || undefined,
-                    });
-                    setOriginal(null);
-                    if (id)
-                      void run(async () => {
-                        setOriginal(await api.baseFile(id));
-                      });
-                  }}
-                  className={input}
-                >
-                  <option value="">Selecione uma base</option>
-                  {data.bases.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name} ·{" "}
-                      {b.category ||
-                        (b.source === "catalog"
-                          ? "Produtos"
-                          : UNCATEGORIZED_PDFS)}
-                    </option>
-                  ))}
-                </select>
-              </label>
               {base?.source === "internal" && (
                 <div className="space-y-2 text-sm">
                   <p className="text-xs text-gray-300">
@@ -805,37 +836,17 @@ export default function StaffPdfLibraryEditor({
                   className={input}
                 />
               </label>
-              {!compact && error && (
-                <p role="alert" className="text-red-300">
-                  {error}
-                </p>
-              )}
-              {!compact && saveMoldButton}
             </div>
-            <div hidden={compact && mobileMoldPanel !== "preview"} className="min-w-0 space-y-3">
+            <div data-pdf-mold-preview hidden={compact && mobileMoldPanel !== "preview"} className="min-w-0">
               {initialError && (
                 <p role="alert" className="mb-2 text-sm text-red-300">
                   {initialError}
                 </p>
               )}
-              {previewLines.length > 0 && (
-                <StaffPdfTextEditor lines={previewLines} selected={previewSelection} fonts={fonts}
-                  disabled={busy} editMainStyle allowTextEditing={false} onSelect={setPreviewSelection}
-                  onChange={(id, update) => {
-                    if (id !== "sample") changeExtra(id, update);
-                    else patch({
-                      ...(update.fontId !== undefined ? { font_name: update.fontId === STAFF_PDF_SYSTEM_FONT.id ? "" : update.fontId } : {}),
-                      ...(update.fontSize !== undefined ? { font_size: update.fontSize } : {}),
-                      ...(update.align !== undefined ? { align: update.align } : {}),
-                      ...(update.color !== undefined ? { color: update.color } : {}),
-                      ...(update.rotation !== undefined ? { text_rotation: update.rotation } : {}),
-                      ...(update.effects !== undefined ? { main_effects: update.effects } : {}),
-                    });
-                  }}
-                />
-              )}
+              {compact && formatToolbar}
               {original && base ? (
                 <StaffPdfPreview
+                  fill
                   original={original}
                   initial={initial}
                   pageCount={base.pageCount}
@@ -848,7 +859,7 @@ export default function StaffPdfLibraryEditor({
                   onResize={(id, width, height, orientation, origin) => changePreviewBox(id, orientation, { ...origin, width, height })}
                 />
               ) : (
-                <p className="grid min-h-56 place-items-center rounded-xl bg-gray-950 p-3 text-sm text-gray-400">
+                <p className="grid min-h-0 flex-1 place-items-center rounded-xl bg-gray-950 p-3 text-center text-sm text-gray-400">
                   Selecione um PDF para ajustar o molde sobre a página.
                 </p>
               )}
@@ -856,6 +867,15 @@ export default function StaffPdfLibraryEditor({
           </div>
         </EditorModal>
       )}
+      {basePicker && <StaffPdfPicker title="Escolher base para o molde"
+        options={data.bases.slice().sort((a, b) => compareStaffPdfNames(a.name, b.name)).map(item => ({ id: item.id, name: `${item.name} · ${item.category || UNCATEGORIZED_PDFS}` }))}
+        selected={baseId} onChoose={selectBase} onClose={() => {
+          setBasePicker(false);
+          requestAnimationFrame(() => {
+            const editor = baseSelection.current?.closest<HTMLElement>('[role="dialog"]');
+            if (editor && !editor.contains(document.activeElement)) editor.focus({ preventScroll: true });
+          });
+        }} />}
       {editBase && (
         <StaffPdfPicker
           title={`Escolher molde de ${editBase.name}`}

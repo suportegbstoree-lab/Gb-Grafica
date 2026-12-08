@@ -23,6 +23,20 @@ class Program {
     Check(info.Arguments == GBTrayProcess.Quote(script) + " --background", "caminho Unicode/espacos e flag literal");
     try { GBTrayProcess.StartInfo("/outro/node.exe", root); throw new Exception("aceitou Node externo"); } catch (ArgumentException) { }
     try { GBTrayProcess.Quote("arquivo\"injetado"); throw new Exception("aceitou aspas"); } catch (ArgumentException) { }
+    string localPrinter = "Termica USB \" $(literal) & nome";
+    var localFiles = new string[] { Path.Combine(root, "pedido é & literal.pdf"), Path.Combine(root, "segundo (2).PDF") };
+    string request = GBTrayProcess.WriteLocalRequest(root, localPrinter, 3, localFiles);
+    var requestLines = File.ReadAllLines(request);
+    Check(requestLines.Length == 5 && requestLines[0] == "GB_LOCAL_PRINT_V1" && requestLines[2] == "3", "manifesto local e quantidade unica");
+    Check(System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(requestLines[1])) == localPrinter, "nome da impressora deve ser literal");
+    Check(System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(requestLines[3])) == localFiles[0], "caminhos Unicode devem ser literais");
+    var localInfo = GBTrayProcess.LocalStartInfo(node, root, request);
+    Check(localInfo.Arguments == GBTrayProcess.Quote(Path.Combine(root, "local-print.mjs")) + " " + GBTrayProcess.Quote(request), "entrada local separada do agente do site");
+    Check(localInfo.CreateNoWindow && !localInfo.UseShellExecute && localInfo.RedirectStandardInput, "worker local oculto, sem shell e com parada graciosa");
+    try { GBTrayProcess.LocalStartInfo(node, root, Path.Combine(root, "config.json")); throw new Exception("aceitou manifesto fora da pasta local"); } catch (ArgumentException) { }
+    try { GBTrayProcess.WriteLocalRequest(root, localPrinter, 0, localFiles); throw new Exception("aceitou zero copias"); } catch (ArgumentException) { }
+    try { GBTrayProcess.WriteLocalRequest(root, localPrinter, 1, new string[] { localFiles[0], localFiles[0] }); throw new Exception("aceitou PDF repetido"); } catch (ArgumentException) { }
+    try { GBTrayProcess.WriteLocalRequest(root, localPrinter, 1, new string[] { "relativo.pdf" }); throw new Exception("aceitou caminho relativo"); } catch (ArgumentException) { }
     Check(!GBTrayProcess.SafeLog("Bearer segredo https://storage.googleapis.com/file?token=privado").Contains("segredo"), "token exposto");
     Check(!GBTrayProcess.SafeLog("https://storage.googleapis.com/file?token=privado").Contains("privado"), "URL assinada exposta");
     using (var bounded = new GBTrayProcess()) {
@@ -39,11 +53,22 @@ class Program {
       Check(process.ExitCode == 0, "saida nao graciosa"); Check(logs.FindAll(s => s.Contains("PRINT_RECEIPT")).Count == 1, "recibo deve concluir exatamente uma vez");
       Check(!String.Join("\n", logs).Contains("segredo") && !String.Join("\n", logs).Contains("privado"), "diagnostico exposto");
     }
+    File.WriteAllText(Path.Combine(root, "local-print.mjs"), "import{readFileSync}from'node:fs';console.log('LOCAL_STARTED');const p=readFileSync(process.argv[2],'utf8');if(!p.startsWith('GB_LOCAL_PRINT_V1'))process.exit(8);let stop=false;process.stdin.on('data',s=>{if(s.toString().includes('GB_STOP'))stop=true;});setTimeout(()=>{console.log('LOCAL_PRINT_RECEIPT');process.exit(stop?0:9);},400);setTimeout(()=>process.exit(99),5000);");
+    File.WriteAllText(script, "console.log('SHOP_STARTED');process.stdin.on('data',s=>{if(s.toString().includes('GB_STOP'))process.exit(0);});setTimeout(()=>process.exit(99),5000);");
+    using (var shop = new GBTrayProcess()) using (var local = new GBTrayProcess()) {
+      shop.Start(node, root); local.StartLocal(node, root, request); var logs = new List<string>();
+      Wait(() => { logs.AddRange(local.Drain()); return logs.Exists(s => s.Contains("LOCAL_STARTED")); }, "worker local nao iniciou");
+      local.RequestStop(); Check(!local.HasExited, "Sair interrompeu o envio local em andamento");
+      Wait(() => local.HasExited, "worker local nao concluiu o recibo"); logs.AddRange(local.Drain());
+      Check(local.ExitCode == 0 && logs.FindAll(s => s.Contains("LOCAL_PRINT_RECEIPT")).Count == 1, "worker local deve encerrar apos um recibo");
+      Check(!shop.HasExited, "impressao local interferiu no processo do site"); shop.RequestStop(); Wait(() => shop.HasExited, "site nao encerrou normalmente");
+    }
+    File.Delete(request);
     File.WriteAllText(script, "console.error('DEPENDENCIA_AUSENTE');process.exitCode=7;");
     using (var process = new GBTrayProcess()) {
       process.Start(node, root); Wait(() => process.HasExited, "falha nao encerrou");
       Check(process.ExitCode == 7 && String.Join("\n", process.Drain()).Contains("DEPENDENCIA_AUSENTE"), "erro deve ficar disponivel no diagnostico");
     }
-    Console.WriteLine("Bandeja: fontes compiladas, PowerShell valido, processo Node real com argumentos literais, logs limitados/redigidos, erro de inicio e parada apos recibo verificados. Interface/tray Windows requer teste no cliente.");
+    Console.WriteLine("Bandeja: C# 5 compilado, PowerShell valido, manifesto Unicode, processos Node locais/site independentes, argumentos literais, logs limitados/redigidos, erro de inicio e parada apos recibo verificados. Interface/tray Windows requer teste no cliente.");
   }
 }

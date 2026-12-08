@@ -46,7 +46,7 @@ test("document-only employee cannot open orders, products or team productivity p
 }) => {
   await page.goto("/__e2e/team/admin?permissions=documents.generate");
   await expect(
-    page.getByRole("heading", { name: "PDFs internos da equipe", exact: true }),
+    page.getByRole("heading", { name: "Gerar PDFs", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Pedidos", exact: true }),

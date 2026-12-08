@@ -207,11 +207,11 @@ test('agente completa o protocolo HTTP real e somente o recibo posterior à impr
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
-test('pacote autenticado contém somente os seis arquivos públicos do agente e corresponde às fontes revisadas', async () => {
+test('pacote autenticado contém somente os sete arquivos públicos do agente e corresponde às fontes revisadas', async () => {
   const { WORKSHOP_PRINT_AGENT_PACKAGE } = await import('./workshopPrintAgentPackage');
   const { unzipSync } = await import('fflate'); const { readFileSync } = await import('node:fs');
   const contents = unzipSync(Buffer.from(WORKSHOP_PRINT_AGENT_PACKAGE, 'base64'));
-  assert.deepEqual(Object.keys(contents).sort(), ['Instalar.cmd', 'Instalar.ps1', 'Bandeja.ps1', 'LEIA-ME.md', 'agent.mjs', 'windows-spool.ps1'].sort());
+  assert.deepEqual(Object.keys(contents).sort(), ['Instalar.cmd', 'Instalar.ps1', 'Bandeja.ps1', 'LEIA-ME.md', 'agent.mjs', 'local-print.mjs', 'windows-spool.ps1'].sort());
   for (const [name, data] of Object.entries(contents)) {
     let expected = readFileSync(new URL('../../tools/print-agent/' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     if (/\.(ps1|cmd)$/.test(name)) expected = expected.replace(/\n/g, '\r\n');

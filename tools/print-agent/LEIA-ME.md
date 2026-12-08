@@ -8,10 +8,25 @@ Windows 10/11 de 64 bits, impressora instalada pelo driver Windows (USB ou rede)
 2. Extraia o ZIP completo e feche o agente antigo. Execute **Instalar.cmd**. Não apague config.json nem journal.json. Uma pendência não impede a atualização com o agente fechado: o diário é preservado e nenhuma impressão antiga é repetida automaticamente.
 3. O instalador baixa Node 22 e SumatraPDF portátil oficial 3.6.1 x64, verificando SHA-256. Ghostscript x64 10.08 ou superior somente prepara o arquivo preto e branco. Se necessário, o instalador baixa/verifica o instalador oficial e abre sua janela; conclua a instalação. O ZIP do agente não contém executáveis de terceiros.
 4. Pareamento existente é preservado. Na primeira instalação, gere uma estação no site e informe o código de uso único (10 minutos). Não precisa chave Firebase nem certificado QZ.
-5. O instalador abre o diagnóstico. Confirme **Agente GB 2026.12.02.1** e **SumatraPDF + limpeza P&B** no registro. O atalho Iniciar Agente GB serve para as próximas vezes. Minimizar ou fechar o diagnóstico mantém o agente na bandeja do Windows.
+5. O instalador abre o diagnóstico. Confirme **Agente GB 2026.12.08.1** e **SumatraPDF + limpeza P&B** no registro. O atalho Iniciar Agente GB serve para as próximas vezes. Minimizar ou fechar o diagnóstico mantém o agente na bandeja do Windows.
 6. No driver Windows, configure o tamanho real da etiqueta e a orientação. No site, escolha a estação e a impressora corretas, por exemplo ZDesigner ZD220-203dpi ZPL. Confira uma etiqueta de teste antes de imprimir o restante.
 
 O site publicado oferece esse mesmo pacote atualizado. Atualizar o site não substitui automaticamente o agente instalado no computador.
+
+## Imprimir PDFs locais
+
+1. No ícone do Agente GB ao lado do relógio, escolha **Imprimir PDFs locais**. A mesma opção aparece na janela de diagnóstico.
+2. Selecione um ou vários PDFs do computador. Cada PDF pode ter várias páginas.
+3. Escolha a impressora e a quantidade em **Cópias de cada PDF**. Por exemplo: um PDF com 10 páginas e 2 cópias imprime 20 páginas. Todos os arquivos selecionados usam essa quantidade.
+4. Clique em **Confirmar e imprimir** uma vez para o lote inteiro. Não há confirmação por unidade. O diagnóstico mostra a preparação, o total de páginas e o progresso por arquivo.
+
+Os arquivos ficam no computador. São preparados em preto e branco pelo Ghostscript e enviados pelo mesmo SumatraPDF do agente. Os PDFs originais não são alterados. Todos os arquivos são validados antes do primeiro envio à impressora; arquivos inválidos, protegidos por senha ou com páginas em branco são recusados.
+
+O processo local é separado da conferência do site: não lê nem altera seu diário, não chama a API da loja, não dispensa unidades do checkout e não marca nenhum pedido como embalado. Continua funcionando sem conexão com a loja, desde que o agente já esteja instalado e configurado. A fila física da impressora é compartilhada normalmente pelo Windows.
+
+Há um lote local por vez: até 50 PDFs de até 50 MB cada (250 MB somados), 1000 páginas no total antes das cópias e 10000 páginas contando as cópias. Se o lote for grande demais para preparar, divida os arquivos. A quantidade pode variar de 1 a 1000 cópias de cada PDF, respeitando o limite total.
+
+Minimizar não interrompe a impressão. **Sair** espera o envio atual terminar e interrompe os PDFs restantes do lote local. Falha ou reinício não reenvia o lote automaticamente; confira a impressora e a fila do Windows antes de selecionar os arquivos novamente. O sucesso do comando confirma o envio pelo Sumatra, não prova a saída física do papel.
 
 ## Impressão e qualidade
 
@@ -57,7 +72,7 @@ Usa somente HTTPS de saída, sem porta/servidor local. Token restrito à estaç�
 
 O funcionário precisa de checkout.operate para conferir, checkout.manage para configuração/resolução e checkout.bypass para solicitar pular conferência com senha. A autorização dura 15 minutos e não dispensa revisar quantidades ilegíveis. Não afeta geradores de PDFs, lotes, etiquetas salvas ou XLSX.
 
-Para revogar, use o site. Não apague o diário pendente. Para desinstalar, use Sair na bandeja, revogue a estação e remova atalhos/pasta PrintAgent. O código legado windows-spool.ps1 permanece para diagnóstico; o agente atual não o chama para imprimir. Configurações antigas sem printEngine, com thermal ou com sumatra usam Sumatra + limpeza P&B. Não é preciso editar config.json. Instale todos os seis arquivos do ZIP, incluindo Bandeja.ps1.
+Para revogar, use o site. Não apague o diário pendente. Para desinstalar, use Sair na bandeja, revogue a estação e remova atalhos/pasta PrintAgent. O código legado windows-spool.ps1 permanece para diagnóstico; o agente atual não o chama para imprimir. Configurações antigas sem printEngine, com thermal ou com sumatra usam Sumatra + limpeza P&B. Não é preciso editar config.json. Instale todos os sete arquivos do ZIP, incluindo Bandeja.ps1 e local-print.mjs.
 
 ## Fontes dos programas
 

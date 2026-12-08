@@ -50,6 +50,7 @@ export default function StaffPdfPreview({
   initial,
   barcode,
   barcodeSize,
+  fill = false,
 }: {
   original: Blob;
   pageCount: number;
@@ -64,6 +65,7 @@ export default function StaffPdfPreview({
   initial?: DecorativeInitial;
   barcode?: string;
   barcodeSize?: StaffBarcodeSize;
+  fill?: boolean;
 }) {
   const compact = useCompactLayout();
   const [page, setPage] = React.useState(1);
@@ -362,7 +364,7 @@ export default function StaffPdfPreview({
   const error = loadError || fontError || drawError || barcodeError;
 
   return (
-    <div className="pdf-interactive-preview min-w-0 space-y-2 rounded-xl bg-gray-950 p-2">
+    <div data-pdf-preview-fill={fill || undefined} className="pdf-interactive-preview min-w-0 space-y-2 rounded-xl bg-gray-950 p-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <button

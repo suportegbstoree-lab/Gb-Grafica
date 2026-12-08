@@ -663,6 +663,10 @@ Biblioteca interna, moldes compatíveis com o programa Python, edição por linh
 
 A organização das telas, os destaques de classificação e as ajudas opcionais do painel estão descritos em [Legibilidade do admin](docs/admin-legibilidade.md).
 
+O Agente GB oferece [impressão de PDFs locais](docs/impressao-local-termica.md) pelo ícone da bandeja do Windows: arquivos multipágina, quantidade de cópias confirmada uma vez e fluxo separado do checkout.
+
+O [editor de moldes responsivo](docs/moldes-responsivos-e-importacao.md) mantém a prévia ajustada à janela e permite associar a base recém-enviada sem perder o rascunho. Criar molde fica no topo da biblioteca, e a categoria usa seleção explícita.
+
 ### Limpeza das etiquetas importadas de teste
 
 Com as credenciais locais do Firebase Admin, rode na raiz do projeto:

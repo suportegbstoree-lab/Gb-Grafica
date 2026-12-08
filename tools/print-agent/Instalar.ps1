@@ -18,6 +18,12 @@ if (Test-Path $lockFile) {
   if (Get-Process -Id $agentProcessId -ErrorAction SilentlyContinue) { throw 'Encerre o Agente GB antes de atualizar: use Sair na bandeja ou Ctrl+C no terminal antigo.' }
 }
 $journalFile = Join-Path $root 'journal.json'
+$localLock = Join-Path $root 'local.lock'
+if (Test-Path $localLock) {
+  $localWorkerId = 0
+  if (![int]::TryParse((Get-Content -Raw $localLock).Trim(), [ref]$localWorkerId)) { throw 'Trava local invalida. Confira a instalacao antes de atualizar.' }
+  if (Get-Process -Id $localWorkerId -ErrorAction SilentlyContinue) { throw 'Aguarde a impressao local encerrar antes de atualizar o agente.' }
+}
 if (Test-Path $journalFile) {
   $pending = Get-Content -Raw $journalFile | ConvertFrom-Json
   if ($pending.id -and $pending.phase -ne 'acked') { Write-Host 'Impressao pendente preservada. O agente atualizado recuperara o recibo sem repetir a impressao automaticamente.' }
@@ -102,6 +108,7 @@ if (!$ghostscript) {
 }
 Write-Host ('Ghostscript encontrado: ' + $ghostscript)
 Copy-Item (Join-Path $PSScriptRoot 'agent.mjs') (Join-Path $root 'agent.mjs') -Force
+Copy-Item (Join-Path $PSScriptRoot 'local-print.mjs') (Join-Path $root 'local-print.mjs') -Force
 Copy-Item (Join-Path $PSScriptRoot 'windows-spool.ps1') (Join-Path $root 'windows-spool.ps1') -Force
 Copy-Item (Join-Path $PSScriptRoot 'Bandeja.ps1') (Join-Path $root 'Bandeja.ps1') -Force
 if (!$existingConfig) {

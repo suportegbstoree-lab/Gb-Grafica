@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import readline from 'node:readline/promises';
 import { deflateSync } from 'node:zlib';
 const execute = promisify(execFile), MAX_PDF = 50 * 1024 * 1024;
-export const AGENT_VERSION = '2026.12.02.1';
+export const AGENT_VERSION = '2026.12.08.1';
 export const digest = value => createHash('sha256').update(value).digest('hex');
 export function serverOrigin(value, development = false) {
   const url = new URL(value);

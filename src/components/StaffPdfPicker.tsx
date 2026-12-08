@@ -76,7 +76,7 @@ export default function StaffPdfPicker({
           className="mt-1 block w-full rounded-lg border border-gray-700 bg-black p-2"
         />
       </label>
-      <div className="mt-3 max-h-[55vh] space-y-4 overflow-auto">
+      <div className="mt-3 space-y-4">
         {suggestions !== undefined && (suggested.length > 0 || !query.trim()) && (
           <section aria-label="Sugestões de bases" className="space-y-2">
             <h4 className="text-sm font-semibold">Sugestões</h4>

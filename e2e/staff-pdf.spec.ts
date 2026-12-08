@@ -125,17 +125,17 @@ test("lists bases in natural name order and links alphabet folders in bulk", asy
     await expect(bases.getByText("Enviado", { exact: true })).toHaveCount(3);
     await bases.getByRole("button", { name: "Concluir", exact: true }).click();
     await page.getByText("Cadernetas", { exact: true }).click();
-    const editButtons = page.getByRole("button", { name: /^Editar .*\.pdf$/ });
+    const editButtons = page.getByRole("button", { name: /^Criar molde para .*\.pdf$/ });
     await expect.poll(() => editButtons.evaluateAll(
       buttons => buttons.map(button => button.getAttribute("aria-label")),
     )).toEqual([
-      "Editar 2 Verde.pdf",
-      "Editar 10 Azul.pdf",
-      "Editar Abelhas.pdf",
+      "Criar molde para 2 Verde.pdf",
+      "Criar molde para 10 Azul.pdf",
+      "Criar molde para Abelhas.pdf",
     ]);
     const search = page.getByRole("textbox", { name: "Buscar base em Cadernetas" });
     await search.fill("abelhas");
-    await expect(page.getByRole("button", { name: /^Editar .*\.pdf$/ })).toHaveAccessibleName("Editar Abelhas.pdf");
+    await expect(page.getByRole("button", { name: /^Criar molde para .*\.pdf$/ })).toHaveAccessibleName("Criar molde para Abelhas.pdf");
     await search.fill("");
     await page.getByLabel("Importar ou soltar JSON").setInputFiles({
       name: "templates.json",
@@ -1253,21 +1253,19 @@ test("uploading an individual PDF asks for a category and offers direct template
       buffer: Buffer.from(await pdf.save()),
     });
   const category = page.getByRole("dialog", { name: "Categoria do PDF" });
-  await category.getByLabel("Categoria", { exact: true }).fill("Cadernetas");
+  await category.getByLabel("Categoria", { exact: true }).selectOption("__new_category__");
+  await category.getByLabel("Nome da nova categoria", { exact: true }).fill("Cadernetas");
   await category
-    .getByRole("button", { name: "Continuar", exact: true })
+    .getByRole("button", { name: "Enviar PDF", exact: true })
     .click();
   const uploading = page.getByRole("dialog", { name: "Importar bases PDF" });
-  await uploading
-    .getByRole("button", { name: "Enviar 1 PDF(s)", exact: true })
-    .click();
   await expect(uploading.getByText("Enviado", { exact: true })).toBeVisible();
   await uploading
     .getByRole("button", { name: "Concluir", exact: true })
     .click();
   await page.getByText("Cadernetas", { exact: true }).click();
   await page
-    .getByRole("button", { name: "Editar Nova Base.pdf", exact: true })
+    .getByRole("button", { name: "Criar molde para Nova Base.pdf", exact: true })
     .click();
   const editor = page.getByRole("dialog", { name: "Editor de molde PDF" });
   await expect(
@@ -1287,18 +1285,18 @@ test("retrying an interrupted base upload preserves the request and saves one PD
     name: "Base retomada.pdf", mimeType: "application/pdf", buffer: Buffer.from(await pdf.save()),
   });
   const category = page.getByRole("dialog", { name: "Categoria do PDF" });
-  await category.getByLabel("Categoria", { exact: true }).fill("Cadernetas");
-  await category.getByRole("button", { name: "Continuar", exact: true }).click();
+  await category.getByLabel("Categoria", { exact: true }).selectOption("__new_category__");
+  await category.getByLabel("Nome da nova categoria", { exact: true }).fill("Cadernetas");
+  await category.getByRole("button", { name: "Enviar PDF", exact: true }).click();
   const uploading = page.getByRole("dialog", { name: "Importar bases PDF" });
   const send = uploading.getByRole("button", { name: "Enviar 1 PDF(s)", exact: true });
-  await send.click();
   await expect(uploading.getByText("A conexão caiu após salvar a base. Tente novamente.", { exact: true })).toBeVisible();
   await expect(send).toBeEnabled();
   await send.click();
   await expect(uploading.getByText("Enviado", { exact: true })).toBeVisible();
   await uploading.getByRole("button", { name: "Concluir", exact: true }).click();
   await page.getByText("Cadernetas", { exact: true }).click();
-  await expect(page.getByRole("button", { name: "Editar Base retomada.pdf", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Criar molde para Base retomada.pdf", exact: true })).toHaveCount(1);
 });
 
 test("folder import keeps the root category and attaches letters to the matching nested PDF", async ({
@@ -1342,7 +1340,7 @@ test("folder import keeps the root category and attaches letters to the matching
     await expect(upload.getByRole("status")).toContainText(
       "2 PDF(s) enviado(s). 1 com erro.",
     );
-    await upload.getByRole("button", { name: "Concluir", exact: true }).click();
+    await upload.getByRole("button", { name: "Fechar importação", exact: true }).click();
     const category = page.locator("details").filter({
       has: page.locator("summary").getByText("Agendas", { exact: true }),
     });
@@ -1350,10 +1348,10 @@ test("folder import keeps the root category and attaches letters to the matching
     await expect(category).not.toHaveAttribute("open", "");
     await category.locator("summary").click();
     await expect(
-      category.getByRole("button", { name: "Editar Adulto.pdf", exact: true }),
+      category.getByRole("button", { name: "Criar molde para Adulto.pdf", exact: true }),
     ).toBeVisible();
     await expect(
-      category.getByRole("button", { name: "Editar Crianca.pdf", exact: true }),
+      category.getByRole("button", { name: "Criar molde para Crianca.pdf", exact: true }),
     ).toBeVisible();
     await expect(
       category.getByText("Letras cadastradas · T", { exact: true }),
@@ -1369,7 +1367,7 @@ test("folder import keeps the root category and attaches letters to the matching
       .setInputFiles(join(folder, "Infantil", "Crianca"));
     await expect(base.getByText("Finalizado!", { exact: true })).toBeVisible();
     await base
-      .getByRole("button", { name: "Editar Crianca.pdf", exact: true })
+      .getByRole("button", { name: "Criar molde para Crianca.pdf", exact: true })
       .click();
     const mold = page.getByRole("dialog", { name: "Editor de molde PDF" });
     await mold
@@ -1473,10 +1471,10 @@ test("compound marker previews existing PDF bases and follows the selected page 
     buffer: Buffer.from(await source.save()),
   });
   const category = page.getByRole("dialog", { name: "Categoria do PDF" });
-  await category.getByLabel("Categoria", { exact: true }).fill("Testes");
-  await category.getByRole("button", { name: "Continuar" }).click();
+  await category.getByLabel("Categoria", { exact: true }).selectOption("__new_category__");
+  await category.getByLabel("Nome da nova categoria", { exact: true }).fill("Testes");
+  await category.getByRole("button", { name: "Enviar PDF" }).click();
   const uploading = page.getByRole("dialog", { name: "Importar bases PDF" });
-  await uploading.getByRole("button", { name: "Enviar 1 PDF(s)" }).click();
   await expect(uploading.getByText("Enviado", { exact: true })).toBeVisible();
   await uploading.getByRole("button", { name: "Concluir" }).click();
 
