@@ -120,7 +120,7 @@ test('etiqueta avulsa sem CSV embala no painel e fica no histórico compartilhad
   await viewer.goto('/__e2e/checkout?store=' + store + '&role=operator');
   await viewer.getByRole('button', { name: 'Embalados', exact: true }).click();
   await scan(page, seed.labelOnlyBarcode);
-  await expect(page.getByText('Etiqueta avulsa · conferência sem XLSX/CSV', { exact: true })).toBeVisible();
+  await expect(page.getByText('Etiqueta avulsa', { exact: true })).toBeVisible();
   await expect(page.getByText('0/2 unidades conferidas')).toBeVisible();
   for (const n of [1, 2]) await page.getByRole('button', { name: 'Confirmar unidade ' + n, exact: true }).click();
   await expect.poll(async () => (await state(page, store)).jobCount).toBe(1);

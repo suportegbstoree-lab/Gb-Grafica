@@ -337,8 +337,7 @@ export default function StaffPdfLibraryEditor({
       <div className="rounded-2xl border border-gray-800 p-5">
         <h3 className="font-bold">Bases PDF exclusivas da equipe</h3>
         <p className="mt-2 text-sm text-gray-400">
-          Cadastrar aqui não cria um produto nem publica o arquivo na loja. PDFs
-          de 1 a 16 páginas mantêm suas páginas originais.
+          Cadastre as artes usadas nos pedidos da equipe. Os arquivos não aparecem na loja.
         </p>
         <StaffPdfBaseImport
           api={api}
@@ -465,10 +464,9 @@ export default function StaffPdfLibraryEditor({
         </div>
       </div>
       <div className="space-y-4 rounded-2xl border border-gray-800 p-5">
-        <h3 className="font-bold">Moldes de edição · templates.json</h3>
+        <h3 className="font-bold">Moldes de personalização</h3>
         <p className="text-sm text-gray-400">
-          Coordenadas do programa original em pixels a 300 DPI. A importação
-          preserva moldes já cadastrados; altere cada um pelo editor.
+          Escolha onde os nomes e demais textos aparecem em cada arte.
         </p>
         <div className="flex flex-wrap gap-3">
           <button
@@ -478,6 +476,7 @@ export default function StaffPdfLibraryEditor({
           >
             Criar molde
           </button>
+          <details className="admin-help"><summary>Importar ou exportar moldes</summary><div className="admin-help-content">
           <label
             className="cursor-pointer rounded-lg border border-dashed border-gray-600 px-4 py-2"
             onDragOver={(e) => e.preventDefault()}
@@ -518,6 +517,7 @@ export default function StaffPdfLibraryEditor({
           >
             Exportar JSON
           </button>
+          </div></details>
         </div>
         <label className="block text-sm">
           Buscar molde
@@ -541,7 +541,7 @@ export default function StaffPdfLibraryEditor({
                   <p className="break-all font-medium">{t.name}</p>
                   <p className="text-xs text-gray-400">
                     {t.layout.font_name || "Fonte a definir"} ·{" "}
-                    {t.layout.font_size}px · {t.layout.color}
+                    {t.layout.font_size}px
                   </p>
                 </div>
                 <div className="flex gap-1">

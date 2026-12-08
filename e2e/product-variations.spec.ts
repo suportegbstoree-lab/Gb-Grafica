@@ -574,7 +574,7 @@ test("o admin troca o molde de uma opção por imagem-base e salva sem alterar a
     exact: true,
   });
   const option = editor.locator("details").filter({ has: upload });
-  await option.locator("summary").click();
+  await option.locator(":scope > summary").click();
   await option
     .getByRole("button", { name: "Carregar bases e moldes da oficina" })
     .click();
@@ -584,7 +584,7 @@ test("o admin troca o molde de uma opção por imagem-base e salva sem alterar a
   await option
     .getByRole("button", { name: "Vincular / atualizar molde" })
     .click();
-  await expect(option.locator("summary")).toContainText("Álbum.pdf");
+  await expect(option.locator(":scope > summary")).toContainText("Álbum.pdf");
   const reference = editor.getByAltText("Referência Imagem: Própria", {
     exact: true,
   });
@@ -594,7 +594,7 @@ test("o admin troca o molde de uma opção por imagem-base e salva sem alterar a
     mimeType: "image/png",
     buffer: image,
   });
-  await expect(option.locator("summary")).toContainText("Imagem-base própria");
+  await expect(option.locator(":scope > summary")).toContainText("Imagem-base própria");
   const baseReference = await option
     .getByAltText("Imagem-base de impressão")
     .getAttribute("src");
@@ -629,7 +629,7 @@ test("o admin troca o molde de uma opção por imagem-base e salva sem alterar a
     .click();
   await expect(editor).toHaveCount(0);
   await edit.click();
-  await expect(option.locator("summary")).toContainText("Imagem-base própria");
+  await expect(option.locator(":scope > summary")).toContainText("Imagem-base própria");
   await expect(standard.locator("summary")).toContainText(
     "Usar arte do produto",
   );

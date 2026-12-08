@@ -42,7 +42,7 @@ export default function BundleManagement({
         <div>
           <h2 className="text-2xl font-bold">Pacotes de produtos</h2>
           <p className="mt-2 text-sm text-gray-400">
-            Composição fixa, escolhas autorizadas e desconto próprio. Promoções dos componentes não se acumulam.
+            Reúna produtos em um pacote e defina o desconto.
           </p>
         </div>
         <button
@@ -61,7 +61,7 @@ export default function BundleManagement({
             setError('');
             setMessage('');
           }}
-          className="rounded-xl bg-pink-500 px-5 py-3 font-bold text-white"
+          className="admin-primary-action rounded-xl bg-pink-500 px-5 py-3 font-bold text-white"
         >
           Criar pacote
         </button>
@@ -386,13 +386,10 @@ export default function BundleManagement({
               Preço {bundle.components.some((c) => c.configurable || c.allowQuantity) ? 'a partir de' : ''}:{' '}
               {total === null ? 'Revise os componentes e o desconto' : formatMoney(total / 100)}
             </p>
-            <p className="text-xs text-gray-400">
-              O preço acompanha o catálogo. Alterações de composição ou desconto exigem que o cliente configure o pacote
-              novamente.
-            </p>
+            <p className="text-sm text-gray-400">O preço acompanha os produtos do catálogo. Ao alterar o pacote, o cliente precisará escolher as opções novamente.</p>
             <button
               disabled={busy}
-              className="w-full rounded-xl bg-pink-500 p-4 font-bold text-white disabled:opacity-50"
+              className="admin-primary-action w-full rounded-xl bg-pink-500 p-4 font-bold text-white disabled:opacity-50"
             >
               {busy ? 'Salvando...' : 'Salvar pacote'}
             </button>

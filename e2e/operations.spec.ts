@@ -80,6 +80,7 @@ test('administrator can save a flash deadline without an optional banner', async
 
 test('order operations fit a mobile viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/__e2e/admin?delivery');
+  await page.getByRole('button', { name: 'Abrir menu', exact: true }).click();
   await page.getByRole('button', { name: 'Pedidos', exact: true }).click(); await page.getByRole('button', { name: 'Marcar A Caminho', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Enviar pedido GB-E2E-ENVIO', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);

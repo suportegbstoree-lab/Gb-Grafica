@@ -100,7 +100,7 @@ test.describe('staff panel on mobile', () => {
     await expect(editor).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
     await page.keyboard.press('Escape'); await expect(editor).toHaveCount(0);
-    await page.goto('/__e2e/admin'); await page.getByRole('button', { name: 'Funcionários', exact: true }).click();
+    await page.goto('/__e2e/admin'); await page.getByRole('button', { name: 'Abrir menu', exact: true }).click(); await page.getByRole('button', { name: 'Funcionários', exact: true }).click();
     await expect(page.getByLabel('E-mail cadastrado', { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
   });

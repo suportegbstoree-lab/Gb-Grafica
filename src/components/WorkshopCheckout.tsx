@@ -125,7 +125,7 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
         {session.status === 'uncertain' && <>{canManage && <><button className={primary} disabled={busy} onClick={() => resolvePrint(false)}>Não foi impressa</button><button className={button} disabled={busy} onClick={() => resolvePrint(true)}>Etiqueta foi impressa</button></>}<button className={button} disabled={busy} onClick={() => setDialogOpen(false)}>Continuar bipando outros pedidos</button></>}
       </div>);
   return <section aria-label="Checkout de pedidos" className="space-y-5 text-white">
-    <header><p className="text-sm font-semibold uppercase tracking-widest text-pink-300">Conferência e embalagem</p><h2 className="mt-1 text-2xl font-bold">Checkout de pedidos</h2><p className="mt-2 text-sm text-gray-400">Bipe o rastreio da planilha ou de uma etiqueta avulsa, confira cada unidade e envie a etiqueta para a impressora. O painel registra a embalagem após a confirmação do agente.</p></header>
+    <header><p className="text-sm font-semibold uppercase tracking-widest text-pink-300">Conferência e embalagem</p><h2 className="mt-1 text-2xl font-bold">Checkout de pedidos</h2><p className="mt-2 text-sm text-gray-400">Bipe o rastreio, confira os itens e imprima a etiqueta para registrar o pedido como embalado.</p></header>
     {!api && <p role="alert">O serviço de checkout não está disponível nesta sessão.</p>}
     {!dialogOpen && error && <p role="alert" className="rounded-xl border border-red-400/40 bg-red-400/5 p-4 text-red-200">{error}</p>}
     {!dialogOpen && message && <p role="status" className="text-pink-200">{message}</p>}
@@ -160,7 +160,7 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
       {message && <p role="status" className="mb-4 text-sm text-pink-200">{message}</p>}
       <article className="space-y-4 rounded-xl border border-pink-400/30 bg-[#151518] p-5" aria-label="Pedido em conferência">
       <header className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-xl font-bold">{session.reference}</h3><p className="break-all font-mono text-sm text-gray-400">{session.barcode}</p></div></header>
-      <p className="text-sm text-gray-400">{session.source === 'label' ? 'Etiqueta avulsa · conferência sem XLSX/CSV' : 'Pedido da planilha / lote'}</p>
+      <p className="text-sm text-gray-400">{session.source === 'label' ? 'Etiqueta avulsa' : 'Pedido da planilha / lote'}</p>
       {Boolean(session.quantityReview?.length) && <form className="space-y-3 rounded-lg border border-amber-400/40 p-4" onSubmit={event => {
         event.preventDefault(); void run(async () => { await api!.quantities(session.id, session.quantityReview!.map(item => ({ id: item.id, quantity: Number(quantities[item.id]) }))); });
       }}><p className="text-sm text-amber-200">A quantidade não foi lida com segurança nesta etiqueta. Confira o PDF importado e informe a quantidade de cada produto antes de conferir as unidades.</p>

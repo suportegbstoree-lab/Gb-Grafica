@@ -1,3 +1,4 @@
+import AdminHelp from './AdminHelp';
 import { ADMIN_DELETE_ACTION } from './AdminActionButton';
 import React, { useEffect, useState } from "react";
 import { ImagePlus, Plus, Trash2, X } from "lucide-react";
@@ -613,12 +614,12 @@ export default function ProductOptionEditor({
   return (
     <fieldset disabled={busy || savingType} className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-gray-400">
+        <AdminHelp title="Como funcionam as variações"><p className="text-sm text-gray-400">
           O cliente pode escolher até uma opção de cada variação. Em produtos
           com preço por combinação, preencha o preço avulso para vender uma
           opção sozinha. Se duas opções selecionadas tiverem arte própria, vale
           a da primeira variação cadastrada.
-        </p>
+        </p></AdminHelp>
         {attributes.length < 2 && !adding && (
           <button
             type="button"

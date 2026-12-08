@@ -1300,11 +1300,8 @@ export default function StaffPdfWorkspace({
   return (
     <section className="staff-pdf-workspace space-y-5 rounded-2xl border border-gray-800 p-4 sm:p-6">
       <div>
-        <h3 className="text-xl font-bold">Oficina de PDFs da equipe</h3>
-        <p className="mt-2 text-sm text-gray-400">
-          Biblioteca independente de produtos, moldes do programa original e
-          geração em lote.
-        </p>
+        <h3 className="text-xl font-bold">Oficina de PDFs</h3>
+
       </div>
       {compact && <label className="grid gap-1 text-xs text-gray-400">Área de PDFs<select aria-label="Área de PDFs" className="w-full rounded-lg border border-gray-700 bg-black p-3 text-white" value={tab} disabled={busy} onChange={event => { const value = event.target.value as typeof tab; if (value === 'manual') setManualOpened(true); if (value === 'free') setFreeOpened(true); setTab(value); }}>
         {canGenerate && <option value="edit">Edição e fila</option>}{canManage && <option value="library">Bases e moldes</option>}{canGenerate && <><option value="csv">Planilha e CSV</option><option value="observations">Pedidos em Observação</option><option value="manual">Pedidos manuais</option><option value="free">Editor livre</option></>}
@@ -1567,7 +1564,7 @@ export default function StaffPdfWorkspace({
                   <button
                     disabled={busy || lines.length >= STAFF_PDF_MAX_LINES}
                     type="button"
-                    className="rounded-lg bg-purple-600 px-3 py-2 disabled:opacity-40"
+                    className="admin-primary-action rounded-lg bg-purple-600 px-3 py-2 disabled:opacity-40"
                     onClick={addLine}
                   >
                     Adicionar linha de texto
@@ -1666,7 +1663,7 @@ export default function StaffPdfWorkspace({
                 </div>
                 <p className="text-xs text-gray-400">
                   {storageOwner
-                    ? "A fila é salva neste navegador. Revise antes de processar."
+                    ? "Revise os pedidos e processe a fila para gerar o lote."
                     : "Revise os arquivos antes de processar a fila."}
                 </p>
                 {!queueReady && !queueError && (
@@ -1885,7 +1882,7 @@ export default function StaffPdfWorkspace({
                   !editingItem?.job.allowEmptyText &&
                   !lines.some((line) => line.text.trim()))
               }
-              className="rounded-xl bg-pink-600 px-4 py-2 font-bold disabled:opacity-40"
+              className="admin-primary-action rounded-xl bg-pink-600 px-4 py-2 font-bold disabled:opacity-40"
               onClick={() => void add()}
             >
               {editingId ? "Atualizar item da fila" : "Adicionar à fila"}
@@ -1930,7 +1927,7 @@ export default function StaffPdfWorkspace({
                   (item) => item.status === "queued" || item.status === "error",
                 )
               }
-              className="rounded-xl bg-purple-600 px-4 py-2 font-bold disabled:opacity-40"
+              className="admin-primary-action rounded-xl bg-purple-600 px-4 py-2 font-bold disabled:opacity-40"
               onClick={() => {
                 if (pendingBlanks) setConfirmBlanks(true);
                 else void process();
@@ -2023,7 +2020,7 @@ export default function StaffPdfWorkspace({
               : barcodeInherits ? "Este pedido usa as dimensões do padrão." : "As dimensões personalizadas valem para este pedido."}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" disabled={busy} className="rounded-lg bg-pink-600 px-4 py-2"
+            <button type="button" disabled={busy} className="admin-primary-action rounded-lg bg-pink-600 px-4 py-2"
               onClick={() => void applyBarcode()}>
               {barcodeEditor === "default" ? "Salvar padrão" : "Aplicar código"}
             </button>

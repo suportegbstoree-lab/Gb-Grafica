@@ -133,9 +133,9 @@ export default function StaffDocuments({
   return (
     <section className="space-y-6">
       <header>
-        <h2 className="text-2xl font-bold">PDFs internos da equipe</h2>
+        <h2 className="text-2xl font-bold">Gerar PDFs</h2>
         <p className="mt-2 text-sm text-gray-400">
-          Biblioteca, edição e lotes da equipe. Os novos lotes ficam disponíveis por três dias.
+          Prepare os pedidos e gere os lotes de fabricação.
         </p>
       </header>
       <React.Fragment key={String(canGenerate)}>
@@ -152,7 +152,7 @@ export default function StaffDocuments({
         </p>
       )}
       {canGenerate && <><div className="flex flex-wrap justify-between gap-3">
-        <h3 className="text-lg font-bold">Documentos salvos anteriormente</h3>
+        <h3 className="text-lg font-bold">PDFs salvos</h3>
         <button
           disabled={busy}
           onClick={() => void run(load)}

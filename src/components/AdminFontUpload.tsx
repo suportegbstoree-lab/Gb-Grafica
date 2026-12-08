@@ -131,11 +131,7 @@ export default function AdminFontUpload({
     <section aria-label="Envio de fontes" className="space-y-3">
       {!busy && (
         <>
-          <p className="text-xs text-gray-400">
-            {fonts.length} de {MAX_PERSONALIZATION_FONTS} fontes cadastradas.
-            Até 500 arquivos por seleção, com 3 envios simultâneos. Salve as
-            fontes após concluir.
-          </p>
+          <p className="text-sm text-gray-400">{fonts.length} de {MAX_PERSONALIZATION_FONTS} fontes cadastradas. Envie os arquivos e salve ao concluir.</p>
           <label className="flex w-fit cursor-pointer rounded-lg bg-purple-500 px-5 py-3 text-xs font-bold text-white">
             Enviar fonte WOFF2, TTF ou OTF
             <UploadInput
@@ -264,11 +260,7 @@ export default function AdminFontUpload({
             )}
           </div>
           {!busy && (
-            <p className="text-xs text-gray-400">
-              As fontes enviadas permanecem no cadastro ao pausar ou tentar
-              novamente. Os resultados desta fila ficam disponíveis enquanto
-              este editor estiver aberto.
-            </p>
+            <p className="text-sm text-gray-400">Você pode pausar e tentar novamente sem perder as fontes já enviadas.</p>
           )}
         </>
       )}

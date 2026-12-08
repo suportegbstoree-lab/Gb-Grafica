@@ -726,3 +726,51 @@ label:has(input[type="checkbox"]:enabled) { cursor: pointer; }
   .admin-controls label:has(input[type="checkbox"]), .admin-controls label:has(input[type="radio"]) { min-height: 2.75rem; }
   .admin-controls :is(input[type="checkbox"], input[type="radio"]) { width: 1.25rem; height: 1.25rem; flex-shrink: 0; }
 }
+
+/* Admin: readable content, a clear primary action and optional help. */
+.admin-controls {
+  --admin-muted: #a1a1aa;
+  --admin-label: #d4d4d8;
+}
+.admin-controls :is(.text-gray-500, .text-gray-600) { color: var(--admin-muted); }
+.admin-controls :is(p, li, dd) { line-height: 1.6; }
+.admin-controls :is(h2, h3, h4, h5) { text-wrap: balance; }
+.admin-controls h2 { line-height: 1.25; letter-spacing: -.025em; }
+.admin-controls label[class*="tracking-"] {
+  color: var(--admin-label);
+  font-size: .8125rem;
+  letter-spacing: .015em;
+  text-transform: none;
+}
+.admin-controls :is(.text-\[10px\], .text-\[11px\]) { font-size: .75rem; line-height: 1.5; }
+.admin-controls .admin-primary-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  min-height: 44px;
+  border: 1px solid #db2777;
+  border-radius: .625rem;
+  padding: .625rem 1rem;
+  background: #be185d;
+  color: #fff;
+  font-size: .875rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.admin-controls .admin-primary-action:disabled { opacity: .45; }
+.admin-controls .admin-primary-action:enabled:hover { background: #9d174d; }
+.admin-controls .admin-help { border-top: 1px solid #27272a; padding-top: .5rem; font-size: .8125rem; color: var(--admin-muted); }
+.admin-controls .admin-help > summary { width: fit-content; max-width: 100%; padding: .5rem .25rem; font-weight: 600; color: #d4d4d8; }
+.admin-controls .admin-help-content { display: grid; gap: .75rem; padding: .5rem 0 .75rem; max-width: 72ch; }
+.admin-controls .admin-help-content > p { margin: 0; }
+.admin-controls .admin-task-highlight { border: 1px solid #be185d; border-radius: .875rem; background: #be185d12; padding: 1rem; }
+.admin-controls .admin-task-highlight h4 { font-size: 1.125rem; font-weight: 700; color: #fff; }
+.admin-controls .admin-task-highlight strong { color: #f9a8d4; }
+.admin-controls .admin-task-target { scroll-margin-top: 1.5rem; }
+.admin-controls .staff-pdf-workspace > nav [aria-pressed="true"] { background: #be185d24; border-color: #db2777; color: #fbcfe8; font-weight: 700; }
+@media (max-width: 639px) {
+  .admin-controls :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea, select) { font-size: 1rem; }
+  .admin-controls .admin-primary-action { width: 100%; }
+  .admin-controls .admin-task-highlight { padding: .875rem; }
+}

@@ -1,3 +1,4 @@
+import AdminHelp from './AdminHelp';
 import React from "react";
 import {
   labelBaseIdentity,
@@ -198,7 +199,7 @@ export default function StaffLabelBaseLinks({
                           ? (binding.name ?? bases.find((b) => b.id === binding.baseId)?.name)
                           : "Base indisponível. Escolha outra base."}
                       </p>
-                      <code className="block break-all text-xs text-gray-400">{binding.baseId}</code>
+                      <AdminHelp title="Detalhes do vínculo"><code className="block break-all text-xs text-gray-400">{binding.baseId}</code></AdminHelp>
                     </div>
                   ) : (
                     <p className="text-sm text-amber-200">Base pendente</p>
@@ -236,7 +237,7 @@ export default function StaffLabelBaseLinks({
       </div>
       {picker && (
         <StaffPdfPicker
-          title="Vincular base ao produto da etiqueta"
+          title="Escolher base do produto"
           options={options}
           suggestions={suggestions}
           context={[

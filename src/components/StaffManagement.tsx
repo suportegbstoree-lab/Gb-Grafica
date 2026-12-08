@@ -1,3 +1,4 @@
+import AdminHelp from './AdminHelp';
 import AdminActionButton from './AdminActionButton';
 import { Save, Trash2 } from 'lucide-react';
 import React from 'react';
@@ -32,7 +33,7 @@ export default function StaffManagement({ api = staffAdministrationApi, view }: 
   const save = async (value: StaffRoleView) => run(async () => {
     await api.saveRole(value.id, value.permissions, value.configured ? value.revision : null, value.name || staffRoleName(value.id));
     dirtyRoles.current.delete(value.id);
-    await reload(); if (alive.current) setMessage('Permissões da função atualizadas. As regras passam a usar a nova configuração.');
+    await reload(); if (alive.current) setMessage('Permissões do cargo salvas.');
   });
   const assign = async (targetEmail: string, targetRole: AssignedRole, targetName?: string) => run(async () => {
     const result = await api.assign(targetEmail, targetRole, targetName);
@@ -69,7 +70,7 @@ export default function StaffManagement({ api = staffAdministrationApi, view }: 
     return { ...value, permissions: STAFF_PERMISSIONS.map(item => item.id).filter(item => permissions.has(item)) };
   }) })); };
   return <section className="max-w-5xl space-y-6">
-    <header><h2 className="text-2xl font-bold">{view === 'roles' ? 'Cargos e permissões' : view === 'members' ? 'Funcionários' : 'Funcionários e permissões'}</h2><p className="mt-2 text-sm text-gray-400">{view === 'roles' ? 'Defina as áreas e ações disponíveis para cada cargo da equipe.' : 'Atribua funções a contas já cadastradas na loja. Administradores mantêm acesso completo e gerenciam as permissões das funções de funcionário.'}</p></header>
+    <header><h2 className="text-2xl font-bold">{view === 'roles' ? 'Cargos e permissões' : view === 'members' ? 'Funcionários' : 'Funcionários e permissões'}</h2><p className="mt-2 text-sm text-gray-400">{view === 'roles' ? 'Defina as áreas e ações disponíveis para cada cargo da equipe.' : 'Cadastre os funcionários e escolha o cargo de cada pessoa.'}</p></header>
     {error && <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">{error}</p>}
     {message && <p role="status" className="rounded-xl border border-green-500/30 bg-green-500/10 p-4 text-sm text-green-300">{message}</p>}
     {notification && notification.status !== 'unchanged' && <div role="status" className="rounded-xl border border-gray-700 p-4 text-xs text-gray-300">
@@ -78,14 +79,14 @@ export default function StaffManagement({ api = staffAdministrationApi, view }: 
     </div>}
     {!overview ? <p role="status">Carregando funções...</p> : <fieldset disabled={busy} className="min-w-0 space-y-6">
       <div hidden={view === 'roles'} className="space-y-6">
-      {!overview.emailConfigured && <p className="text-xs text-amber-300">O envio de avisos por e-mail precisa ser configurado na hospedagem da loja.</p>}
+      {!overview.emailConfigured && <AdminHelp title="Sobre os avisos por e-mail"><p>Os avisos por e-mail ainda não estão configurados. Você pode atualizar os acessos normalmente.</p></AdminHelp>}
       {Boolean(overview.notifications?.length) && <section className="space-y-3 rounded-xl border border-amber-500/30 p-4"><h3 className="text-sm font-bold">Avisos por e-mail pendentes</h3>{overview.notifications!.map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 text-xs"><span className="break-all">{item.email} · {new Date(item.createdAt).toLocaleString('pt-BR')}</span><button type="button" onClick={() => void run(async () => { const value = await api.retryNotification(item.id); if (alive.current) setNotification({ id: item.id, ...value }); await reload(); })} className="font-bold text-pink-400">Reenviar aviso pendente</button></div>)}</section>}
       {dirtyRoles.current.size > 0 && <p className="text-xs text-amber-300">Salve as permissões alteradas antes de atribuir funções.</p>}
       <form onSubmit={event => { event.preventDefault(); void assign(email, role, name); }} className="grid gap-4 rounded-xl border border-gray-800 bg-[#111111] p-5 sm:grid-cols-2">
         <label className="text-xs text-gray-400">Nome do funcionário<input aria-label="Nome do funcionário" required minLength={2} maxLength={120} value={name} onChange={event => setName(event.target.value)} className="mt-2 h-10 w-full min-w-0 rounded-lg border border-gray-700 bg-black px-3 text-sm text-white" /></label>
         <label className="text-xs text-gray-400">E-mail cadastrado<input type="email" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} className="mt-2 h-10 w-full min-w-0 rounded-lg border border-gray-700 bg-black px-3 text-sm text-white" /></label>
         <label className="text-xs text-gray-400">Função<select aria-label="Função" value={role} onChange={event => setRole(event.target.value as AssignedRole)} className="mt-2 h-10 w-full min-w-0 rounded-lg border border-gray-700 bg-black px-3 text-sm text-white">{[['administrator', 'Administrador'], ...overview.roles.filter(item => !item.deletionPending).map(item => [item.id, staffRoleName(item.id, item)]), ['none', 'Sem acesso ao painel']].map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-        <button type="submit" disabled={dirtyRoles.current.size > 0} className="h-10 self-end rounded-lg bg-pink-500 px-5 text-sm font-bold">{busy ? 'Atualizando...' : 'Aplicar função'}</button>
+        <button type="submit" disabled={dirtyRoles.current.size > 0} className="admin-primary-action h-10 self-end rounded-lg bg-pink-500 px-5 text-sm font-bold">{busy ? 'Atualizando...' : 'Aplicar função'}</button>
       </form>
       <div className="space-y-3"><h3 className="font-bold">Contas da equipe</h3>{overview.members.map(member => <article aria-label={`Funcionário ${member.email}`} key={member.uid} className="staff-member-row grid min-w-0 gap-4 rounded-xl border border-gray-800 p-4 text-sm md:grid-cols-[minmax(0,1fr)_14rem_4.25rem]">
         <div className="min-w-0 space-y-2"><label className="block text-xs text-gray-400">Nome<input aria-label={`Nome de ${member.email}`} maxLength={120} value={member.name || ''} onChange={event => setOverview(current => current && ({ ...current, members: current.members.map(item => item.uid === member.uid ? { ...item, name: event.target.value } : item) }))} className="mt-1 h-10 w-full min-w-0 rounded-lg border border-gray-700 bg-black px-3 text-sm text-white" /></label><span className="block break-words text-xs text-gray-400 [overflow-wrap:anywhere]">{member.email}{!member.enabled && <span className="ml-2 text-amber-400">Conta desativada</span>}</span></div>
@@ -98,12 +99,12 @@ export default function StaffManagement({ api = staffAdministrationApi, view }: 
       </div>
       <div hidden={view === 'members'} className="space-y-6">
       <form className="flex flex-wrap items-end gap-3 rounded-xl border border-gray-700 p-5" onSubmit={event => { event.preventDefault(); void run(async () => { const id = `role-${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`; await api.saveRole(id, [], null, newRole); setNewRole(''); await reload(); setMessage('Cargo criado. Selecione as permissões e salve antes de atribuí-lo.'); }); }}>
-        <label className="min-w-0 flex-1 text-sm">Nome do novo cargo<input required minLength={1} maxLength={80} value={newRole} onChange={event => setNewRole(event.target.value)} className="mt-2 w-full rounded-lg border border-gray-700 bg-black p-3" /></label><button type="submit" className="rounded-lg bg-pink-500 px-5 py-3 text-sm font-bold">Criar cargo</button>
+        <label className="min-w-0 flex-1 text-sm">Nome do novo cargo<input required minLength={1} maxLength={80} value={newRole} onChange={event => setNewRole(event.target.value)} className="mt-2 w-full rounded-lg border border-gray-700 bg-black p-3" /></label><button type="submit" className="admin-primary-action rounded-lg bg-pink-500 px-5 py-3 text-sm font-bold">Criar cargo</button>
       </form>
       <div className="grid gap-5 lg:grid-cols-2">{overview.roles.map(value => <section key={value.id} className="space-y-4 rounded-xl border border-gray-800 bg-[#111111] p-5">
         <label className="block text-sm font-bold">Nome do cargo<input disabled={value.deletionPending} aria-label={`Nome do cargo ${staffRoleName(value.id, value)}`} maxLength={80} value={value.name || staffRoleName(value.id)} onChange={event => { dirtyRoles.current.add(value.id); setOverview(current => current && ({ ...current, roles: current.roles.map(item => item.id === value.id ? { ...item, name: event.target.value } : item) })); }} className="mt-2 w-full rounded-lg border border-gray-700 bg-black p-2" /></label>{value.deletionPending && <p className="text-xs text-amber-300">Exclusão pendente. Conclua a exclusão deste cargo.</p>}{!value.enabled && !value.deletionPending && <p className="text-xs text-amber-300">Função bloqueada. Confira e salve as permissões para concluir a configuração.</p>}
         <div className="space-y-3">{STAFF_PERMISSIONS.map(permission => <label key={permission.id} className="flex items-start gap-3 text-sm text-gray-300"><input type="checkbox" disabled={value.deletionPending} checked={value.permissions.includes(permission.id)} onChange={event => changePermission(value.id, permission.id, event.target.checked)} aria-label={`${staffRoleName(value.id, value)}: ${permission.label}`} className="mt-1 shrink-0" /><span>{permission.label}</span></label>)}</div>
-        <button type="button" disabled={value.deletionPending} onClick={() => void save(value)} className="max-w-full break-words rounded-lg bg-purple-500 px-4 py-3 text-xs font-bold [overflow-wrap:anywhere]">Salvar permissões de {staffRoleName(value.id, value)}</button>
+        <button type="button" disabled={value.deletionPending} onClick={() => void save(value)} className="admin-primary-action max-w-full break-words rounded-lg bg-purple-500 px-4 py-3 text-xs font-bold [overflow-wrap:anywhere]">Salvar permissões de {staffRoleName(value.id, value)}</button>
         <AdminActionButton icon={Trash2} danger label={`${value.deletionPending ? "Concluir exclusão de" : "Excluir cargo"} ${staffRoleName(value.id, value)}`} onClick={() => setPendingDelete(value)} />
       </section>)}</div>
       </div>

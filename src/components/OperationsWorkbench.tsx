@@ -1,3 +1,4 @@
+import AdminHelp from './AdminHelp';
 import React from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { OperationsClient } from "../services/operationsService";
@@ -89,10 +90,7 @@ export default function OperationsWorkbench({
           {navigation.find(([key]) => key === section)?.[1] ||
             "Página não encontrada"}
         </h2>
-        <p className="mt-2 text-sm text-gray-400">
-          Produção automática a partir das atividades concluídas, pedidos e PDFs
-          gerados.
-        </p>
+        <p className="mt-2 text-sm text-gray-400">Acompanhe as atividades e os horários da equipe.</p>
       </header>
       <nav aria-label="Páginas de operações" className="flex flex-wrap gap-2">
         {navigation.map(([key, label]) => (
@@ -185,13 +183,13 @@ export default function OperationsWorkbench({
                     menor.
                   </p>
                 )}
-                <p className="text-sm text-gray-400">
+                <AdminHelp title="Como os indicadores são calculados"><p className="text-sm text-gray-400">
                   {data.fullAdmin
                     ? "Visão administrativa da equipe."
                     : "Somente suas próprias atividades e horários são exibidos."}{" "}
                   Os intervalos registrados são descontados. Expedientes antigos
                   sem encerramento não recebem estimativa de horas.
-                </p>
+                </p></AdminHelp>
                 <div className="grid gap-4 sm:grid-cols-3">
                   <article className="rounded-xl border border-gray-800 p-5">
                     <h3>Atividades concluídas</h3>

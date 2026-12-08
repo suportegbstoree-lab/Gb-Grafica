@@ -45,6 +45,7 @@ test('emitter setup and item-level issues guide fiscal review without requiring 
 
 test('the NF-e simulation recovers a timed-out attempt without resending it', async ({ page }) => {
   await page.goto('/admin/orders');
+  if (!await page.getByRole('button', { name: 'Simular NF-e', exact: true }).isVisible()) await page.getByText('Ferramentas fiscais', { exact: true }).click();
   await page.getByRole('button', { name: 'Simular NF-e', exact: true }).click();
   const modal = page.getByRole('dialog', { name: 'Simulação de NF-e' });
   await expect(modal.getByText('Caderno de demonstração')).toBeVisible();
@@ -55,6 +56,7 @@ test('the NF-e simulation recovers a timed-out attempt without resending it', as
   await expect(modal.getByRole('status')).toHaveText('Resposta pendente após timeout');
   await expect(modal.getByRole('button', { name: 'Simular emissão' })).toHaveCount(0);
   await modal.getByRole('button', { name: 'Fechar', exact: true }).click();
+  if (!await page.getByRole('button', { name: 'Simular NF-e', exact: true }).isVisible()) await page.getByText('Ferramentas fiscais', { exact: true }).click();
   await page.getByRole('button', { name: 'Simular NF-e', exact: true }).click();
   await expect(modal.getByText('Tentativa SIM-DEMO')).toBeVisible();
   await modal.getByRole('button', { name: 'Consultar tentativa' }).click();

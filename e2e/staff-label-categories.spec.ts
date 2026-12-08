@@ -1,7 +1,13 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page, type Locator } from "@playwright/test";
 import { PDFDocument } from "pdf-lib";
 import { createHash, randomUUID } from "node:crypto";
 import { zipSync, strToU8 } from "fflate";
+
+async function pressCreateCategory(scope: Page | Locator) {
+  const button = scope.getByRole('button', { name: 'Criar categoria', exact: true });
+  if (!await button.isVisible()) await scope.locator('summary').filter({ hasText: /^Gerenciar categorias/ }).click();
+  await button.click();
+}
 
 async function makeLabels(
   pages: Array<{ tracking: string; rows: Array<[string, string, number | string, string?]> } | null>,
@@ -58,14 +64,25 @@ test("categoriza o produto uma vez para toda a equipe e conclui cada PDF indepen
   await expect(pane.getByText("Crie a primeira categoria", { exact: false })).toBeVisible();
   const finish = pane.getByRole("button", { name: "Concluir importação" });
   await expect(finish).toBeDisabled();
+  await pane.getByRole('region', { name: 'Classificação das etiquetas', exact: true }).getByRole('button', { name: 'Criar primeira categoria', exact: true }).click();
+  await expect(pane.getByLabel('Nome da categoria')).toBeFocused();
   await pane.getByLabel("Nome da categoria").fill("Cadernos personalizados");
-  await pane.getByRole("button", { name: "Criar categoria" }).click();
+  await pressCreateCategory(pane);
+  const task = pane.getByRole('region', { name: 'Classificação das etiquetas', exact: true });
+  const classify = task.getByRole('button', { name: 'Classificar etiquetas', exact: true });
+  await expect(classify).toBeVisible(); await expect(classify).toHaveCSS('background-color', 'rgb(190, 24, 93)');
+  await classify.click(); await expect(pane.getByRole('heading', { name: 'Escolha a categoria de cada produto', exact: true })).toBeFocused();
+  expect((await task.boundingBox())!.y).toBeLessThan((await pane.getByRole('region', { name: 'PDF completo sem os excluídos', exact: true }).boundingBox())!.y);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await task.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: test.info().outputPath('classificar-etiquetas-mobile.png'), fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 960 });
   const planner = pane.getByRole("article").filter({ hasText: "SKU 010" });
   await planner.getByLabel("Categoria do produto").selectOption({ label: "Cadernos personalizados" });
-  await expect(planner.getByText(/às 2 etiqueta\(s\).*para toda a equipe/)).toBeVisible();
+  await expect(planner.getByText("A categoria será usada nas 2 etiqueta(s) e nas próximas importações deste produto, para toda a equipe.")).toBeVisible();
   await expect(finish).toBeDisabled();
   await planner.getByRole("button", { name: "Confirmar categoria" }).click();
-  await expect(pane.getByText(/Faltam categorias em 1 de 2/)).toBeVisible();
+  await expect(pane.getByText(/1 de 2 etiqueta\(s\)/)).toBeVisible();
   await pane.getByLabel("PDF em revisão").selectOption({ label: "dia.pdf · 1 etiqueta(s)" });
   await finish.click();
   await expect(pane.getByText("Importação concluída · 1 etiqueta(s).", { exact: true })).toBeVisible();
@@ -73,9 +90,9 @@ test("categoriza o produto uma vez para toda a equipe e conclui cada PDF indepen
   await pane.getByLabel("PDF em revisão").selectOption({ label: "semana.pdf · 2 etiqueta(s)" });
   await expect(finish).toBeDisabled();
   await expect(pane.getByRole("article")).toHaveCount(1);
-  await pane.getByRole("button", { name: "Criar categoria" }).click();
+  await pressCreateCategory(pane);
   await pane.getByLabel("Nome da categoria").fill("Adesivos");
-  await pane.getByRole("button", { name: "Criar categoria" }).click();
+  await pressCreateCategory(pane);
   const sticker = pane.getByRole("article");
   await sticker.getByLabel("Categoria do produto").selectOption({ label: "Adesivos" });
   await sticker.getByRole("button", { name: "Confirmar categoria" }).click();
@@ -122,7 +139,7 @@ test("categoriza o produto uma vez para toda a equipe e conclui cada PDF indepen
     await expect(next.getByText(/Adesivo · SKU 011 · Cartelas/)).toBeVisible();
     await next.getByRole("button", { name: "Excluir categoria Cartelas" }).click();
     await other.getByRole("button", { name: "Confirmar exclusão" }).click();
-    await expect(next.getByText(/Faltam categorias em 1 de 2/)).toBeVisible();
+    await expect(next.getByText(/1 de 2 etiqueta\(s\)/)).toBeVisible();
     const firstPage = next.getByRole("listitem").filter({ hasText: "Página 1" });
     await firstPage.getByRole("button", { name: "Excluir etiqueta" }).click();
     await other.getByRole("button", { name: "Voltar", exact: true }).click();
@@ -170,9 +187,9 @@ test("quantidade ilegível preserva os produtos, reutiliza a categoria e permite
   await expect(page.getByRole("article")).toHaveCount(1);
   await expect(page.getByText("Conferir quantidades (2 etiqueta(s))",{exact:true})).toBeVisible();
   await expect(page.getByText(/Leitura incompleta em/)).toHaveCount(0);
-  await expect(page.getByText(/Faltam categorias em 3 de 3/)).toBeVisible();
+  await expect(page.getByText(/3 de 3 etiqueta\(s\)/)).toBeVisible();
   await page.getByLabel("Nome da categoria").fill("Planners");
-  await page.getByRole("button",{name:"Criar categoria",exact:true}).click();
+  await pressCreateCategory(page);
   const product=page.getByRole("article");
   await product.getByLabel("Categoria do produto").selectOption({label:"Planners"});
   await product.getByRole("button",{name:"Confirmar categoria"}).click();
@@ -464,7 +481,7 @@ test("exclui um produto pendente, separa os PDFs e permite concluir só as etiqu
   await expect(active).toContainText("2 etiqueta(s)");
   await expect(cancelled).toContainText("2 etiqueta(s)");
   await pane.getByLabel("Nome da categoria").fill("Agendas");
-  await pane.getByRole("button", { name: "Criar categoria", exact: true }).click();
+  await pressCreateCategory(pane);
   await pane.getByLabel("Categoria do produto").selectOption({ label: "Agendas" });
   await pane.getByRole("button", { name: "Confirmar categoria", exact: true }).click();
   await pane.getByRole("button", { name: "Concluir importação", exact: true }).click();
@@ -511,11 +528,11 @@ test("vincula IDs por produto e variação, compartilha e permite alterar e remo
   const details = pane
     .locator("details")
     .filter({ has: page.locator("summary").filter({ hasText: "Vínculos com bases" }) });
-  await details.locator("summary").click();
+  await details.locator(":scope > summary").click();
   const rose = details.getByRole("listitem").filter({ hasText: "Rosa" });
   const blue = details.getByRole("listitem").filter({ hasText: "Azul" });
   await rose.getByRole("button", { name: "Selecionar base", exact: true }).click();
-  let picker = page.getByRole("dialog", { name: "Vincular base ao produto da etiqueta", exact: true });
+  let picker = page.getByRole("dialog", { name: "Escolher base do produto", exact: true });
   await picker.getByLabel("Filtrar por nome").fill("Kit de teste");
   await picker.getByRole("button", { name: "Kit de teste.pdf", exact: true }).click();
   await page
@@ -525,7 +542,7 @@ test("vincula IDs por produto e variação, compartilha e permite alterar e remo
   await expect(rose.locator("code")).toHaveText("a".repeat(32));
   await expect(blue.getByText("Base pendente", { exact: true })).toBeVisible();
   await blue.getByRole("button", { name: "Selecionar base", exact: true }).click();
-  picker = page.getByRole("dialog", { name: "Vincular base ao produto da etiqueta", exact: true });
+  picker = page.getByRole("dialog", { name: "Escolher base do produto", exact: true });
   await picker.getByRole("button", { name: "Base alternativa.pdf", exact: true }).click();
   await page
     .getByRole("alertdialog")
@@ -533,7 +550,7 @@ test("vincula IDs por produto e variação, compartilha e permite alterar e remo
     .click();
   await expect(blue.locator("code")).toHaveText("c".repeat(32));
   await page.reload();
-  await details.locator("summary").click();
+  await details.locator(":scope > summary").click();
   await expect(rose.locator("code")).toHaveText("a".repeat(32));
   await expect(blue.locator("code")).toHaveText("c".repeat(32));
   const other = await browser.newPage({ baseURL: "http://127.0.0.1:4173" });
@@ -542,12 +559,12 @@ test("vincula IDs por produto e variação, compartilha e permite alterar e remo
     const shared = other
       .locator("details")
       .filter({ has: other.locator("summary").filter({ hasText: "Vínculos com bases" }) });
-    await shared.locator("summary").click();
+    await shared.locator(":scope > summary").click();
     const row = shared.getByRole("listitem").filter({ hasText: "Rosa" });
     await expect(row.locator("code")).toHaveText("a".repeat(32));
     await row.getByRole("button", { name: "Alterar base", exact: true }).click();
     await other
-      .getByRole("dialog", { name: "Vincular base ao produto da etiqueta", exact: true })
+      .getByRole("dialog", { name: "Escolher base do produto", exact: true })
       .getByRole("button", { name: "Base alternativa.pdf", exact: true })
       .click();
     await other
@@ -581,10 +598,10 @@ test("sugere a base pela variação, exige confirmação e mantém a escolha man
     ]),
   });
   const details=page.locator("details").filter({has:page.locator("summary").filter({hasText:"Vínculos com bases"})});
-  await details.locator("summary").click();
+  await details.locator(":scope > summary").click();
   const row=details.getByRole("listitem");
   await row.getByRole("button",{name:"Selecionar base",exact:true}).click();
-  const picker=page.getByRole("dialog",{name:"Vincular base ao produto da etiqueta",exact:true});
+  const picker=page.getByRole("dialog",{name:"Escolher base do produto",exact:true});
   const suggested=picker.getByRole("region",{name:"Sugestões de bases",exact:true});
   await expect(picker.getByText(/SKU 10588006940/)).toBeVisible();
   await expect(suggested.getByRole("button")).toHaveCount(1);
@@ -603,7 +620,7 @@ test("sugere a base pela variação, exige confirmação e mantém a escolha man
   await expect(row.locator("code")).toHaveText("d".repeat(32));
   expect(writes).toBe(1);
   await page.reload();
-  await details.locator("summary").click();
+  await details.locator(":scope > summary").click();
   await expect(row.locator("code")).toHaveText("d".repeat(32));
   await row.getByRole("button",{name:"Alterar base",exact:true}).click();
   await expect(choice).toHaveAttribute("aria-pressed","true");
@@ -742,13 +759,13 @@ test("configura retenção, encerra e protege a semana, mantém histórico e rea
   });
   await expect(pane.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
   await pane.getByLabel("Nome da categoria").fill("Planners");
-  await pane.getByRole("button",{name:"Criar categoria",exact:true}).click();
+  await pressCreateCategory(pane);
   await pane.getByRole("article").getByLabel("Categoria do produto").selectOption({label:"Planners"});
   await pane.getByRole("article").getByRole("button",{name:"Confirmar categoria",exact:true}).click();
   const links=pane.locator("details").filter({has:page.locator("summary").filter({hasText:"Vínculos com bases"})});
-  await links.locator("summary").click();
+  await links.locator(":scope > summary").click();
   await links.getByRole("button",{name:"Selecionar base",exact:true}).click();
-  await page.getByRole("dialog",{name:"Vincular base ao produto da etiqueta",exact:true}).getByRole("button",{name:"Kit de teste.pdf",exact:true}).click();
+  await page.getByRole("dialog",{name:"Escolher base do produto",exact:true}).getByRole("button",{name:"Kit de teste.pdf",exact:true}).click();
   await page.getByRole("alertdialog").getByRole("button",{name:"Salvar vínculo",exact:true}).click();
   await expect(links.locator("code")).toHaveText("a".repeat(32));
   await controls.getByRole("button",{name:"Encerrar semana",exact:true}).click();
@@ -777,7 +794,7 @@ test("configura retenção, encerra e protege a semana, mantém histórico e rea
     name:"semana-2.pdf",mimeType:"application/pdf",buffer:await makeLabels([{tracking:"BR123456789012B",rows:[["010","Planner",1,"Rosa"]]}]),
   });
   await expect(pane.getByText(/Faltam categorias/)).toHaveCount(0);
-  await links.locator("summary").click();
+  await links.locator(":scope > summary").click();
   await expect(links.locator("code")).toHaveText("a".repeat(32));
   await expect(controls.getByRole("region",{name:"Situação da semana",exact:true})).toContainText("Semana aberta");
 });
@@ -802,7 +819,7 @@ test("exclusão individual responde em menos de 5 segundos em 252 etiquetas sem 
   });
   await expect(pane.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled({timeout:60000});
   const bindings=pane.locator("details").filter({has:page.locator("summary").filter({hasText:"Vínculos com bases"})});
-  await bindings.locator("summary").click();
+  await bindings.locator(":scope > summary").click();
   await expect(bindings.getByRole("button",{name:"Atualizar bases e vínculos",exact:true})).toBeEnabled();
   await pane.getByText("Conferir etiquetas (252)",{exact:true}).click();
   const first=pane.getByRole("listitem").filter({has:page.getByText("Página 1",{exact:true})});

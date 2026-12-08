@@ -129,8 +129,7 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
   }
   const panel = <section ref={root} aria-label="Painel de produção" className={`space-y-5 text-white ${presentation ? 'workshop-production-presentation admin-controls' : ''}`}>
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <div><p className="text-sm font-semibold uppercase tracking-widest text-pink-300">Produção dos marketplaces</p>
-        <h2 className="mt-1 text-2xl font-bold lg:text-3xl">Painel de produção</h2>
+      <div><h2 className="mt-1 text-2xl font-bold lg:text-3xl">Painel de produção</h2>
         <p className="mt-2 text-sm text-gray-400">{dateLabel(day)} · Horário de São Paulo · Semana de segunda a domingo</p></div>
       <div className="flex flex-wrap items-center gap-3">
         <span role="status" className={`text-sm ${snapshot?.fromCache ? 'text-amber-200' : 'text-pink-200'}`}>
@@ -158,7 +157,7 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
       {manualError && <p role="alert" className="text-sm text-amber-200">{manualError} <button className={button} onClick={() => setRevision(value => value + 1)}>Reconectar indicadores</button></p>}
       {!api?.watchManualDesigns && <p className="text-xs text-gray-400">Os indicadores manuais não estão disponíveis nesta sessão.</p>}
       <div className="production-manual-cards grid gap-3 sm:grid-cols-3">
-        {([['Designs manuais a fazer', manualMetrics?.pending, 'Pedidos de etiquetas ativas, sem correspondência automática'], ['Designs manuais feitos hoje', manualMetrics?.doneToday, 'Concluídos no lote hoje, inclusive atrasados'], ['Designs manuais atrasados', manualMetrics?.overdue, 'A fazer com prazo de postagem vencido']] as const).map(([label, value, description]) => <article aria-label={label} key={label} className="flex flex-col rounded-xl border border-gray-800 bg-[#151518] p-5">
+        {([['Designs manuais a fazer', manualMetrics?.pending, 'Etiquetas sem pedido correspondente na planilha'], ['Designs manuais feitos hoje', manualMetrics?.doneToday, 'Concluídos no lote hoje, inclusive atrasados'], ['Designs manuais atrasados', manualMetrics?.overdue, 'A fazer com prazo de postagem vencido']] as const).map(([label, value, description]) => <article aria-label={label} key={label} className="flex flex-col rounded-xl border border-gray-800 bg-[#151518] p-5">
           <h4 className="text-sm font-semibold text-gray-200">{label}</h4><strong data-testid="metric-value" className={`my-3 text-4xl font-bold tabular-nums ${label.endsWith('atrasados') ? 'text-red-300' : 'text-purple-300'}`}>{value === undefined ? '—' : value.toLocaleString('pt-BR')}</strong><p className="mt-auto text-xs leading-relaxed text-gray-400">{description}</p>
         </article>)}
       </div>
@@ -173,7 +172,7 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
     </div>
     {!presentation && <details className="rounded-xl border border-gray-800 bg-[#111113] p-4" open>
       <summary className="cursor-pointer font-semibold">Pedidos e registros de embalagem e envio</summary>
-      <p className="my-3 text-sm text-gray-400">Importe o XLSX em Planilha e CSV e use Converter e revisar pedidos, ou selecione um CSV pessoal. A sincronização ocorre sem acrescentar etapas à geração de PDFs.</p>
+      <p className="my-3 text-sm text-gray-400">Consulte os pedidos e atualize a embalagem ou o envio.</p>
       <div className="my-4 flex flex-wrap items-end gap-3">
         <label className="grid gap-1 text-sm">Buscar pedido ou rastreio<input className="rounded-lg border border-gray-700 bg-black p-2" value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} /></label>
         <label className="grid gap-1 text-sm">Mostrar<select aria-label="Mostrar" className="rounded-lg border border-gray-700 bg-black p-2" value={filter} onChange={event => { setFilter(event.target.value); setPage(0); }}>

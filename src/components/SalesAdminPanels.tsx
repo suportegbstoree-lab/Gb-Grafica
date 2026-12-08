@@ -60,10 +60,7 @@ export function VariationTypesPanel({
     <section className="space-y-5">
       <div>
         <h2 className="text-2xl font-bold">Tipos de variação</h2>
-        <p className="mt-2 text-sm text-gray-400">
-          Cadastre nomes como Estampa ou Customização. As opções e os preços são
-          definidos em cada produto.
-        </p>
+        <p className="mt-2 text-sm text-gray-400">Cadastre tipos como Estampa ou Tamanho. Defina as opções em cada produto.</p>
       </div>
       <form
         className="flex flex-wrap items-end gap-3 rounded-xl border border-gray-800 bg-[#151515] p-4"
@@ -239,10 +236,7 @@ export function CouponsPanel({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-bold">Cupons de desconto</h2>
-          <p className="mt-2 text-sm text-gray-400">
-            Crie códigos para compartilhar ou configure um desconto automático
-            para a primeira compra.
-          </p>
+          <p className="mt-2 text-sm text-gray-400">Crie cupons ou ofereça desconto na primeira compra.</p>
         </div>
         <button
           type="button"

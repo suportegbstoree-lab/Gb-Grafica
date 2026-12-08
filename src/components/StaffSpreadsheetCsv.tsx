@@ -1,3 +1,4 @@
+import AdminHelp from './AdminHelp';
 import React from "react";
 import StaffSpreadsheetPicker from "./StaffSpreadsheetPicker";
 import {
@@ -216,15 +217,10 @@ export default function StaffSpreadsheetCsv({
               </label>
             ))}
           </div>
-          <p className="text-sm text-gray-400">
-            Use a letra da coluna, como AF, ou o texto do cabeçalho. O número do
-            pedido é lido pelo cabeçalho da planilha. No UpSeller, use a coluna Plataformas para separar TikTok e Shopee.
-            Todas as linhas são mantidas no CSV. O SKU usa o tratamento de modelos já cadastrado; bases não identificadas ficam disponíveis para revisão. A separação dos pedidos manuais acontece nas etiquetas pelo rastreio, sem retirar linhas da planilha.
-            Se você já preencheu os nomes para impressão no XLSX, indique a coluna em Nome para personalização.
-          </p>
+          <AdminHelp title="Como conferir as colunas"><p>Use a letra da coluna ou o nome do cabeçalho. No UpSeller, escolha Plataformas para identificar TikTok e Shopee. Informe a coluna dos nomes para personalização. Todas as linhas serão mantidas.</p></AdminHelp>
           <div className="flex flex-wrap gap-3">
             <button
-              className="rounded-xl bg-pink-500 px-5 py-3 font-bold"
+              className="admin-primary-action"
               onClick={() => void convert(true)}
             >
               Converter e revisar pedidos

@@ -109,13 +109,13 @@ test("etiquetas têm página própria no grupo Gerar PDF e saem das abas da ofic
       .getByRole("navigation", { name: "Ferramentas PDF da equipe" })
       .getByRole("button", { name: "Importar etiquetas", exact: true }),
   ).toHaveCount(0);
-  await nav.getByRole("button", { name: "Etiquetas importadas", exact: true }).click();
+  await nav.getByRole("button", { name: "Importar e classificar etiquetas", exact: true }).click();
   await expect(page).toHaveURL(/\/admin\/imported-labels$/);
   await expect(page.getByRole("heading", { name: "Etiquetas importadas", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Importação de etiquetas" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Ferramentas PDF da equipe" })).toBeHidden();
   await page.reload();
-  await expect(nav.getByRole("button", { name: "Etiquetas importadas", exact: true })).toHaveAttribute(
+  await expect(nav.getByRole("button", { name: "Importar e classificar etiquetas", exact: true })).toHaveAttribute(
     "aria-current",
     "page",
   );

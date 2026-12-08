@@ -1,3 +1,4 @@
+import AdminHelp from '../components/AdminHelp';
 import { ADMIN_ICON_ACTION, ADMIN_DELETE_ACTION } from '../components/AdminActionButton';
 import { CouponsPanel, VariationTypesPanel } from '../components/SalesAdminPanels';
 import { parseShippingProfile, shippingOptionLabel } from '../lib/shipping';
@@ -208,11 +209,11 @@ function adminPersistenceError(error: unknown, fallback: string): string {
     ? String((error as { code?: unknown }).code || '')
     : '';
   if (code.endsWith('permission-denied')) {
-    return 'O Firebase recusou a gravação. Publique as regras atuais e saia e entre novamente para renovar a permissão administrativa.';
+    return 'Você não tem permissão para salvar. Entre novamente ou procure um administrador.';
   }
   if (code.endsWith('unauthenticated')) return 'Sua sessão expirou. Saia e entre novamente no painel.';
-  if (code.endsWith('unavailable')) return 'O Firebase está indisponível ou sem conexão. Tente novamente em instantes.';
-  if (code.endsWith('invalid-argument')) return 'O Firebase recusou um campo do cadastro. Atualize a página e revise os dados informados.';
+  if (code.endsWith('unavailable')) return 'Não foi possível conectar ao serviço. Confira sua conexão e tente novamente.';
+  if (code.endsWith('invalid-argument')) return 'Não foi possível salvar um campo do cadastro. Atualize a página e revise os dados informados.';
   return fallback;
 }
 
@@ -1096,7 +1097,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
       }
       forceCloseProductEditor();
       setSuccessMessage(cleanupFailed
-        ? 'Produto salvo, mas uma imagem antiga não pôde ser removida do Storage.'
+        ? 'Produto salvo. Não foi possível remover uma imagem antiga.'
         : 'Anúncio salvo com sucesso!');
     } catch (error) {
       console.error('Erro ao salvar anúncio:', error);
@@ -1255,7 +1256,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
       setPromotionUpload(null);
       forceClosePromotionEditor();
       setSuccessMessage(cleanupFailed
-        ? 'Promoção salva, mas um banner antigo não pôde ser removido do Storage.'
+        ? 'Promoção salva. Não foi possível remover o banner antigo.'
         : 'Promoção salva com sucesso!');
     } catch (error) {
       setErrorMessage(adminPersistenceError(error, 'Não foi possível salvar a promoção.'));
@@ -1375,7 +1376,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
               exit={{ opacity: 0, y: -20 }}
               role="status"
               aria-live="polite"
-              className="fixed top-8 right-8 z-[100] bg-green-500 text-white px-6 py-3 rounded-lg shadow-xl font-bold flex items-center gap-2"
+              className="fixed left-4 right-4 top-4 z-[100] max-w-lg sm:left-auto sm:right-8 sm:top-8 bg-green-500 text-white px-6 py-3 rounded-lg shadow-xl font-bold flex items-center gap-2"
             >
               <CheckCircle2 size={18} /> {successMessage}
             </motion.div>
@@ -1386,7 +1387,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -20 }}
               role="alert"
-              className="fixed top-8 right-8 z-[100] bg-red-500 text-white px-6 py-3 rounded-lg shadow-xl font-bold flex items-center gap-2"
+              className="fixed left-4 right-4 top-4 z-[100] max-w-lg sm:left-auto sm:right-8 sm:top-8 bg-red-500 text-white px-6 py-3 rounded-lg shadow-xl font-bold flex items-center gap-2"
             >
               <X size={18} /> {errorMessage}
             </motion.div>
@@ -1402,7 +1403,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
         )}
         {activeTab === 'imported-labels' && tabAllowed('imported-labels') && (
           <section key={pdfStorageOwner} className="space-y-5">
-            <h2 className="text-2xl font-bold">Etiquetas importadas</h2>
+            <header><h2 className="text-2xl font-bold">Etiquetas importadas</h2><p className="mt-2 text-sm text-gray-400">Importe o PDF e classifique os produtos por categoria.</p></header>
             <StaffLabelCategories owner={pdfStorageOwner} api={(pdfLibraryApi ?? staffPdfApi).labelCategories!} library={pdfLibraryApi ?? staffPdfApi} />
           </section>
         )}
@@ -1448,7 +1449,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                   combinacoes: {},
                   tipoInput: 'nenhum'
                 })}
-                className="bg-[#ff4d79] px-6 py-2 rounded-full font-bold text-sm flex items-center gap-2 hover:bg-[#e6004c] transition-colors"
+                className="admin-primary-action bg-[#ff4d79] px-6 py-2 rounded-full font-bold text-sm flex items-center gap-2 hover:bg-[#e6004c] transition-colors"
               >
                 <Plus size={18} /> Novo Produto
               </button>}
@@ -1555,7 +1556,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                 </div>
               </div>
               <div className="flex flex-col gap-3 sm:flex-row">
-                <button type="button" onClick={handleSaveCategory} disabled={isSaving || isUploadingAdminAsset} className="bg-[#ff4d79] px-8 py-3 rounded-lg font-bold hover:bg-[#e6004c] w-full sm:w-auto disabled:opacity-50">
+                <button type="button" onClick={handleSaveCategory} disabled={isSaving || isUploadingAdminAsset} className="admin-primary-action bg-[#ff4d79] px-8 py-3 rounded-lg font-bold hover:bg-[#e6004c] w-full sm:w-auto disabled:opacity-50">
                   {isSaving ? 'Salvando...' : editingCategoryId ? 'Salvar Categoria' : 'Adicionar Categoria'}
                 </button>
                 {editingCategoryId && (
@@ -1568,13 +1569,13 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
 
             <div className="space-y-3">
               {categories.map((cat, index) => (
-                <div key={cat.id} className="bg-[#111111] border border-gray-800 p-4 rounded-lg flex justify-between items-center group">
-                  <div className="flex items-center gap-4">
-                    <span className="w-6 text-center text-xs font-black text-gray-600">{index + 1}</span>
+                <div key={cat.id} className="grid min-w-0 gap-3 rounded-lg border border-gray-800 bg-[#111111] p-4 sm:flex sm:items-center sm:justify-between">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="w-6 shrink-0 text-center text-xs font-black text-gray-600">{index + 1}</span>
                     {cat.icon && <img src={cat.icon} alt="" className="w-8 h-8 object-contain" loading="lazy" decoding="async" referrerPolicy="no-referrer" />}
-                    <span className="font-bold text-sm uppercase tracking-wider">{cat.nome}</span>
+                    <span className="min-w-0 break-words text-sm font-bold">{cat.nome}</span>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex shrink-0 items-center justify-end gap-1">
                     <button type="button" onClick={() => void moveCategory(cat.id, -1)} disabled={index === 0 || isSaving} aria-label={`Mover ${cat.nome} para cima`} className={ADMIN_ICON_ACTION}><ArrowUp size={16} /></button>
                     <button type="button" onClick={() => void moveCategory(cat.id, 1)} disabled={index === categories.length - 1 || isSaving} aria-label={`Mover ${cat.nome} para baixo`} className={ADMIN_ICON_ACTION}><ArrowDown size={16} /></button>
                     <button type="button" onClick={() => startCategoryEdit(cat)} aria-label={`Editar ${cat.nome}`} className={ADMIN_ICON_ACTION}><Edit2 size={16} /></button>
@@ -1594,10 +1595,9 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
           <div className="space-y-8">
             <div>
               <h2 className="text-2xl font-bold">Pedidos Recebidos</h2>
-              <p className="mt-2 text-sm text-gray-500">As filas seguem a prioridade operacional. Clique no título para minimizar uma etapa.</p>
+              <p className="mt-2 text-sm text-gray-500">Acompanhe os pedidos por etapa e abra cada um para ver os detalhes.</p>
             </div>
-            {fullAdmin && <button type="button" onClick={() => setNfeSimulationOpen(true)}
-              className="rounded-lg border border-gray-700 px-3 py-2 text-sm hover:bg-gray-800">Simular NF-e</button>}
+            {fullAdmin && <AdminHelp title="Ferramentas fiscais"><button type="button" onClick={() => setNfeSimulationOpen(true)} className="rounded-lg border border-gray-700 px-3 py-2 text-sm hover:bg-gray-800">Simular NF-e</button></AdminHelp>}
             {fullAdmin && nfeSimulationOpen && <NfeSimulationEditor api={nfeApi} onClose={() => setNfeSimulationOpen(false)} />}
             {can('documents.generate') && pdfProgress && <StaffPdfQueueProgress value={pdfProgress} />}
             {can('fiscal.manage') && ordersReady && !ordersError && <div className="space-y-3">
@@ -1665,7 +1665,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
               <section className="rounded-xl border border-gray-800 bg-[#111111] p-6 space-y-6">
                 <div className="flex items-center gap-3">
                   <Image className="text-[#ff4d79]" size={20} />
-                  <div><h3 className="font-bold">Identidade visual e banner</h3><p className="text-xs text-gray-500">Arquivos enviados ficam no Storage do projeto.</p></div>
+                  <div><h3 className="font-bold">Identidade visual e banner</h3></div>
                 </div>
                 <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
                   <div className="space-y-3">
@@ -1781,7 +1781,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
               </>}
 
               <div className="flex justify-end border-t border-gray-800 pt-6">
-                <button type="submit" disabled={isSaving || isUploadingAdminAsset} className="bg-[#ff4d79] px-12 py-4 rounded-full font-bold hover:bg-[#e6004c] transition-colors shadow-lg shadow-[#ff4d79]/20 disabled:opacity-50 flex items-center justify-center gap-2">
+                <button type="submit" disabled={isSaving || isUploadingAdminAsset} className="admin-primary-action bg-[#ff4d79] px-12 py-4 rounded-full font-bold hover:bg-[#e6004c] transition-colors shadow-lg shadow-[#ff4d79]/20 disabled:opacity-50 flex items-center justify-center gap-2">
                   {isSaving ? <><Loader2 size={18} className="animate-spin" /> Salvando...</> : activeTab === 'branding' ? 'Salvar identidade visual' : activeTab === 'fonts' ? 'Salvar fontes' : 'Salvar Todas as Configurações'}
                 </button>
               </div>
@@ -1808,7 +1808,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                   descontoTipo: 'percentual',
                   descontoPercentual: 10,
                 })}
-                className="bg-[#ff4d79] px-6 py-2 rounded-full font-bold text-sm flex items-center gap-2 hover:bg-[#e6004c] transition-colors"
+                className="admin-primary-action bg-[#ff4d79] px-6 py-2 rounded-full font-bold text-sm flex items-center gap-2 hover:bg-[#e6004c] transition-colors"
               >
                 <Plus size={18} /> Nova Promoção
               </button>
@@ -1999,7 +1999,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                           </div>
                         )}
                       </div>
-                      <p className="text-[10px] text-gray-500">JPG, PNG ou WebP, até 50 MB. A imagem será hospedada no Firebase Storage.</p>
+                      <p className="text-[10px] text-gray-500">JPG, PNG ou WebP, até 50 MB.</p>
                       <label htmlFor="product-main-image" className="text-[10px] font-bold text-gray-600 uppercase">Imagem Principal (URL)</label>
                       <input
                         id="product-main-image"
@@ -2201,7 +2201,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                 </section>
                 <div className="md:col-span-2 pt-8 flex justify-end gap-4">
                   <button type="button" onClick={requestCloseProductEditor} disabled={isSaving || isUploadingCatalogImages} className="px-8 py-3 rounded-full font-bold text-sm text-gray-500 hover:text-white disabled:opacity-50">Cancelar</button>
-                  <button type="submit" disabled={isSaving || isUploadingCatalogImages} className="bg-[#ff4d79] px-12 py-3 rounded-full font-bold text-sm hover:bg-[#e6004c] flex items-center gap-2 disabled:opacity-50">
+                  <button type="submit" disabled={isSaving || isUploadingCatalogImages} className="admin-primary-action bg-[#ff4d79] px-12 py-3 rounded-full font-bold text-sm hover:bg-[#e6004c] flex items-center gap-2 disabled:opacity-50">
                     {(isSaving || isUploadingCatalogImages) ? <Loader2 size={18} className="animate-spin" /> : <Save size={18} />} {isUploadingCatalogImages ? 'Enviando imagem...' : isSaving ? 'Salvando...' : 'Salvar Produto'}
                   </button>
                 </div>
@@ -2373,7 +2373,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                     {aiPreview.loading ? (
                       <div className="flex-grow flex flex-col items-center justify-center gap-4">
                         <Loader2 size={40} className="animate-spin text-[#ff4d79]" />
-                        <p className="text-gray-400 animate-pulse">Consultando o Gemini...</p>
+                        <p className="text-gray-400 animate-pulse">Preparando sugestão...</p>
                       </div>
                     ) : (
                       <div className="flex-grow flex flex-col gap-6 overflow-hidden">
@@ -2541,7 +2541,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
 
                 <FlashPromotionEditor value={editingPromotion} onChange={setEditingPromotion} />
                 <div className="pt-4 flex gap-4">
-                  <button type="submit" disabled={isSaving || isUploadingAdminAsset} className="flex-grow bg-[#ff4d79] py-3 rounded-lg font-bold hover:bg-[#e6004c] transition-colors disabled:opacity-50 flex items-center justify-center gap-2">
+                  <button type="submit" disabled={isSaving || isUploadingAdminAsset} className="admin-primary-action flex-grow bg-[#ff4d79] py-3 rounded-lg font-bold hover:bg-[#e6004c] transition-colors disabled:opacity-50 flex items-center justify-center gap-2">
                     {isSaving ? <><Loader2 size={18} className="animate-spin" /> Salvando...</> : 'Salvar Promoção'}
                   </button>
                   <button type="button" onClick={requestClosePromotionEditor} className="px-6 py-3 border border-gray-800 rounded-lg font-bold hover:bg-gray-800 transition-colors">

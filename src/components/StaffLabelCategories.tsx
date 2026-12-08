@@ -183,6 +183,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
   const mutationVersion = React.useRef(0);
   const mounted = React.useRef(true);
   const pendingBox = React.useRef<HTMLHeadingElement>(null);
+  const categoryBox = React.useRef<HTMLDetailsElement>(null);
   const repairAttempts = React.useRef(new Set<string>());
   const repairController = React.useRef<AbortController | undefined>(undefined);
   const header = headers.find((h) => h.id === current?.id);
@@ -488,9 +489,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
   }
   return (
     <section aria-label="Importação de etiquetas" className="space-y-4">
-      <h4 className="font-semibold">Importar etiquetas</h4>
-      <StaffLabelRetentionControls api={api} headers={headers} header={header} busy={busy}
-        onChange={()=>load(current?.id)}/>
+      <h3 className="text-lg font-bold">Importar etiquetas</h3>
       <label
         className={
           button +
@@ -541,113 +540,6 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
           Atualizar importações e categorias
         </button>
       )}
-      {onlineReady && (
-        <div className="space-y-2">
-          {!directory.categories.length && (
-            <p className="text-sm text-amber-200">
-              Crie a primeira categoria para classificar as etiquetas.
-            </p>
-          )}
-          {!directory.categories.length || creating ? (
-            <form
-              className="flex flex-wrap items-end gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void newCategory();
-              }}
-            >
-              <label className="grid gap-1 text-sm">
-                Nome da categoria
-                <input
-                  className={input}
-                  value={newName}
-                  maxLength={100}
-                  disabled={busy}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Ex.: Caderneta saúde"
-                />
-              </label>
-              <button className={button} disabled={busy || !newName.trim()}>
-                Criar categoria
-              </button>
-              {creating && (
-                <button type="button" className={button} onClick={() => setCreating(false)}>
-                  Cancelar
-                </button>
-              )}
-            </form>
-          ) : (
-            <button type="button" className={button} disabled={busy} onClick={() => setCreating(true)}>
-              Criar categoria
-            </button>
-          )}
-          {directory.categories.length > 0 && (
-            <details>
-              <summary className="cursor-pointer text-sm">
-                Gerenciar categorias ({directory.categories.length})
-              </summary>
-              <ul className="mt-2 space-y-2">
-                {[...directory.categories]
-                  .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
-                  .map((c) => (
-                    <li key={c.id} className="flex flex-wrap items-center gap-2">
-                      {editing?.id === c.id ? (
-                        <form
-                          className="flex flex-wrap gap-2"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            void run("Salvando categoria…", async () => {
-                              await api.rename(c.id, editing.name, editName);
-                              await load(current?.id);
-                              setEditing(undefined);
-                            });
-                          }}
-                        >
-                          <input
-                            autoFocus
-                            aria-label="Novo nome da categoria"
-                            className={input}
-                            value={editName}
-                            maxLength={100}
-                            onChange={(e) => setEditName(e.target.value)}
-                          />
-                          <button className={button} disabled={busy || !editName.trim()}>
-                            Salvar nome
-                          </button>
-                          <button className={button} type="button" onClick={() => setEditing(undefined)}>
-                            Cancelar
-                          </button>
-                        </form>
-                      ) : (
-                        <>
-                          <span>{c.name}</span>
-                          <button
-                            className={ADMIN_ICON_ACTION}
-                            disabled={busy}
-                            aria-label={"Editar categoria " + c.name}
-                            onClick={() => {
-                              setEditing(c);
-                              setEditName(c.name);
-                            }}
-                          ><Edit2 size={16} aria-hidden="true" /></button>
-                          <button
-                            className={ADMIN_DELETE_ACTION}
-                            disabled={busy}
-                            aria-label={"Excluir categoria " + c.name}
-                            onClick={() => {
-                              setError("");
-                              setRemoval({ kind: "category", category: c });
-                            }}
-                          ><Trash2 size={16} aria-hidden="true" /></button>
-                        </>
-                      )}
-                    </li>
-                  ))}
-              </ul>
-            </details>
-          )}
-        </div>
-      )}
       {current && (
         <>
           <label className="grid gap-1 text-sm">
@@ -673,7 +565,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
           {!header && (
             <p className="text-sm text-amber-200">
               Esta revisão foi salva neste navegador. Selecione o PDF original uma vez para enviar as
-              etiquetas ao Firebase e compartilhar com a equipe.
+              etiquetas e compartilhar com a equipe.
             </p>
           )}
           {header?.state === "uploading" && (
@@ -686,71 +578,6 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
             <p className="text-sm text-amber-200">
               Exclusão em andamento. Use “Excluir etiquetas do arquivo” para retomar.
             </p>
-          )}
-          {header && (
-            <>
-              <div className="grid gap-3 md:grid-cols-2">
-                {(["active", "excluded"] as const).map((kind) => {
-                  const pages = kind === "active" ? activePages : excludedPages;
-                  const title =
-                    kind === "active" ? "PDF completo sem os excluídos" : "PDF de etiquetas excluídas";
-                  return (
-                    <section
-                      key={kind}
-                      aria-label={title}
-                      className="space-y-3 rounded-xl border border-gray-700 p-4"
-                    >
-                      <h5 className="font-semibold">{title}</h5>
-                      <p className="text-sm text-gray-400">{pages.length} etiqueta(s)</p>
-                      <div className="flex flex-wrap gap-2">
-                        <button aria-label="Visualizar" title="Visualizar"
-                          className={ADMIN_ICON_ACTION}
-                          disabled={busy || header.state !== "ready" || !pages.length}
-                          onClick={() =>
-                            showPages(
-                              pages.map((p) => p.number!),
-                              false,
-                              kind,
-                            )
-                          }
-                        ><Eye size={16} aria-hidden="true" /></button>
-                        <button
-                          className={button}
-                          disabled={busy || header.state !== "ready" || !pages.length}
-                          onClick={() => download(kind)}
-                        >
-                          Baixar PDF
-                        </button>
-                        <button
-                          className={ADMIN_ICON_ACTION}
-                          aria-label={
-                            kind === "active" ? "Imprimir PDF completo" : "Imprimir PDF de excluídos"
-                          }
-                          disabled={busy || header.state !== "ready" || !pages.length}
-                          onClick={() =>
-                            showPages(
-                              pages.map((p) => p.number!),
-                              true,
-                              kind,
-                            )
-                          }
-                        ><Printer size={16} aria-hidden="true" /></button>
-                      </div>
-                    </section>
-                  );
-                })}
-              </div>
-              <button
-                className={button}
-                disabled={busy}
-                onClick={() => {
-                  setError("");
-                  setRemoval({ kind: "file", header });
-                }}
-              >
-                Excluir etiquetas do arquivo
-              </button>
-            </>
           )}
           {header?.state === "ready" && !activePages.length && (
             <p role="status" className="text-sm text-amber-200">
@@ -768,15 +595,19 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
               </p>
             )}
           {header?.state === "ready" && !completed && onlineReady && missing > 0 && (
-            <div className="space-y-2 rounded-lg border border-amber-800 p-3">
-              <p className="text-sm text-amber-200">
-                Faltam categorias em {missing} de {activePages.length} etiqueta(s). Resolva as pendências
-                para concluir este PDF.
-              </p>
-              <button className={button} onClick={() => pendingBox.current?.focus()}>
-                Ver pendências
+            <section aria-label="Classificação das etiquetas" className="admin-task-highlight flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1"><h4>Classificar etiquetas</h4>
+                <p className="text-sm text-gray-300"><strong>{missing} de {activePages.length} etiqueta(s)</strong> precisam de categoria.</p>
+              </div>
+              <button type="button" className="admin-primary-action" onClick={() => {
+                if (!directory.categories.length && categoryBox.current) {
+                  categoryBox.current.open = true;
+                  categoryBox.current.querySelector('input')?.focus();
+                } else { pendingBox.current?.focus(); pendingBox.current?.scrollIntoView({ block: 'start' }); }
+              }}>
+                {directory.categories.length ? 'Classificar etiquetas' : 'Criar primeira categoria'}
               </button>
-            </div>
+            </section>
           )}
           {header?.state === "ready" && !completed && onlineReady && (
             <section className="space-y-2">
@@ -786,8 +617,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                     Leitura incompleta em {unread.length} de {activePages.length} etiqueta(s)
                   </h5>
                   <p className="text-sm text-amber-200">
-                    Não foi possível identificar todos os produtos dessas páginas. Isso é uma falha
-                    de leitura, não uma categoria faltante. Reprocesse ou confira o PDF para identificar os produtos.
+                    Alguns produtos não foram identificados. Tente ler novamente ou confira as páginas no PDF.
                   </p>
                   <button className={button} disabled={busy} onClick={() => void reprocess(unread)}>
                     Reprocessar leitura
@@ -795,19 +625,20 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                 </div>
               )}
               {!!missing && (
-                <h5 tabIndex={-1} ref={pendingBox} className="font-semibold">
-                  Pendências de categorização
+                <h5 tabIndex={-1} ref={pendingBox} className="admin-task-target text-lg font-bold">
+                  Escolha a categoria de cada produto
                 </h5>
               )}
               {pending.map(({ product, pages }) => {
                 const choice = choices[product.key];
                 return (
                   <article key={product.key} className="space-y-2 rounded-lg border border-gray-700 p-3">
+                    <div className="flex items-start justify-between gap-3"><div className="min-w-0">
                     <strong className="break-words">{productName(product)}</strong>
                     <p className="text-xs text-gray-300">
                       Presente em {pages.length} etiqueta(s) deste PDF.
                     </p>
-                    <button aria-label="Excluir" title="Excluir"
+                    </div><button aria-label="Excluir" title="Excluir"
                       type="button"
                       className={ADMIN_DELETE_ACTION}
                       disabled={busy}
@@ -815,7 +646,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                         setError("");
                         setRemoval({ kind: "page", header: header!, numbers: pages });
                       }}
-                    ><Trash2 size={16} aria-hidden="true" /></button>
+                    ><Trash2 size={16} aria-hidden="true" /></button></div>
                     {!!directory.categories.length && (
                       <>
                         <label className="grid w-fit max-w-full gap-1 text-sm">
@@ -839,18 +670,9 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                               ))}
                           </select>
                         </label>
-                        {choice && (
-                          <p className="text-sm text-amber-200">
-                            Ao confirmar, “{names.get(choice)}” será aplicada às {pages.length}{" "}
-                            etiqueta(s) deste PDF e a todas as próximas etiquetas deste produto, para
-                            toda a equipe.{" "}
-                            {product.sku
-                              ? "O vínculo usa o SKU, inclusive se a variação mudar."
-                              : "Como não há SKU, o vínculo usa a descrição e a variação."}
-                          </p>
-                        )}
+                        {choice && <p className="text-sm text-pink-200">A categoria será usada nas {pages.length} etiqueta(s) e nas próximas importações deste produto, para toda a equipe.</p>}
                         <button
-                          className={button}
+                          className="admin-primary-action"
                           disabled={busy || !choice}
                           onClick={() => void assign(product.key, choice)}
                         >
@@ -974,7 +796,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
             </p>
           ) : (
             <button
-              className={button}
+              className="admin-primary-action"
               disabled={
                 busy || header?.state !== "ready" || !onlineReady || missing > 0 || unread.length > 0 || !activePages.length
               }
@@ -983,8 +805,182 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
               Concluir importação
             </button>
           )}
+          {header && (
+            <>
+              <div className="grid gap-3 md:grid-cols-2">
+                {(["active", "excluded"] as const).map((kind) => {
+                  const pages = kind === "active" ? activePages : excludedPages;
+                  const title =
+                    kind === "active" ? "PDF completo sem os excluídos" : "PDF de etiquetas excluídas";
+                  return (
+                    <section
+                      key={kind}
+                      aria-label={title}
+                      className="space-y-3 rounded-xl border border-gray-700 p-4"
+                    >
+                      <h5 className="font-semibold">{title}</h5>
+                      <p className="text-sm text-gray-400">{pages.length} etiqueta(s)</p>
+                      <div className="flex flex-wrap gap-2">
+                        <button aria-label="Visualizar" title="Visualizar"
+                          className={ADMIN_ICON_ACTION}
+                          disabled={busy || header.state !== "ready" || !pages.length}
+                          onClick={() =>
+                            showPages(
+                              pages.map((p) => p.number!),
+                              false,
+                              kind,
+                            )
+                          }
+                        ><Eye size={16} aria-hidden="true" /></button>
+                        <button
+                          className={button}
+                          disabled={busy || header.state !== "ready" || !pages.length}
+                          onClick={() => download(kind)}
+                        >
+                          Baixar PDF
+                        </button>
+                        <button
+                          className={ADMIN_ICON_ACTION}
+                          aria-label={
+                            kind === "active" ? "Imprimir PDF completo" : "Imprimir PDF de excluídos"
+                          }
+                          disabled={busy || header.state !== "ready" || !pages.length}
+                          onClick={() =>
+                            showPages(
+                              pages.map((p) => p.number!),
+                              true,
+                              kind,
+                            )
+                          }
+                        ><Printer size={16} aria-hidden="true" /></button>
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+              <button
+                className={button}
+                disabled={busy}
+                onClick={() => {
+                  setError("");
+                  setRemoval({ kind: "file", header });
+                }}
+              >
+                Excluir etiquetas do arquivo
+              </button>
+            </>
+          )}
         </>
       )}
+      {onlineReady && (
+        <details ref={categoryBox} className="rounded-xl border border-gray-800 p-4" open={creating || !directory.categories.length ? true : undefined}>
+          <summary className="cursor-pointer font-semibold">Gerenciar categorias ({directory.categories.length})</summary>
+          <div className="mt-4 space-y-3">
+          {!directory.categories.length && (
+            <p className="text-sm text-amber-200">
+              Crie a primeira categoria para classificar as etiquetas.
+            </p>
+          )}
+          {!directory.categories.length || creating ? (
+            <form
+              className="flex flex-wrap items-end gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void newCategory();
+              }}
+            >
+              <label className="grid gap-1 text-sm">
+                Nome da categoria
+                <input
+                  className={input}
+                  value={newName}
+                  maxLength={100}
+                  disabled={busy}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Ex.: Caderneta saúde"
+                />
+              </label>
+              <button className={button} disabled={busy || !newName.trim()}>
+                Criar categoria
+              </button>
+              {creating && (
+                <button type="button" className={button} onClick={() => setCreating(false)}>
+                  Cancelar
+                </button>
+              )}
+            </form>
+          ) : (
+            <button type="button" className={button} disabled={busy} onClick={() => setCreating(true)}>
+              Criar categoria
+            </button>
+          )}
+          {directory.categories.length > 0 && (
+            <>
+              <ul className="mt-2 space-y-2">
+                {[...directory.categories]
+                  .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
+                  .map((c) => (
+                    <li key={c.id} className="flex flex-wrap items-center gap-2">
+                      {editing?.id === c.id ? (
+                        <form
+                          className="flex flex-wrap gap-2"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void run("Salvando categoria…", async () => {
+                              await api.rename(c.id, editing.name, editName);
+                              await load(current?.id);
+                              setEditing(undefined);
+                            });
+                          }}
+                        >
+                          <input
+                            autoFocus
+                            aria-label="Novo nome da categoria"
+                            className={input}
+                            value={editName}
+                            maxLength={100}
+                            onChange={(e) => setEditName(e.target.value)}
+                          />
+                          <button className={button} disabled={busy || !editName.trim()}>
+                            Salvar nome
+                          </button>
+                          <button className={button} type="button" onClick={() => setEditing(undefined)}>
+                            Cancelar
+                          </button>
+                        </form>
+                      ) : (
+                        <>
+                          <span>{c.name}</span>
+                          <button
+                            className={ADMIN_ICON_ACTION}
+                            disabled={busy}
+                            aria-label={"Editar categoria " + c.name}
+                            onClick={() => {
+                              setEditing(c);
+                              setEditName(c.name);
+                            }}
+                          ><Edit2 size={16} aria-hidden="true" /></button>
+                          <button
+                            className={ADMIN_DELETE_ACTION}
+                            disabled={busy}
+                            aria-label={"Excluir categoria " + c.name}
+                            onClick={() => {
+                              setError("");
+                              setRemoval({ kind: "category", category: c });
+                            }}
+                          ><Trash2 size={16} aria-hidden="true" /></button>
+                        </>
+                      )}
+                    </li>
+                  ))}
+              </ul>
+            </>
+          )}
+          </div>
+        </details>
+      )}
+      <StaffLabelRetentionControls api={api} headers={headers} header={header} busy={busy}
+        onChange={()=>load(current?.id)}/>
       {viewer && (
         <StaffLabelViewer
           api={api.archive}

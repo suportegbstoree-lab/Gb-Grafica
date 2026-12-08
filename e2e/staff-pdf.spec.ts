@@ -998,6 +998,7 @@ test("mold extra lines keep their formatting and start blank in CSV orders", asy
   await expect(toolbar.getByLabel("Texto da linha extra")).toHaveCount(0);
   await mold.getByRole("button", { name: "Salvar molde", exact: true }).click();
   const exported = page.waitForEvent("download");
+  await page.getByText("Importar ou exportar moldes", { exact: true }).click();
   await page.getByRole("button", { name: "Exportar JSON", exact: true }).click();
   const molds = JSON.parse(await readFile((await (await exported).path())!, "utf8"));
   expect(molds["Molde Duas Linhas"].extra_lines[0].portrait.width).toBeLessThan(1900);
@@ -1514,6 +1515,7 @@ test("marketplace batches consolidate only their own orders and print the origin
       "SHP-002,,Kit de teste,CLARA,1,Código 1001",
     ].join("\n")),
   });
+  await page.getByText("Ajustar colunas da planilha", { exact: true }).click();
   await page.getByRole("combobox", { name: "Coluna da origem do pedido", exact: true }).selectOption({ label: "Conta da loja" });
   const send = page.getByRole("button", { name: "Enviar todos os pedidos válidos à fila" });
   await send.click();
@@ -1575,6 +1577,7 @@ test("a marketplace mapping added after queuing survives reload and separates th
       "002,Kit de teste,Bia,BR2684621549925,Shopee,0",
     ].join("\n")),
   });
+  await page.getByText("Ajustar colunas da planilha", { exact: true }).click();
   const platform = page.getByRole("combobox", { name: "Coluna da origem do pedido", exact: true });
   await expect(platform).toHaveValue("4");
   const totals = page.getByText("TikTok: 1 · Shopee: 1 · Origem a revisar: 0", { exact: true });

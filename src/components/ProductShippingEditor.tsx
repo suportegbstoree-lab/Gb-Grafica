@@ -1,3 +1,4 @@
+import AdminHelp from './AdminHelp';
 import { useState } from 'react';
 import type { Anuncio } from '../types';
 import { generateProductCombinations } from '../lib/adminValidation';
@@ -49,7 +50,7 @@ export default function ProductShippingEditor({ product, storeDefault, onChange 
   return (
     <fieldset className="md:col-span-2 space-y-4 rounded-lg border border-gray-800 p-4">
       <legend className="px-2 text-xs font-bold text-gray-400 uppercase">Peso e embalagem para o frete</legend>
-      <p className="text-xs text-gray-400">Informe medidas externas da embalagem pronta e sua capacidade real. Produtos ou variações diferentes usam volumes separados. Sem cadastro, o produto permite retirada e precisa combinar o envio com a loja.</p>
+      <AdminHelp title="Como cadastrar a embalagem"><p>Informe as medidas da embalagem pronta e quantas unidades cabem nela. Sem esse cadastro, a entrega precisa ser combinada com a loja.</p></AdminHelp>
       {combinations.length > 0 && <label className="block text-xs text-gray-400">Aplicar a
         <select aria-label="Embalagem da combinação" value={target} onChange={event => setCombination(event.target.value)}
           className="mt-2 w-full bg-black border border-gray-800 rounded-lg px-3 py-2 text-white">

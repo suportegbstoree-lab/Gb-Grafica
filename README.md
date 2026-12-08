@@ -661,6 +661,8 @@ O [formato de impressão e a ficha de produção](docs/print-production.md) perm
 
 Biblioteca interna, moldes compatíveis com o programa Python, edição por linhas, fila em lote e XLSX para CSV. A conversão mantém todas as linhas; somente etiquetas sem rastreio correspondente na planilha ficam em Pedidos manuais, independentemente da identificação de base. Veja a [correção de planilhas e etiquetas](docs/correcao-planilhas-e-etiquetas.md). Consulte [o guia de ativação e uso](docs/staff-pdf-workshop.md). As permissões `documents.generate` e `documents.templates.manage` são independentes.
 
+A organização das telas, os destaques de classificação e as ajudas opcionais do painel estão descritos em [Legibilidade do admin](docs/admin-legibilidade.md).
+
 ### Limpeza das etiquetas importadas de teste
 
 Com as credenciais locais do Firebase Admin, rode na raiz do projeto:

@@ -1,3 +1,4 @@
+import AdminHelp from './AdminHelp';
 import React from "react";
 import type { Anuncio, PersonalizationFont } from "../types";
 import {
@@ -375,10 +376,7 @@ export default function ProductProductionEditor({
                 versão.
               </p>
             )}
-          <p className="mt-2 text-xs text-gray-400">
-            Alterações de posição, fonte, tamanho e cor no molde são publicadas
-            automaticamente. Pedidos anteriores mantêm a versão comprada.
-          </p>
+          <AdminHelp title="Como o vínculo é atualizado"><p>As alterações do molde valem para novas compras. Pedidos anteriores mantêm a versão comprada.</p></AdminHelp>
           <button
             type="button"
             className="mt-2 text-red-300"

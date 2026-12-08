@@ -60,6 +60,7 @@ test('atendimento aceita somente email e benefícios podem ser removidos, adicio
 test('remover todos os contatos e benefícios mantém a configuração vazia no celular', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/__e2e/admin');
+  await page.getByRole('button', { name: 'Abrir menu', exact: true }).click();
   await page.getByRole('button', { name: 'Configurações', exact: true }).click();
   for (const sectionName of ['Atendimento', 'Benefícios da loja']) {
     const section = page.getByRole('region', { name: sectionName, exact: true });
@@ -68,6 +69,7 @@ test('remover todos os contatos e benefícios mantém a configuração vazia no 
   }
   await page.getByRole('button', { name: 'Salvar Todas as Configurações', exact: true }).click();
   await expect(page.getByText('Configurações salvas com sucesso!', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Abrir menu', exact: true }).click();
   await page.getByRole('link', { name: 'Voltar para a Loja' }).click();
   await expect(page.getByRole('region', { name: 'Benefícios da loja', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Falar com a GB Gráfica:/ })).toHaveCount(0);

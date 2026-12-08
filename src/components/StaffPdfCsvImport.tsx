@@ -1,3 +1,4 @@
+import AdminHelp from './AdminHelp';
 import React from "react";
 import { staffTrackingBarcode } from "../lib/staffPdfBarcode";
 import type { StaffPdfLibrary } from "../services/staffPdfService";
@@ -788,7 +789,7 @@ export default function StaffPdfCsvImport({
       {routingError && <p role="alert" className="text-sm text-amber-200">{routingError} A planilha foi mantida. <button type="button" className="underline" onClick={retryRouting}>Tentar atualizar etiquetas</button></p>}
       {csv.value.workbookReport && <StaffPdfWorkbookReport report={csv.value.workbookReport} disabled={block} onName={name => void csv.save(current => current.workbookReport ? { ...current, workbookReport: { ...current.workbookReport, name } } : current)} />}
       {labels && !source && workbook.value && <section aria-label="Correspondência de etiquetas" className="space-y-2 rounded-lg border border-gray-700 p-3">
-        <h4 className="text-sm font-semibold">Vínculo com etiquetas pelo rastreio</h4>
+        <h4 className="text-sm font-semibold">Etiquetas dos pedidos</h4>
         <p role="status" className="text-sm text-gray-300">{matching.working ||
           `${workbookCodes.filter(code=>labelMatch(code)?.labels.length).length} de ${workbookCodes.length} registro(s) com etiqueta localizada.`}</p>
         {matching.error && <p role="alert" className="text-sm text-amber-300">{matching.error}</p>}
@@ -850,15 +851,32 @@ export default function StaffPdfCsvImport({
                 catch (failure) { setError((failure as Error).message); }
               }}>Baixar CSV revisado</button>
             {labels && <section aria-label="Correspondência de etiquetas" className="space-y-2 rounded-lg border border-gray-700 p-3">
-              <h4 className="text-sm font-semibold">Vínculo com etiquetas pelo rastreio</h4>
+              <h4 className="text-sm font-semibold">Etiquetas dos pedidos</h4>
               <p role="status" className="text-sm text-gray-300">
                 {matching.working || `${imported.filter(({row,index})=>labelMatch(getBarcode(row,index))?.labels.length).length} de ${imported.length} pedido(s) com etiqueta localizada.`}
               </p>
-              <p className="text-xs text-gray-400">A associação usa o código completo e fica salva para uso posterior.</p>
+              <p className="text-xs text-gray-400">A correspondência é feita pelo rastreio.</p>
               {matching.error && <p role="alert" className="text-sm text-amber-300">{matching.error}</p>}
               <button type="button" className="rounded-lg border border-gray-700 px-3 py-2 text-sm" disabled={!!matching.working}
                 onClick={matching.retry}>Atualizar vínculos com etiquetas</button>
             </section>}
+            {origins ? (
+              <p className="text-xs text-gray-300">
+                TikTok: {origins.tiktok} · Shopee: {origins.shopee} · Origem a revisar: {origins.unknown}
+              </p>
+            ) : (
+              <p className="text-xs text-gray-400">
+                No UpSeller, use a coluna Plataformas. Se a planilha não tiver a origem, você pode escolher TikTok ou Shopee em cada pedido.
+              </p>
+            )}
+            {transferred ? (
+              <div className="flex flex-wrap items-center gap-3 text-sm">
+                <span>Planilha enviada à fila para revisão.</span>
+                <button type="button" className="rounded-lg border border-gray-700 px-4 py-2"
+                  onClick={onReviewQueue}>Revisar fila principal</button>
+              </div>
+            ) : null}
+            <AdminHelp title="Ajustar colunas da planilha" open={columns.text < 0 || (columns.template < 0 && !fallback.baseId)}>
             <label className="block max-w-md text-sm">
               Coluna de rastreio / código de barras
               <select className={input} value={csv.value.barcodeColumn ?? -2} onChange={event=>{
@@ -881,22 +899,7 @@ export default function StaffPdfCsvImport({
                 {headers.map((header, index) => <option key={index} value={index}>{header}</option>)}
               </select>
             </label>
-            {origins ? (
-              <p className="text-xs text-gray-300">
-                TikTok: {origins.tiktok} · Shopee: {origins.shopee} · Origem a revisar: {origins.unknown}
-              </p>
-            ) : (
-              <p className="text-xs text-gray-400">
-                No UpSeller, use a coluna Plataformas. Se a planilha não tiver a origem, você pode escolher TikTok ou Shopee em cada pedido.
-              </p>
-            )}
-            {transferred ? (
-              <div className="flex flex-wrap items-center gap-3 text-sm">
-                <span>Planilha enviada à fila para revisão.</span>
-                <button type="button" className="rounded-lg border border-gray-700 px-4 py-2"
-                  onClick={onReviewQueue}>Revisar fila principal</button>
-              </div>
-            ) : <>
+            {!transferred && <>
             <label className="flex gap-2 text-sm">
               <input
                 type="checkbox"
@@ -948,10 +951,11 @@ export default function StaffPdfCsvImport({
               ))}
             </div>
             <p className="text-xs text-gray-400">
-              Quando a coluna do modelo estiver vazia, é usada a base
-              selecionada em Edição e fila. Confira as associações antes de
-              adicionar.
+              Confira a coluna dos nomes, a base de cada pedido e o rastreio antes de adicionar à fila.
             </p>
+            </>}
+            </AdminHelp>
+            {!transferred && <>
             {!!preview.length && (
               <div className="max-h-[30rem] overflow-auto rounded-lg border border-gray-800">
                 <table className="w-full min-w-[44rem] table-fixed text-left text-sm">
