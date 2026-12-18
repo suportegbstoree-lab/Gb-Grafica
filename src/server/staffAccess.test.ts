@@ -7,7 +7,7 @@ function fixture() {
   const access = [new Map<string, StaffAccessRecord>(), new Map<string, StaffAccessRecord>()];
   const roles = [new Map<string, StaffRoleRecord>(), new Map<string, StaffRoleRecord>()];
   const account = { uid: 'employee', email: 'employee@example.com', disabled: false, customClaims: { unrelated: 'kept' } as Record<string, unknown> };
-  let admin = false;
+  let admin = false, protectedAdmin = true;
   const stores: StaffStore[] = access.map((data, index) => ({ name: String(index),
     readAccess: async uid => data.get(uid) || null,
     async writeAccess(uid, value, expected) { const current = data.get(uid); if (expected === null ? !!current : expected !== undefined && current?.epoch !== expected) throw new Error('Access conflict'); data.set(uid, { ...value }); },
@@ -19,8 +19,9 @@ function fixture() {
     async setClaims(_uid, value) { account.customClaims = value; },
     async removeAdmin() { admin = false; account.customClaims.admin = false; for (const map of access) { const value = map.get('employee'); if (value) map.set('employee', { ...value, enabled: false }); } },
     isAdmin: async () => admin,
+    isProtectedAdmin: async () => admin && protectedAdmin,
   };
-  return { backend, access, roles, account, setAdmin: () => { admin = true; account.customClaims.admin = true; } };
+  return { backend, access, roles, account, setAdmin: (protectedValue = true) => { admin = true; protectedAdmin = protectedValue; account.customClaims.admin = true; } };
 }
 test('assignment closes both registries before granting matching claims and preserves unrelated claims', async () => {
   const f = fixture(); const result = await assignStaffRole(f.backend, 'employee', 'designer', 'administrator');
@@ -44,6 +45,19 @@ test('staff assignment preserves protected administrator authority', async () =>
   const f = fixture(); f.setAdmin(); await assert.rejects(assignStaffRole(f.backend, 'employee', 'designer', 'administrator'), (e: { status: number }) => e.status === 403);
   assert.equal(f.account.customClaims.admin, true); assert.equal(await f.backend.isAdmin('employee'), true);
   assert.equal(f.access[0].has('employee'), false);
+});
+test('an editable administrator can be assigned a staff role by another administrator', async () => {
+  const f = fixture(); f.setAdmin(false);
+  await assignStaffRole(f.backend, 'employee', 'designer', 'administrator');
+  assert.equal(f.account.customClaims.admin, false);
+  for (let i = 0; i < 2; i++) assert.deepEqual(staffPermissions(f.access[i].get('employee'), f.roles[i].get('designer'), f.account.customClaims), DEFAULT_ROLE_PERMISSIONS.designer);
+});
+
+test('another administrator can remove an editable administrator without deleting their customer account', async () => {
+  const f = fixture(); await assignStaffRole(f.backend, 'employee', 'designer', 'administrator'); f.setAdmin(false);
+  await removeStaffMember(f.backend, 'employee', 'administrator');
+  assert.equal(f.account.customClaims.admin, false); assert.equal(f.account.disabled, false);
+  assert.ok(f.access.every(data => data.get('employee')?.removed && !data.get('employee')?.enabled));
 });
 test('Auth failure leaves its own staff epochs closed and stale policy edits are refused', async () => {
   const f = fixture(); f.backend.setClaims = async () => { throw new Error('Auth unavailable'); };

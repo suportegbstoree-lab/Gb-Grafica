@@ -87,6 +87,12 @@ service cloud.firestore {
       return exists(path) && validAdminEpoch(get(path).data);
     }
 
+    function protectedAdminProfile(userId) {
+      let path = /databases/$(database)/documents/_adminAccess/$(userId);
+      return exists(path) && get(path).data.get('enabled', false) == true &&
+        get(path).data.get('protected', true) != false;
+    }
+
     function validStaffToken() {
       return isAuthenticated() && request.auth.token.get('admin', false) != true &&
         request.auth.token.get('staffRole', '').matches('^[a-z][a-z0-9-]{1,63}$') &&
@@ -256,7 +262,7 @@ service cloud.firestore {
         request.resource.data.uid == resource.data.uid &&
         request.resource.data.email == resource.data.email &&
         request.resource.data.role == resource.data.role;
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() && !protectedAdminProfile(userId);
     }
 
     // Clients may observe their own authorization, but only the server changes it.

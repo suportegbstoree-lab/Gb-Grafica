@@ -22,7 +22,7 @@ import { PDFDocument } from 'pdf-lib';
 import type { ShipmentLabelView } from '../lib/shipmentLabel';
 import type { OrderOperationsApi } from '../services/orderService';
 import { legacyStatusForFulfillment } from '../lib/orderStatus';
-import { DEFAULT_ROLE_PERMISSIONS, type StaffRoleId, type StaffRoleView } from '../lib/staffAccess';
+import { DEFAULT_ROLE_PERMISSIONS, type StaffMember, type StaffRoleId, type StaffRoleView } from '../lib/staffAccess';
 import type { StaffAdministrationApi } from '../services/staffService';
 import type { PrintProfile } from '../lib/printProfile';
 import { validateAdminFontFile } from '../services/adminFontValidation';
@@ -334,7 +334,7 @@ function AdminFixture({ permissionOverride }: { permissionOverride?: import('../
   const documentApi = React.useMemo(()=>fixtureDocumentApi(permissionOverride===undefined?fixtureRole:'employee'),[fixtureRole,permissionOverride]);
   const fixturePermissions = permissionOverride ?? (fixtureRole === 'administrator' ? [] : DEFAULT_ROLE_PERMISSIONS[fixtureRole]);
   const rolePolicies = React.useRef(new Map<StaffRoleId, StaffRoleView>((['designer', 'product-manager'] as const).map(id => [id, { id, schemaVersion: 1, configured: true, enabled: true, revision: (id === 'designer' ? 'a' : 'b').repeat(32), permissions: [...DEFAULT_ROLE_PERMISSIONS[id]], updatedAt: '', updatedBy: '' }])));
-  const members = React.useRef([{ uid: 'fixture-admin', email: 'admin@example.com', name: 'Administrador Teste', role: 'administrator' as import('../lib/staffAccess').AssignedRole, enabled: true }]);
+  const members = React.useRef<StaffMember[]>([{ uid: 'fixture-admin', email: 'admin@example.com', name: 'Administrador Teste', role: 'administrator', enabled: true, canChangeRole: false }]);
   const staffApi = React.useMemo<StaffAdministrationApi>(() => ({
     async load() { return { roles: structuredClone([...rolePolicies.current.values()].filter(value => !value.deleted)), members: structuredClone(members.current), emailConfigured: false, truncated: false }; },
     async deleteMember(uid) { members.current = members.current.filter(member => member.uid !== uid); },
@@ -347,7 +347,7 @@ function AdminFixture({ permissionOverride }: { permissionOverride?: import('../
     async assign(email, role, name) {
       if (!['admin@example.com', 'designer@example.com', 'manager@example.com'].includes(email)) throw new Error('Este e-mail ainda não possui uma conta cadastrada na loja.');
       if (email === 'admin@example.com' && role !== 'administrator') throw new Error('Sua própria função administrativa não pode ser removida por esta tela.');
-      members.current = [...members.current.filter(member => member.email !== email), ...(role === 'none' ? [] : [{ uid: email, email, name: name || email, role, enabled: true }])];
+      members.current = [...members.current.filter(member => member.email !== email), ...(role === 'none' ? [] : [{ uid: email, email, name: name || email, role, enabled: true, canChangeRole: email !== 'admin@example.com' }])];
       return { changed: true, uid: email, email, role, notification: { id: crypto.randomUUID(), status: 'not_configured' } };
     },
     async saveName(uid, name) { members.current = members.current.map(member => member.uid === uid ? { ...member, name } : member); },

@@ -220,6 +220,73 @@ test('another administrator also cannot demote an existing administrator', async
     assert.equal(docs.has(`_staffAccess/${actor}`), false);
   }
 });
+
+test('panel grants an identical editable administrator; forged protection flags cannot create a protected grant', async () => {
+  const response = await call('/admin/staff/assign', 'admin', { email: `${employee}@example.test`, role: 'administrator', protected: true });
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  const access = docs.get(`_adminAccess/${employee}`)!;
+  assert.equal(access.protected, false); assert.equal(access.enabled, true);
+  assert.equal(accounts.get(employee)!.customClaims.admin, true);
+  assert.equal(accounts.get(employee)!.customClaims.gbAdminEpoch, access.epoch);
+  tokens.set('editable-admin', { uid: employee, ...accounts.get(employee)!.customClaims });
+  const overview = await (await call('/admin/staff')).json() as { members: Array<{ uid: string; role: string; canChangeRole: boolean }> };
+  assert.deepEqual(overview.members.filter(member => member.role === 'administrator').map(member => member.uid).sort(), [actor, employee].sort());
+  assert.equal(overview.members.find(member => member.uid === employee)?.canChangeRole, true);
+  assert.equal(overview.members.find(member => member.uid === actor)?.canChangeRole, false);
+  const self = await call('/admin/staff', 'editable-admin'); assert.equal(self.status, 200);
+  assert.equal((await self.json()).members.find(member => member.uid === employee).canChangeRole, false);
+  assert.equal((await call('/admin/staff/roles/new-design', 'editable-admin', { name: 'Design', permissions: ['products.images'], expectedRevision: null })).status, 200);
+  assert.equal((await call('/admin/staff/assign', 'editable-admin', { email: `${employee}@example.test`, role: 'none' })).status, 422);
+});
+
+test('editable administrators cannot demote or remove protected administrators, including legacy records, through direct API requests', async () => {
+  assert.equal((await assign('administrator')).status, 200);
+  tokens.set('editable-admin', { uid: employee, ...accounts.get(employee)!.customClaims });
+  const before = structuredClone([accounts.get(actor), docs.get(`_adminAccess/${actor}`), docs.get(`users/${actor}`)]);
+  for (const role of ['designer', 'none']) assert.equal((await call('/admin/staff/assign', 'editable-admin', { email: `${actor}@example.test`, role, protected: false })).status, 403);
+  assert.equal((await call(`/admin/staff/members/${actor}/delete`, 'editable-admin', {})).status, 403);
+  const unchanged = await call('/admin/staff/assign', 'editable-admin', { email: `${actor}@example.test`, role: 'administrator', protected: false });
+  assert.equal(unchanged.status, 200); assert.equal((await unchanged.json()).changed, false);
+  assert.deepEqual([accounts.get(actor), docs.get(`_adminAccess/${actor}`), docs.get(`users/${actor}`)], before);
+  assert.equal((await call('/admin/staff')).status, 200);
+});
+
+test('another administrator can demote, regrant and remove an editable administrator; old tokens immediately lose API access', async () => {
+  assert.equal((await assign('administrator')).status, 200);
+  tokens.set('old-editable', { uid: employee, ...accounts.get(employee)!.customClaims });
+  assert.equal((await call('/admin/staff', 'old-editable')).status, 200);
+  assert.equal((await assign('designer')).status, 200);
+  assert.equal(accounts.get(employee)!.customClaims.admin, false);
+  assert.equal((await call('/admin/staff', 'old-editable')).status, 403);
+  assert.equal((await assign('administrator')).status, 200);
+  assert.equal(docs.get(`_adminAccess/${employee}`)?.protected, false);
+  assert.equal((await call('/admin/staff', 'old-editable')).status, 403);
+  tokens.set('new-editable', { uid: employee, ...accounts.get(employee)!.customClaims });
+  assert.equal((await call('/admin/staff', 'new-editable')).status, 200);
+  assert.equal((await call(`/admin/staff/members/${employee}/delete`, 'admin', {})).status, 200);
+  assert.equal((await call('/admin/staff', 'new-editable')).status, 403);
+  assert.equal(accounts.get(employee)!.disabled, false);
+  assert.equal(docs.get(`_staffAccess/${employee}`)?.removed, true);
+  assert.ok(!(await (await call('/admin/staff')).json()).members.some(member => member.uid === employee));
+});
+
+test('an editable administrator can manage another editable administrator', async () => {
+  assert.equal((await assign('administrator')).status, 200);
+  const peer = `${actor}-editable-peer`, epoch = 'b'.repeat(32);
+  accounts.set(peer, { uid: peer, email: `${peer}@example.test`, disabled: false, customClaims: { admin: true, gbAdminEpoch: epoch } });
+  docs.set(`_adminAccess/${peer}`, { schemaVersion: 1, enabled: true, epoch, protected: false });
+  tokens.set('editable-peer', { uid: peer, admin: true, gbAdminEpoch: epoch });
+  assert.equal((await call('/admin/staff/assign', 'editable-peer', { email: `${employee}@example.test`, role: 'none' })).status, 200);
+  assert.equal(accounts.get(employee)!.customClaims.admin, false);
+  assert.equal((await call('/admin/staff', 'editable-peer')).status, 200);
+});
+
+test('an active protected registry stays protected while Auth claims are inconsistent', async () => {
+  docs.set(`_adminAccess/${employee}`, { schemaVersion: 1, enabled: true, epoch: 'a'.repeat(32), protected: true });
+  assert.equal((await assign('designer')).status, 403);
+  assert.equal(docs.get(`_adminAccess/${employee}`)?.enabled, true);
+  assert.equal(docs.has(`_staffAccess/${employee}`), false);
+});
 test('a customer cannot obtain original order artwork even when the order is theirs', async () => {
   docs.set('orders/GB-PRIVATEPDF', { userId: employee, itens: [{ id: 'item', arquivoPath: `artworks/${employee}/orders/GB-PRIVATEPDF/item/${'a'.repeat(32)}.pdf` }] });
   assert.equal((await call('/orders/GB-PRIVATEPDF/artwork/item', 'buyer')).status, 403);

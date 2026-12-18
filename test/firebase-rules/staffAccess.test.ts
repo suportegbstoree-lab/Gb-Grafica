@@ -33,6 +33,45 @@ const designer = () => env.authenticatedContext('designer', claims);
 const path = (scope = 'products/product') => `catalog/${scope}/${randomUUID().replaceAll('-', '')}.png`;
 const metadata = (uid = 'designer') => ({ contentType: 'image/png', customMetadata: { uploadedBy: uid } });
 
+test('editable administrators have the same Firestore and Storage permissions but cannot forge grants or remove protected profiles', async () => {
+  const adminEpoch = 'c'.repeat(32);
+  await seed([
+    ['_adminAccess/owner', { schemaVersion: 1, enabled: true, epoch: 'legacy' }],
+    ['_adminAccess/protected', { schemaVersion: 1, enabled: true, epoch: adminEpoch, protected: true }],
+    ['_adminAccess/editable', { schemaVersion: 1, enabled: true, epoch: adminEpoch, protected: false }],
+    ['users/owner', { uid: 'owner', email: 'owner@example.test', role: 'admin' }],
+    ['users/protected', { uid: 'protected', email: 'protected@example.test', role: 'admin' }],
+    ['users/customer', { uid: 'customer', email: 'customer@example.test', role: 'user' }],
+  ]);
+  for (const [uid, token] of [['owner', { admin: true }], ['editable', { admin: true, gbAdminEpoch: adminEpoch }]] as const) {
+    const context = env.authenticatedContext(uid, token), db = context.firestore();
+    await assertSucceeds(db.doc('orders/order').get());
+    await assertSucceeds(db.doc('_staffRoles/designer').get());
+    await assertSucceeds(context.storage().ref(path()).put(new Uint8Array([1]), metadata(uid)));
+    await assertFails(db.doc('_adminAccess/editable').update({ protected: true }));
+    await assertFails(db.doc('_adminAccess/owner').update({ protected: false }));
+    await assertFails(db.doc('users/owner').update({ role: 'user' }));
+    await assertFails(db.doc('users/owner').delete());
+    await assertFails(db.doc('users/protected').delete());
+    await assertFails(db.doc('_staffRoles/administrator').set({ ...policy, permissions: [] }));
+  }
+  await assertSucceeds(env.authenticatedContext('editable', { admin: true, gbAdminEpoch: adminEpoch }).firestore().doc('users/customer').delete());
+});
+
+test('revoking or changing the epoch of an editable administrator blocks their frozen Firestore and Storage token', async () => {
+  const adminEpoch = 'c'.repeat(32), grant = { schemaVersion: 1, enabled: true, epoch: adminEpoch, protected: false };
+  await seed([['_adminAccess/editable', grant]]);
+  const context = env.authenticatedContext('editable', { admin: true, gbAdminEpoch: adminEpoch });
+  await assertSucceeds(context.firestore().doc('orders/order').get());
+  await assertSucceeds(context.storage().ref('catalog/products/product').listAll());
+  await seed([['_adminAccess/editable', { ...grant, enabled: false }]]);
+  await assertFails(context.firestore().doc('orders/order').get());
+  await assertFails(context.storage().ref('catalog/products/product').listAll());
+  await seed([['_adminAccess/editable', { ...grant, epoch: 'd'.repeat(32) }]]);
+  await assertFails(context.firestore().doc('orders/order').get());
+  await assertFails(context.storage().ref('catalog/products/product').listAll());
+});
+
 test('production listeners require live permission and never allow client writes, including administrators', async () => {
   const path = '_workshopProductionOrders/order';
   const receipt = '_workshopProductionEvents/receipt';

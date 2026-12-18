@@ -43,7 +43,7 @@ import { ADMIN_CATALOG_LEASE_COLLECTION, catalogLeaseAllows } from './adminCatal
 import { isAdminImagePath, isAdminFontPath } from '../lib/adminAsset.js';
 import { isCatalogImagePath } from '../lib/catalogImage.js';
 import type { AdminAccessRecord } from '../lib/adminAccess.js';
-import { adminAccessRecordAllows, ADMIN_ACCESS_COLLECTION } from '../lib/adminAccess.js';
+import { adminAccessRecordAllows, adminAccessIsProtected, ADMIN_ACCESS_COLLECTION } from '../lib/adminAccess.js';
 import { createStaffBackend, assignStaffRole, updateStaffRole, deleteStaffRole, removeStaffMember, staffAccountIsAdministrator, userStaffPermissions, StaffAccessError } from './staffAccess.js';
 import { grantAdminAccess, revokeAdminAccess, createAdminAccessBackend } from './adminAccess.js';
 import { queueStaffEmail, sendStaffEmail, staffEmailConfigured } from './staffEmail.js';
@@ -2250,7 +2250,8 @@ app.get('/api/admin/staff', requireAppCheck, async (req, res) => {
       const authorization = adminRecords.get(account.uid);
       const legacyRole = authorization?.epoch === 'legacy' && (await db.collection('users').doc(account.uid).get()).data()?.role;
       const role = staffAccountIsAdministrator(account, authorization, legacyRole) ? 'administrator' : active.get(account.uid);
-      return role ? { uid: account.uid, email: account.email || account.uid, name: profiles[index].data()?.name || account.displayName || '', role, enabled: !account.disabled } : null;
+      return role ? { uid: account.uid, email: account.email || account.uid, name: profiles[index].data()?.name || account.displayName || '', role, enabled: !account.disabled,
+        canChangeRole: role !== 'administrator' || (account.uid !== actor.uid && !adminAccessIsProtected(authorization)) } : null;
     }))).filter(Boolean);
     const pending = await db.collection('_staffNotifications').where('status', '==', 'pending').limit(30).get();
     const notifications = pending.docs.map(doc => ({ id: doc.id, email: textValue(doc.data().email, 254), createdAt: textValue(doc.data().createdAt, 40) }));
@@ -2296,16 +2297,17 @@ app.post('/api/admin/staff/assign', requireAppCheck, async (req, res) => {
     let target;
     try { target = await auth.getUserByEmail(email); }
     catch (error) { if ((error as { code?: string }).code === 'auth/user-not-found') throw new HttpError(404, 'Este e-mail ainda não possui uma conta cadastrada na loja.'); throw error; }
-    if (role !== 'administrator' && await createStaffBackend().isAdmin(target.uid)) throw new HttpError(403, 'Administradores não podem ter sua função alterada pelo painel.');
-    if (target.uid === actor.uid && role !== 'administrator') throw new HttpError(422, 'Sua própria função administrativa não pode ser removida por esta tela.');
     if (target.disabled && role !== 'none') throw new HttpError(422, 'A conta está desativada.');
     const changed = await staffMutation(req, async () => {
+      if (role !== 'administrator' && await createStaffBackend().isProtectedAdmin(target.uid)) throw new HttpError(403, 'Administradores protegidos não podem ter sua função alterada pelo painel.');
+      if (target.uid === actor.uid && role !== 'administrator') throw new HttpError(422, 'Sua própria função administrativa não pode ser removida por esta tela.');
       if (isStaffRoleId(role)) return (await assignStaffRole(createStaffBackend(), target.uid, role, actor.uid)).changed;
       if (role === 'none') { await revokeAdminAccess(createAdminAccessBackend(), target.uid); return true; }
       const current = (await db.collection(ADMIN_ACCESS_COLLECTION).doc(target.uid).get()).data();
       const latest = await auth.getUser(target.uid);
-      if (latest.customClaims?.admin === true && adminAccessRecordAllows(current, latest.customClaims)) return false;
-      await grantAdminAccess(createAdminAccessBackend(), target.uid); return true;
+      const legacyRole = current?.epoch === 'legacy' && (await db.collection('users').doc(target.uid).get()).data()?.role;
+      if (staffAccountIsAdministrator(latest, current, legacyRole)) return false;
+      await grantAdminAccess(createAdminAccessBackend(), target.uid, { protected: false }); return true;
     });
     if (req.body.name !== undefined) await db.collection('_staffProfiles').doc(target.uid).set({ name: req.body.name.trim(), updatedAt: new Date().toISOString(), updatedBy: actor.uid });
     let notification: { id?: string; status: string } = { status: 'unchanged' };

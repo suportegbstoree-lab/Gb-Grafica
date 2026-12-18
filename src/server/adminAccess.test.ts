@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { adminAccessRecordAllows, type AdminAccessRecord } from '../lib/adminAccess.js';
+import { adminAccessRecordAllows, adminAccessIsProtected, type AdminAccessRecord } from '../lib/adminAccess.js';
 import { applyAdminAccessSync, grantAdminAccess, planAdminAccessSync, revokeAdminAccess, type AdminAccessBackend, type AdminAccessStore } from './adminAccess.js';
 import { parseAdminAccessArguments } from './adminAccessCli.js';
 
@@ -52,6 +52,38 @@ test('grant closes both databases before claims, preserves claims and activates 
   const epoch = f.account.customClaims.gbAdminEpoch;
   assert.match(String(epoch), /^[a-f0-9]{32}$/);
   for (const map of f.maps) assert.equal(map.get('alice')?.epoch, epoch);
+  assert.ok(f.maps.every(map => adminAccessIsProtected(map.get('alice'))));
+});
+
+test('editable administrators have the same admin authorization, mirrored protection flag and no changes to old protected grants', async () => {
+  const f = fixture();
+  await grantAdminAccess(f.backend, 'alice', { protected: false });
+  assert.equal(f.role, 'admin'); assert.equal(f.account.customClaims.admin, true);
+  for (const map of f.maps) {
+    assert.equal(adminAccessRecordAllows(map.get('alice'), f.account.customClaims), true);
+    assert.equal(adminAccessIsProtected(map.get('alice')), false);
+  }
+  assert.equal(adminAccessIsProtected(legacy()), true);
+  assert.equal(adminAccessIsProtected({ ...legacy(), protected: 'false' }), true);
+  assert.equal(adminAccessRecordAllows({ ...legacy(), protected: 'false' }, { admin: true }), false);
+});
+
+test('an editable grant cannot replace any active protected mirror, including a legacy administrator', async () => {
+  for (const index of [0, 1]) {
+    const f = fixture(); f.maps[index].set('alice', legacy()); const before = structuredClone(f.maps);
+    await assert.rejects(() => grantAdminAccess(f.backend, 'alice', { protected: false }), /protegido/);
+    assert.deepEqual(f.maps, before); assert.deepEqual(f.events, []);
+  }
+});
+
+test('sync preserves editable grants when repairing a missing mirror and refuses a protection mismatch', async () => {
+  const f = fixture(); await grantAdminAccess(f.backend, 'alice', { protected: false });
+  f.maps[1].delete('alice');
+  const plan = await planAdminAccessSync(f.backend, 'alice');
+  await applyAdminAccessSync(f.backend, plan);
+  assert.equal(f.maps[1].get('alice')?.protected, false);
+  f.maps[1].set('alice', { ...f.maps[1].get('alice')!, protected: true });
+  await assert.rejects(() => planAdminAccessSync(f.backend, 'alice'), /disagree/);
 });
 
 test('revocation blocks stale tokens, removes both roles and revokes sessions; a new grant cannot revive the old epoch', async () => {
@@ -147,6 +179,10 @@ test('migration rejects conflicting mirrors and never authorizes disabled/non-ad
 
 test('CLI preserves grant syntax, defaults migration to dry-run and rejects conflicting or unknown arguments', () => {
   assert.equal(parseAdminAccessArguments(['--email', 'Alice@example.com']).email, 'alice@example.com');
+  assert.equal(parseAdminAccessArguments(['--email', 'Alice@example.com']).editable, false);
+  assert.equal(parseAdminAccessArguments(['--email', 'Alice@example.com', '--editable']).editable, true);
+  assert.throws(() => parseAdminAccessArguments(['--email', 'Alice@example.com', '--editable', '--revoke']));
+  assert.throws(() => parseAdminAccessArguments(['--editable'], true));
   assert.equal(parseAdminAccessArguments(['--email', 'a@b.test', '--revoke']).revoke, true);
   assert.equal(parseAdminAccessArguments(['--uid', 'uid-123', '--revoke']).uid, 'uid-123');
   assert.throws(() => parseAdminAccessArguments(['--uid', 'uid-123']));

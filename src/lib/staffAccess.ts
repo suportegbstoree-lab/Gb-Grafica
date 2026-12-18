@@ -54,7 +54,7 @@ export interface StaffRoleRecord {
   updatedAt: string; updatedBy: string;
 }
 export interface StaffRoleView extends StaffRoleRecord { id: StaffRoleId; configured: boolean; }
-export interface StaffMember { uid: string; email: string; name?: string; role: AssignedRole; enabled: boolean; }
+export interface StaffMember { uid: string; email: string; name?: string; role: AssignedRole; enabled: boolean; canChangeRole?: boolean; }
 export interface StaffOverview { notifications?: Array<{ id: string; email: string; createdAt: string }>; roles: StaffRoleView[]; members: StaffMember[]; emailConfigured: boolean; truncated: boolean; }
 
 export function isStaffRoleId(value: unknown): value is StaffRoleId { return typeof value === 'string' && /^[a-z][a-z0-9-]{1,63}$/.test(value) && !['admin', 'administrator', 'administrador', 'none', 'owner', 'root', 'constructor', 'prototype'].includes(value); }

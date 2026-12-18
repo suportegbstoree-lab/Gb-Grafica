@@ -32,6 +32,7 @@
     "shipping:check": "node --import tsx scripts/check-melhor-envio.ts",
     "admin:catalog-lease": "tsx scripts/admin-catalog-lease.ts",
     "admin:set": "tsx scripts/set-admin-claim.ts",
+    "staff:set": "node --import tsx scripts/set-staff-access.ts",
     "pagbank:check": "node --import tsx scripts/check-pagbank.ts",
     "pagbank:homologation:export": "node --import tsx scripts/export-pagbank-homologation.ts",
     "admin:sync": "tsx scripts/sync-admin-access.ts",

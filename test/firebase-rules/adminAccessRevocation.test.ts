@@ -155,6 +155,28 @@ test('UID revocation blocks a frozen token even after the account was deleted fr
   await denied(listAll(ref(frozen.storage, `catalog/products/${user.uid}`)));
 });
 
+test('real CLI grants an editable administrator in both databases, preserves protection on sync, and revokes their frozen token', async () => {
+  const user = await account('editable', {});
+  const grant = await cli('set-admin-claim', ['--email', user.email, '--editable']); assert.equal(grant.code, 0, grant.output);
+  for (const db of [adminFirestore(app, databaseId), adminFirestore(app)]) {
+    const access = (await db.doc(`_adminAccess/${user.uid}`).get()).data()!;
+    assert.equal(access.protected, false); assert.equal(access.enabled, true);
+  }
+  const authUser = await getAuth(app).getUser(user.uid);
+  assert.equal(authUser.customClaims?.admin, true); assert.equal(authUser.customClaims?.unrelated, 'preserved');
+  const frozen = client(await signIn(user));
+  await uploadBytes(ref(frozen.storage, `catalog/products/${user.uid}/${imageName()}`), new Uint8Array([1]), metadata(user.uid));
+  await listAll(ref(frozen.storage, `catalog/products/${user.uid}`));
+  await adminFirestore(app).doc(`_adminAccess/${user.uid}`).delete();
+  const sync = await cli('sync-admin-access', ['--apply']); assert.equal(sync.code, 0, sync.output);
+  assert.equal((await adminFirestore(app).doc(`_adminAccess/${user.uid}`).get()).data()?.protected, false);
+  const staffCli = await cli('set-staff-access', ['--email', user.email, '--revoke']);
+  assert.equal(staffCli.code, 1); assert.match(staffCli.output, /admin:set/);
+  const revoke = await cli('set-admin-claim', ['--email', user.email, '--revoke']); assert.equal(revoke.code, 0, revoke.output);
+  await denied(listAll(ref(frozen.storage, `catalog/products/${user.uid}`)));
+  assert.equal((await getAuth(app).getUser(user.uid)).disabled, false);
+});
+
 test('dedicated default registry template denies client access while Storage still reads server-owned authorization', async () => {
   const environment = await initializeTestEnvironment({ projectId, firestore: { rules: await readFile('firestore-admin-access.rules', 'utf8') } });
   try {

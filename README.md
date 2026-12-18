@@ -645,6 +645,16 @@ npm run admin:set -- --email admin@example.com --revoke
 
 The grant command retains its original syntax. Run revocation through this command rather than changing only a claim or profile manually.
 
+Para revogar o acesso de funcionários de qualquer cargo, inclusive cargos personalizados, use apenas o e-mail cadastrado:
+
+```bash
+npm run staff:set -- --email funcionario@exemplo.com --revoke
+```
+
+Não é preciso informar o cargo. O comando aplica a mesma revogação usada no painel: bloqueia os registros no banco principal e no `(default)`, remove as claims de acesso ao painel e revoga as sessões. Preserva a conta de cliente, os pedidos e as permissões dos demais funcionários. Para conferir o destino sem alterar o acesso, acrescente `--dry-run`. Contas administrativas continuam usando `npm run admin:set -- --email administrador@exemplo.com --revoke`. O comando de funcionários exige `--revoke`; a atribuição de cargos permanece em **Equipe → Funcionários**. Usa as mesmas credenciais Firebase Admin já configuradas no `.env`.
+
+Em **Equipe → Funcionários**, atribuir **Administrador** cria acesso administrativo completo cujo cargo outro administrador pode alterar. O nome e as permissões são os mesmos. Administradores já existentes continuam protegidos, inclusive registros antigos sem o campo de proteção. Para criar a modalidade alterável pelo terminal, use `npm run admin:set -- --email administrador@exemplo.com --editable`; o comando sem `--editable` continua concedendo acesso protegido. Veja [administradores e proteção de cargos](docs/administradores-alteraveis.md) para implantação e verificações.
+
 ## Modelos de cadernos
 
 O editor de personalização abre em modal, com texto em várias linhas, tamanho, cor e prévia ao vivo. Veja [o guia do editor](docs/personalization-editor.md). A personalização oferece contracapa automática ou enviada pelo cliente, visualizador interno com zoom e download em JPG/PDF na resolução original. Veja [aplicação e funcionamento](docs/notebook-personalization.md). A migração da IA administrativa para OpenAI está registrada em [TODO.md](TODO.md).

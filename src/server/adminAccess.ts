@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { STAFF_ACCESS_COLLECTION, STAFF_EPOCH_CLAIM, STAFF_ROLE_CLAIM, isStaffRoleId } from '../lib/staffAccess.js';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { getAdminServices } from './firebaseAdmin.js';
-import { ADMIN_ACCESS_COLLECTION, ADMIN_EPOCH_CLAIM, validAdminAccessRecord, type AdminAccessRecord } from '../lib/adminAccess.js';
+import { ADMIN_ACCESS_COLLECTION, ADMIN_EPOCH_CLAIM, adminAccessIsProtected, validAdminAccessRecord, type AdminAccessRecord } from '../lib/adminAccess.js';
 
 export interface AdminAccount {
   uid: string; email?: string; disabled: boolean; customClaims?: Record<string, unknown>;
@@ -84,13 +84,15 @@ function record(enabled: boolean, epoch = randomBytes(16).toString('hex')): Admi
 const accountMissing = (error: unknown) => (error as { code?: unknown })?.code === 'auth/user-not-found';
 
 /** Every failed grant leaves its own epoch closed and cannot reopen a newer revocation. */
-export async function grantAdminAccess(backend: AdminAccessBackend, uid: string): Promise<void> {
+export async function grantAdminAccess(backend: AdminAccessBackend, uid: string, options: { protected?: boolean } = {}): Promise<void> {
   const account = await backend.getAccount(uid);
   if (account.disabled || !account.email) throw new Error('Cannot grant admin access to a disabled account or an account without email.');
-  await backend.closeStaffAccess?.(uid);
   const previous: Array<AdminAccessRecord | null> = [];
   for (const store of backend.stores) previous.push(await store.read(uid));
-  const closed = record(false);
+  if (options.protected === false && previous.some(value => value?.enabled && adminAccessIsProtected(value)))
+    throw new Error('Este administrador é protegido e não pode ser convertido em administrador alterável.');
+  await backend.closeStaffAccess?.(uid);
+  const closed = { ...record(false), protected: options.protected !== false };
   try {
     for (const [index, store] of backend.stores.entries()) await store.write(uid, closed, previous[index]?.epoch ?? null);
     const current = await backend.getAccount(uid);
@@ -141,7 +143,7 @@ export async function planAdminAccessSync(backend: AdminAccessBackend, uid: stri
   for (const store of backend.stores) records.push(await store.read(uid));
   const present = records.filter((value): value is AdminAccessRecord => value !== null);
   const existing = present[0];
-  if (present.some(value => value.enabled !== existing.enabled || value.epoch !== existing.epoch)) {
+  if (present.some(value => value.enabled !== existing.enabled || value.epoch !== existing.epoch || adminAccessIsProtected(value) !== adminAccessIsProtected(existing))) {
     throw new Error('Admin authorization databases disagree; use --revoke before granting again.');
   }
   const eligible = !account.disabled && (account.customClaims?.admin === true || await backend.getProfileRole(uid) === 'admin');
@@ -167,10 +169,10 @@ export async function applyAdminAccessSync(backend: AdminAccessBackend, item: Ad
     return;
   }
   if (current.action === 'unchanged') return;
-  if (current.record.epoch !== item.record.epoch) throw new Error('Authorization changed after the migration plan.');
+  if (current.record.epoch !== item.record.epoch || adminAccessIsProtected(current.record) !== adminAccessIsProtected(item.record)) throw new Error('Authorization changed after the migration plan.');
   for (const store of backend.stores) {
     const value = await store.read(item.uid);
     if (value === null) await store.write(item.uid, current.record, null);
-    else if (!value.enabled || value.epoch !== current.record.epoch) throw new Error('Authorization changed during migration; do not enable access.');
+    else if (!value.enabled || value.epoch !== current.record.epoch || adminAccessIsProtected(value) !== adminAccessIsProtected(current.record)) throw new Error('Authorization changed during migration; do not enable access.');
   }
 }

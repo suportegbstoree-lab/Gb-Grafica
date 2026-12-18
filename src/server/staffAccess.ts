@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
-import { adminAccessRecordAllows, ADMIN_ACCESS_COLLECTION } from '../lib/adminAccess.js';
+import { adminAccessRecordAllows, adminAccessIsProtected, ADMIN_ACCESS_COLLECTION } from '../lib/adminAccess.js';
 import { getAdminServices } from './firebaseAdmin.js';
-import { createAdminAccessBackend, revokeAdminAccess } from './adminAccess.js';
+import { createAdminAccessBackend, revokeAdminAccess, type AdminAccessBackend } from './adminAccess.js';
 import {
   STAFF_ACCESS_COLLECTION, STAFF_ROLES_COLLECTION, STAFF_EPOCH_CLAIM, STAFF_ROLE_CLAIM,
   isStaffRoleId, staffRoleName, DEFAULT_ROLE_PERMISSIONS, validStaffAccess, validStaffRole, staffPermissions, parseStaffPermissions,
@@ -26,6 +26,7 @@ export interface StaffBackend {
   setClaims(uid: string, claims: Record<string, unknown>): Promise<void>;
   removeAdmin(uid: string): Promise<void>;
   isAdmin(uid: string): Promise<boolean>;
+  isProtectedAdmin(uid: string): Promise<boolean>;
 }
 function store(db: Firestore): StaffStore {
   const read = async <T>(collection: string, id: string, validate: (value: unknown) => value is T): Promise<T | null> => {
@@ -80,6 +81,12 @@ export function createStaffBackend(): StaffBackend {
       const legacyRole = data?.epoch === 'legacy' && (await db.collection('users').doc(uid).get()).data()?.role;
       return staffAccountIsAdministrator(account, data, legacyRole);
     },
+    isProtectedAdmin: async uid => {
+      // Only an explicit, matching grant in every database can remove protection.
+      const records = await Promise.all(createAdminAccessBackend().stores.map(target => target.read(uid)));
+      const active = records.find(value => value?.enabled);
+      return Boolean(active && records.some(value => !value?.enabled || value.epoch !== active.epoch || adminAccessIsProtected(value)));
+    },
   };
 }
 
@@ -89,8 +96,17 @@ export function staffAccountIsAdministrator(account: Account, authorization: unk
     && (claims.admin === true || legacyRole === 'admin');
 }
 
+/** CLI revocation shares the existing two-database/session cleanup, without deleting the customer. */
+export async function revokeStaffAccess(backend: AdminAccessBackend, uid: string, options: { dryRun?: boolean } = {}): Promise<void> {
+  const [account, profileRole] = await Promise.all([backend.getAccount(uid), backend.getProfileRole(uid)]);
+  if (account.customClaims?.admin === true || profileRole === 'admin')
+    throw new StaffAccessError(403, 'Esta conta é administrativa. Use npm run admin:set -- --email EMAIL --revoke.');
+  if (!backend.closeStaffAccess) throw new Error('O backend precisa permitir a revogação dos registros de funcionários.');
+  if (!options.dryRun) await revokeAdminAccess(backend, uid);
+}
+
 export async function removeStaffMember(backend: StaffBackend, uid: string, actor: string) {
-  if (uid === actor || await backend.isAdmin(uid)) throw new StaffAccessError(403, 'Administradores são protegidos.');
+  if (uid === actor || await backend.isProtectedAdmin(uid)) throw new StaffAccessError(403, 'Administradores são protegidos.');
   const before = await Promise.all(backend.stores.map(target => target.readAccess(uid)));
   if (!before.some(Boolean)) throw new StaffAccessError(404, 'Funcionário não encontrado.');
   // Revoke the panel grant and staff claims, preserving the customer account.
@@ -153,7 +169,7 @@ export async function deleteStaffRole(backend: StaffBackend, roleId: StaffRoleId
 }
 
 export async function assignStaffRole(backend: StaffBackend, uid: string, roleId: StaffRoleId, actor: string): Promise<{ changed: boolean; record: StaffAccessRecord }> {
-  if (await backend.isAdmin(uid)) throw new StaffAccessError(403, 'Administradores não podem ter sua função alterada pelo painel.');
+  if (await backend.isProtectedAdmin(uid)) throw new StaffAccessError(403, 'Administradores protegidos não podem ter sua função alterada pelo painel.');
   let account = await backend.getAccount(uid);
   if (account.disabled || !account.email) throw new StaffAccessError(422, 'A conta precisa estar ativa e possuir e-mail.');
   let role = await backend.stores[0].readRole(roleId);

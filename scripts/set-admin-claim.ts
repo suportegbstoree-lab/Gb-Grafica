@@ -8,7 +8,7 @@ dotenv.config({ quiet: true });
 async function main() {
   const options = parseAdminAccessArguments(process.argv.slice(2));
   if (options.help) {
-    console.log('Usage: npm run admin:set -- --email EMAIL [--revoke] [--dry-run]\n       npm run admin:set -- --uid UID --revoke [--dry-run]\nDefault: grant admin access. --revoke closes authorization in both databases, removes both roles and revokes refresh tokens. Use --uid when the Auth account has already been deleted.');
+    console.log('Usage: npm run admin:set -- --email EMAIL [--editable | --revoke] [--dry-run]\n       npm run admin:set -- --uid UID --revoke [--dry-run]\nDefault: grant protected admin access. --editable grants an administrator whose role other administrators may change. Existing protected administrators cannot be converted by this flag. --revoke closes authorization in both databases, removes both roles and revokes refresh tokens. Use --uid when the Auth account has already been deleted.');
     return;
   }
   const { auth } = getAdminServices();
@@ -16,11 +16,11 @@ async function main() {
   const target = options.email || options.uid;
   const backend = createAdminAccessBackend();
   if (options.dryRun) {
-    console.log(`DRY RUN: ${options.revoke ? 'revoke' : 'grant'} admin access for ${target}; databases: ${backend.stores.map(store => store.name).join(', ')}. No changes made.`);
+    console.log(`DRY RUN: ${options.revoke ? 'revoke' : options.editable ? 'grant editable' : 'grant protected'} admin access for ${target}; databases: ${backend.stores.map(store => store.name).join(', ')}. No changes made.`);
     return;
   }
   if (options.revoke) await revokeAdminAccess(backend, uid);
-  else await grantAdminAccess(backend, uid);
+  else await grantAdminAccess(backend, uid, { protected: !options.editable });
   console.log(options.revoke
     ? `Acesso administrativo revogado de ${target}; registros bloqueados e papéis/sessões removidos quando a conta existe.`
     : `Permissão administrativa aplicada a ${target}. Saia e entre novamente para obter o token atualizado.`);
