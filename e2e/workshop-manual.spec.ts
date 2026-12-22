@@ -28,7 +28,9 @@ async function project(page: Page) {
 test('categorias recolhem, filtram, ordenam por quantidade e nome; etiquetas abrem somente prévia no canvas', async ({ page }) => {
   await open(page);
   const categories = page.locator('details').filter({ has: page.locator('summary').filter({ hasText: /^Categorias/ }) });
-  const names = () => categories.getByRole('button').allTextContents();
+  const names = () => categories.getByRole('button').filter({ hasNotText: /^Pedidos (não )?Feitos/ }).allTextContents();
+  await expect(categories.getByRole('button', { name: /^Pedidos Feitos/ })).toContainText('0 etiqueta(s)');
+  await expect(categories.getByRole('button', { name: /^Pedidos não Feitos/ })).toContainText('4 etiqueta(s)');
   expect((await names()).map(name => name.split('etiqueta')[0])).toEqual(['2 Receitas1 ', 'Adesivos1 ', 'Cadernos com foto2 ']);
   await page.getByLabel('Ordenar categorias').selectOption('count-desc'); expect((await names())[0]).toContain('Cadernos com foto');
   await page.getByLabel('Ordenar categorias').selectOption('count-asc'); expect((await names()).at(-1)).toContain('Cadernos com foto');
@@ -43,6 +45,56 @@ test('categorias recolhem, filtram, ordenam por quantidade e nome; etiquetas abr
   await preview.getByRole('button', { name: 'Voltar às etiquetas', exact: true }).click();
   await categories.locator('summary').click(); await expect(page.getByLabel('Filtrar categorias')).toBeHidden();
 });
+
+for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 }]) {
+  test(`filtros gerais reúnem categorias e pedidos feitos têm borda verde em ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    let completed = true;
+    await page.route('**/manual-orders/lookup', async route => {
+      const response = await route.fetch(), result = await response.json();
+      for (const code of ['0001234567890001', '0001234567890002']) {
+        result.orders[code] = { ...result.orders[code], done: completed, completedAt: Date.parse('2026-12-22T10:00:00-03:00') };
+      }
+      result.orders['0001234567890003'].inWorksheet = true;
+      await route.fulfill({ response, json: result });
+    });
+    await open(page);
+    const done = page.getByRole('button', { name: /^Pedidos Feitos/ });
+    const todo = page.getByRole('button', { name: /^Pedidos não Feitos/ });
+    await expect(done).toContainText('2 etiqueta(s)');
+    await expect(todo).toContainText('1 etiqueta(s)');
+    await page.getByLabel('Filtrar categorias').fill('feitos');
+    await expect(page.getByRole('button', { name: /Cadernos com foto.*etiqueta/ })).toHaveCount(0);
+    await done.click();
+    const doneList = page.getByRole('region', { name: 'Etiquetas de Pedidos Feitos' });
+    await expect(doneList.locator('ol button > span:first-child')).toHaveText(['Adesivo Floral', 'Caderno 2']);
+    await expect(doneList.locator('ol button').first()).toHaveCSS('border-top-color', 'oklch(0.765 0.177 163.223)');
+    await doneList.getByLabel('Buscar etiquetas').fill('SKU1');
+    await expect(doneList.locator('ol button')).toHaveCount(1);
+    await todo.click();
+    const todoList = page.getByRole('region', { name: 'Etiquetas de Pedidos não Feitos' });
+    await expect(todoList.locator('ol button > span:first-child')).toHaveText(['Caderno 10']);
+    await expect(todoList.locator('ol button')).not.toHaveClass(/border-emerald/);
+    await page.getByLabel('Filtrar categorias').fill('caderno');
+    await page.getByRole('button', { name: /Cadernos com foto.*2 etiqueta/ }).click();
+    const category = page.getByRole('region', { name: 'Etiquetas de Cadernos com foto' });
+    await expect(category.locator('ol button > span:first-child')).toHaveText(['Caderno 2', 'Caderno 10']);
+    await expect(category.getByRole('button', { name: /^Caderno 2 / })).toContainText('Pedido Feito');
+    await expect(category.getByRole('button', { name: /^Caderno 2 / })).toHaveCSS('border-top-color', 'oklch(0.765 0.177 163.223)');
+    await expect(category.getByRole('button', { name: /^Caderno 10 / })).not.toHaveClass(/border-emerald/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    completed = false;
+    await page.getByRole('button', { name: 'Atualizar pedidos manuais' }).click();
+    await expect(category.getByText(/Pedido Feito/)).toHaveCount(0);
+    await expect(category.getByRole('button', { name: /^Caderno 2 / })).not.toHaveClass(/border-emerald/);
+    await page.getByLabel('Filtrar categorias').fill('');
+    await expect(done).toContainText('0 etiqueta(s)');
+    await expect(todo).toContainText('3 etiqueta(s)');
+    await done.click();
+    await expect(doneList.locator('ol button')).toHaveCount(0);
+    await expect(doneList.getByText('Nenhuma etiqueta encontrada nesta categoria.')).toBeVisible();
+  });
+}
 
 test('etiqueta inicia molde de duas páginas com rastreio, guarda rascunho e envia vários pedidos ao mesmo lote sem duplicação', async ({ page, request }) => {
   test.setTimeout(90000);
@@ -70,7 +122,7 @@ test('etiqueta inicia molde de duas páginas com rastreio, guarda rascunho e env
   await page.getByLabel('Texto do elemento', { exact: true }).fill('Laura revisada');
   await page.getByRole('button', { name: 'Adicionar à fila principal', exact: true }).click(); await expect(page.getByRole('article')).toHaveCount(1);
   await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
-  await expect(page.getByRole('tab', { name: /^Feitos/ })).toContainText('0');
+  await expect(page.getByRole('button', { name: /^Pedidos Feitos/ })).toContainText('0 etiqueta(s)');
   await edit(page, 'Caderno 10');
   await page.getByRole('button', { name: 'Adicionar à fila principal', exact: true }).click();
   await expect(page.getByRole('article')).toHaveCount(2);
@@ -107,7 +159,8 @@ test('etiqueta inicia molde de duas páginas com rastreio, guarda rascunho e env
   const download = page.waitForEvent('download'); await page.getByRole('button', { name: 'Baixar PDF unido', exact: true }).click();
   const combined = await download; await combined.saveAs(test.info().outputPath('pedidos-manuais-unido.pdf')); expect((await PDFDocument.load(await readFile((await combined.path())!))).getPageCount()).toBe(5);
   await page.reload(); await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
-  await page.getByRole('tab', { name: /^Feitos/ }).click();
+  await page.getByRole('button', { name: /^Pedidos Feitos/ }).click();
+  await expect(page.getByRole('region', { name: 'Etiquetas de Pedidos Feitos' }).getByText(/Pedido Feito/)).toHaveCount(2);
   await expect(page.getByRole('button', { name: /Cadernos com foto.*2 etiqueta/ })).toBeEnabled();
   await page.getByRole('button', { name: /Cadernos com foto.*2 etiqueta/ }).click();
   await expect(page.getByRole('region', { name: 'Etiquetas de Cadernos com foto' }).getByText(/Pedido Feito/)).toHaveCount(2);
