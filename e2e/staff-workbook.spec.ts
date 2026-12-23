@@ -92,7 +92,7 @@ test('biblioteca incompleta permite conversão sem descartar linhas e relatório
 });
 
 
-test('XLSX mantém pedidos sem base na planilha e só deixa etiquetas ausentes em Pedidos manuais', async ({ page, request }) => {
+test('XLSX mantém pedidos sem base e mostra etiquetas vinculadas em revisão até a conclusão', async ({ page, request }) => {
   const scope = randomUUID(); await page.goto('/__e2e/manual-orders?legacy&scope=' + scope);
   await area(page, 'Planilha e CSV', 'csv');
   const automatic = row('001', 'Kit de teste'); automatic[2] = '0001234567890001';
@@ -104,14 +104,19 @@ test('XLSX mantém pedidos sem base na planilha e só deixa etiquetas ausentes e
   await expect.poll(async () => (await lookup('0001234567890002')).inWorksheet).toBe(true);
   expect((await lookup('0001234567890000')).inWorksheet).toBe(false);
   await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
-  await expect(page.getByRole('button', { name: /Cadernos com foto.*1 etiqueta/ })).toBeEnabled();
-  await expect(page.getByRole('button', { name: /Adesivos.*0 etiqueta/ })).toBeVisible();
-  await page.getByRole('button', { name: /Cadernos com foto.*1 etiqueta/ }).click();
+  await expect(page.getByRole('button', { name: /Cadernos com foto.*2 etiqueta/ })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /Adesivos.*1 etiqueta/ })).toBeVisible();
+  await page.getByRole('button', { name: /Cadernos com foto.*2 etiqueta/ }).click();
   const labels = page.getByRole('region', { name: 'Etiquetas de Cadernos com foto' });
   await expect(labels.getByRole('button', { name: /^Caderno 10 / })).toBeVisible();
-  await expect(labels.getByRole('button', { name: /^Caderno 2 / })).toHaveCount(0);
+  const linked = labels.getByRole('button', { name: /^Caderno 2 / });
+  await expect(linked).toContainText('Em revisão');
+  await expect(linked).toHaveCSS('border-top-color', 'oklch(0.828 0.189 84.429)');
+  await linked.click();
+  await expect(page.getByRole('button', { name: 'Editar pedido' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Voltar às etiquetas' }).click();
   await page.reload(); await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
-  await expect(page.getByRole('button', { name: /Cadernos com foto.*1 etiqueta/ })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /Cadernos com foto.*2 etiqueta/ })).toBeEnabled();
   await page.screenshot({ path: test.info().outputPath('pedidos-roteados.png'), fullPage: true });
 });
 
@@ -180,14 +185,16 @@ test('CSV reconhece rastreios sem depender da base e revisar o modelo não muda 
   await expect(page.getByLabel('Base do registro 3')).toHaveValue('');
   expect(parseStaffPdfCsv((await download(page, 'Baixar CSV revisado')).bytes.toString('utf8'))).toHaveLength(3);
   await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
-  await expect(page.getByRole('button', { name: /Cadernos com foto.*0 etiqueta/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Cadernos com foto.*2 etiqueta/ })).toBeVisible();
+  await page.getByRole('button', { name: /Cadernos com foto.*2 etiqueta/ }).click();
+  await expect(page.getByRole('region', { name: 'Etiquetas de Cadernos com foto' }).getByText(/Em revisão/)).toHaveCount(2);
   await area(page, 'Planilha e CSV', 'csv');
   await page.getByLabel('Base do registro 3').selectOption('a'.repeat(32));
   await page.getByLabel('Base do registro 3').selectOption('');
   expect((await lookup())['0001234567890000'].inWorksheet).toBe(true);
   expect(sent.length).toBeGreaterThan(0); expect(sent.every(Boolean)).toBe(true);
   await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
-  await expect(page.getByRole('button', { name: /Cadernos com foto.*0 etiqueta/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Cadernos com foto.*2 etiqueta/ })).toBeVisible();
 });
 
 test('falha ao atualizar etiquetas não bloqueia baixar a planilha e permite repetir a atualização', async ({ page, request }) => {
@@ -234,7 +241,7 @@ test('importação centralizada separa etiquetas por base e produz somente os pr
   await area(page, 'Pedidos manuais', 'manual');
   await expect(page.getByRole('button', { name: /^Adesivos/ })).toContainText('1 etiqueta(s)');
   await expect(page.getByRole('button', { name: /^2 Receitas/ })).toContainText('1 etiqueta(s)');
-  await expect(page.getByRole('button', { name: /^Cadernos com foto/ })).toContainText('0 etiqueta(s)');
+  await expect(page.getByRole('button', { name: /^Cadernos com foto/ })).toContainText('1 etiqueta(s)');
   await page.getByRole('button', { name: /^Adesivos/ }).click();
   const manual = page.getByRole('region', { name: 'Etiquetas de Adesivos' });
   await expect(manual.getByText('Postar até 23/12/2026')).toBeVisible();

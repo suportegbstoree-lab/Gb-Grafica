@@ -162,6 +162,7 @@ export default function StaffPdfCsvImport({
   onAdd,
   onReviewQueue,
   onReviseRow,
+  onDeleteRows,
   onMarketplace,
   reviewRequest,
   storageOwner,
@@ -189,6 +190,7 @@ export default function StaffPdfCsvImport({
     replacement?: StaffPdfCsvOrder,
     pastedName?: StaffPdfCsvNamePaste,
   ) => Promise<boolean>;
+  onDeleteRows: (rows: StaffPdfCsvOrder["csvRow"][]) => Promise<void>;
   onMarketplace: (row: StaffPdfCsvOrder["csvRow"], marketplace: StaffPdfMarketplace) => Promise<void>;
   reviewRequest: number;
   storageOwner?: string;
@@ -580,6 +582,21 @@ export default function StaffPdfCsvImport({
     } catch (error) {
       setError((error as Error).message);
     }
+  }
+  async function deleteRows(indices: number[]) {
+    if (!source || block) throw new Error("Aguarde a operação atual.");
+    const selected = new Set(indices);
+    if (!selected.size || indices.some(index => !source.rows[index]))
+      throw new Error("A seleção mudou. Atualize a planilha.");
+    await onDeleteRows(indices.map(index => ({ sourceId: source.id, index })));
+    await csv.save(current => {
+      if (current.source?.id !== source.id) return current;
+      const overrides = { ...current.overrides }, codes = { ...current.codes };
+      for (const index of selected) { delete overrides[index]; delete codes[index]; }
+      return { ...current, source: { ...current.source, rows: current.source.rows.map((row, index) => selected.has(index) ? null : row) },
+        overrides, codes, added: current.added.filter(index => !selected.has(index)) };
+    });
+    setMessage(`${selected.size} linha(s) excluída(s) da importação.`);
   }
   async function reviseRow(
     index: number,
@@ -1185,6 +1202,7 @@ export default function StaffPdfCsvImport({
           nameColumn={nameColumn}
           onObserve={addObservation}
           onRevise={reviseRow}
+          onDeleteRows={deleteRows}
           onMarketplace={(index, channel) => chooseMarketplace({ sourceId: source.id, index }, channel)}
           onDownload={downloadReviewed}
           rows={imported.map(({ row, index }) => {

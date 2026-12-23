@@ -8,8 +8,9 @@ import { staffPdfBatchFilePath } from './staffPdfArchive.js';
 import { checkManualLabel } from './workshopManualLabels.js';
 import { PRODUCTION_ORDERS } from '../lib/workshopProduction.js';
 import { productionOrderId } from './workshopProduction.js';
-import { checkManualOrder, prepareManualCompletion, manualOrderRef } from './workshopManualOrders.js';
+import { checkManualOrder, manualOrderRef } from './workshopManualOrders.js';
 import type { StaffDocumentDeps } from './staffDocuments.js';
+import { touchManualDesigns } from './workshopManualSignals.js';
 import type { WorkActor } from './workRouter.js';
 
 /** Attach the already validated PDF. No changes to worksheet recipes or the archive compositor. */
@@ -34,7 +35,6 @@ export async function addManualBatchItem(services: ReturnType<StaffDocumentDeps[
   checkBatch(batch.data());
   if (existing.exists) {
     const item = existing.data()!;
-    await db.runTransaction(async tx => { const complete = await prepareManualCompletion(db, tx, item.manualLabel.barcode, item as any, user); complete(); });
     return { id, ...item };
   }
   const data = document.data()!, label = checkDocument(data);
@@ -59,7 +59,7 @@ export async function addManualBatchItem(services: ReturnType<StaffDocumentDeps[
   return db.runTransaction(async tx => {
     const [currentBatch, currentDocument, old] = await Promise.all([tx.get(batchRef), tx.get(docRef), tx.get(itemRef)]);
     checkBatch(currentBatch.data());
-    if (old.exists) { const item = old.data()!; const complete = await prepareManualCompletion(db, tx, item.manualLabel.barcode, item as any, user); complete(); return { id, ...item }; }
+    if (old.exists) return { id, ...old.data()! };
     const currentLabel = checkDocument(currentDocument.data());
     if (currentDocument.data()?.sha256 !== data.sha256 || JSON.stringify(currentLabel) !== JSON.stringify(label)) throw new OperationsError('O pedido mudou. Salve uma nova versão.', 409);
     await checkManualLabel(db, label, tx);
@@ -72,10 +72,11 @@ export async function addManualBatchItem(services: ReturnType<StaffDocumentDeps[
       job: { kind: 'manual', outputName: data.outputName, barcode: label.barcode, ...(marketplace ? { marketplace } : {}) },
       status: 'ready', ...(productionUnits.length ? { productionUnits } : {}), position, completedAt: new Date(now).toISOString(), expiresAt: parent.expiresAt,
       pdf: { bytes: bytes.length, crc32: crc, generation: String(stored.generation) } };
-    const complete = await prepareManualCompletion(db, tx, label.barcode, item, user);
     tx.create(itemRef, item);
     tx.set(batchRef, { itemCount: position, fileCount: (parent.fileCount ?? 0) + 1 }, { merge: true });
-    complete();
+    tx.set(manualOrderRef(db, label.barcode), { barcode: label.barcode, reviewBatchId: batchId,
+      pendingManualBatchId: batchId, pendingManualExpiresAt: Date.parse(parent.expiresAt), reviewBatchExpiresAt: Date.parse(parent.expiresAt), ...(shared ? { worksheetPending: true } : {}) }, { merge: true });
+    touchManualDesigns(db, tx);
     return { id, ...item };
   });
 }

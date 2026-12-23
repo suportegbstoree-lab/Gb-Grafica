@@ -7,8 +7,8 @@ import { PRODUCTION_ORDERS } from '../lib/workshopProduction.js';
 import { MANUAL_ORDERS, type ManualOrderStatus, type ManualWorksheetOrder } from '../lib/workshopManualOrders.js';
 import { readWorksheetLibrary } from './workshopWorksheetLibrary.js';
 import { worksheetResolver, type WorksheetLibrary } from '../lib/workshopWorksheet.js';
-import { worksheetRouting, recordSharedWorksheet, listSharedWorksheet, type StoredWorksheet } from './workshopWorksheet.js';
-import { productionOrderId } from './workshopProduction.js';
+import { worksheetRouting, pendingManualBatch, recordSharedWorksheet, listSharedWorksheet, type StoredWorksheet } from './workshopWorksheet.js';
+import { productionOrderId, reconcileProduction } from './workshopProduction.js';
 import type { WorkActor } from './workRouter.js';
 import { isStaffPdfMarketplace } from '../lib/staffPdfMarketplace.js';
 
@@ -17,9 +17,9 @@ export const manualOrderRef = (db: Firestore, code: string) => db.collection(MAN
 export async function prepareManualCompletion(db: Firestore, tx: Transaction, barcode: string, item: { batchId: string; documentId: string; completedAt: string }, actor: WorkActor) {
   const ref = manualOrderRef(db, barcode), old = (await tx.get(ref)).data();
   return () => {
-    if (old?.barcode === barcode && Number.isFinite(old.completedAt)) return;
+    if (old?.barcode === barcode && Number.isFinite(old.lotCompletedAt)) return;
     touchManualDesigns(db, tx);
-    tx.set(ref, { barcode, ...(old?.worksheet ? { worksheetPending: false } : {}), completedAt: Date.parse(item.completedAt), completedBy: actor.uid, batchId: item.batchId, documentId: item.documentId }, { merge: true });
+    tx.set(ref, { barcode, ...(old?.worksheet ? { worksheetPending: false } : {}), completedAt: Date.parse(item.completedAt), lotCompletedAt: Date.parse(item.completedAt), pendingManualBatchId: null, completedBy: actor.uid, batchId: item.batchId, documentId: item.documentId }, { merge: true });
   };
 }
 export async function manualOrderStatus(db: Firestore, barcode: string, tx?: Transaction, library?: () => Promise<WorksheetLibrary>): Promise<ManualOrderStatus> {
@@ -30,15 +30,33 @@ export async function manualOrderStatus(db: Firestore, barcode: string, tx?: Tra
   const marketplace = verified && 'marketplace' in verified ? verified.marketplace : order?.barcode === barcode ? order.marketplace : undefined;
   const models = verified?.worksheet ? await (library ? library() : readWorksheetLibrary(db, tx)) : undefined;
   const route = models ? worksheetRouting(verified as StoredWorksheet, order, worksheetResolver(models), models.truncated).route : undefined;
-  // Legacy false meant "base missing", but still proves the tracking code was in a worksheet.
-  return { inWorksheet: typeof verified?.worksheetMatch === 'boolean' || order?.barcode === barcode && order.imported === true,
-    ...(route ? { route } : {}),
+  // The production receipt is written only after the archive exists, and checks every required unit.
+  const knownOrder = order?.barcode === barcode ? order : undefined;
+  const productionDone = knownOrder?.productionComplete === true && Number.isFinite(knownOrder.producedAt);
+  let manualDone = Number.isFinite(verified?.completedAt);
+  // Older clients marked a manual item ready before consolidation. For a retained batch, verify its archive.
+  if (manualDone && !Number.isFinite(verified?.lotCompletedAt) && verified?.batchId) {
+    const batchRef = db.collection('_staffPdfBatches').doc(verified.batchId);
+    const batch = (await (tx ? tx.get(batchRef) : batchRef.get())).data();
+    if (batch && ![batch.archive, batch.consolidatedArchive].some(archive =>
+      archive?.fingerprint && archive.fileCount === batch.fileCount)) manualDone = false;
+  }
+  const fallbackDone = Number.isFinite(verified?.lotCompletedAt) && !(knownOrder?.required?.length);
+  const completedAt = manualDone ? verified!.completedAt : productionDone ? knownOrder!.producedAt : fallbackDone ? verified!.lotCompletedAt : undefined;
+  const inWorksheet = typeof verified?.worksheetMatch === 'boolean' || knownOrder?.imported === true;
+  const inBatch = Boolean(verified?.reviewBatchId && (!Number.isFinite(verified.reviewBatchExpiresAt) || verified.reviewBatchExpiresAt > Date.now()) ||
+    pendingManualBatch(verified as StoredWorksheet | undefined) || Number.isFinite(verified?.completedAt));
+  return { inWorksheet, ...(route ? { route } : {}),
     ...(isStaffPdfMarketplace(marketplace) ? { marketplace } : {}),
-    done: Number.isFinite(verified?.completedAt), dueDay: verified && 'dueDay' in verified ? validDay(verified.dueDay) ? verified.dueDay : null : validDay(order?.dueDay) ? order.dueDay : null,
-    ...(Number.isFinite(verified?.completedAt) ? { completedAt: verified!.completedAt, batchId: verified!.batchId, documentId: verified!.documentId } : {}) };
+    done: Number.isFinite(completedAt),
+    ...(inBatch ? { inBatch: true } : {}),
+    review: Boolean(inWorksheet || inBatch || Object.keys(knownOrder?.completed ?? {}).length),
+    dueDay: verified && 'dueDay' in verified ? validDay(verified.dueDay) ? verified.dueDay : null : validDay(knownOrder?.dueDay) ? knownOrder.dueDay : null,
+    ...(Number.isFinite(completedAt) ? { completedAt, ...(verified?.batchId ? { batchId: verified.batchId } : {}), ...(verified?.documentId ? { documentId: verified.documentId } : {}) } : {}) };
 }
 export async function checkManualOrder(db: Firestore, barcode: string, tx?: Transaction) {
   const status = await manualOrderStatus(db, barcode, tx);
+  if (status.inBatch && !status.done) throw new OperationsError('Este pedido já está vinculado a um lote. Conclua ou recupere o lote existente.', 409);
   if (status.route && (status.done || status.route !== 'manual')) throw new OperationsError('Este pedido já foi feito, está na planilha ou precisa de revisão. Atualize os pedidos manuais.', 409);
   if (!status.route && status.inWorksheet && !status.done) throw new OperationsError('Esta etiqueta já corresponde a um pedido da planilha. Atualize os pedidos manuais para evitar duplicação.', 409);
 }
@@ -74,6 +92,7 @@ export function workshopManualOrdersRouter(database: () => Firestore, now = () =
       const codes = req.body?.barcodes;
       if (!Array.isArray(codes) || !codes.length || codes.length > 100 || codes.some(code => typeof code !== 'string' || !code || labelBarcode(code) !== code)) throw new OperationsError('Informe até 100 rastreios completos.');
       const db = database();
+      await reconcileProduction(db, now()).catch(() => console.warn('[produção] Há recibos pendentes de recuperação.'));
       let library: Promise<WorksheetLibrary> | undefined;
       const statuses = await Promise.all([...new Set<string>(codes)].map(async code => [code, await manualOrderStatus(db, code, undefined, () => library ??= readWorksheetLibrary(db))] as const));
       res.json({ orders: Object.fromEntries(statuses) });

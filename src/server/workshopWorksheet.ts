@@ -13,8 +13,10 @@ import type { WorkActor } from './workRouter.js';
 
 const refFor = (db: Firestore, barcode: string) => db.collection(MANUAL_ORDERS).doc(productionOrderId(barcode));
 const prodFor = (db: Firestore, barcode: string) => db.collection(PRODUCTION_ORDERS).doc(productionOrderId(barcode));
-export type StoredWorksheet = { barcode: string; worksheet?: WorksheetRecord; worksheetReady?: Record<string, { batchId: string; itemId: string }>; completedAt?: number; worksheetVersion?: number; worksheetPending?: boolean };
+export type StoredWorksheet = { barcode: string; worksheet?: WorksheetRecord; worksheetReady?: Record<string, { batchId: string; itemId: string }>; completedAt?: number; lotUnboundAt?: number; pendingManualBatchId?: string | null; pendingManualExpiresAt?: number; worksheetVersion?: number; worksheetPending?: boolean };
 type Resolver = ReturnType<typeof worksheetResolver>;
+export const pendingManualBatch = (record: StoredWorksheet | undefined, now = Date.now()) =>
+  Boolean(record?.pendingManualBatchId && (!Number.isFinite(record.pendingManualExpiresAt) || record.pendingManualExpiresAt! > now));
 const unitId = (barcode: string, unitKey: string) => productionBinding({ barcode, unitKey }, barcode)!.unitId;
 const canonicalItems = (list: WorksheetOrder['items']) => JSON.stringify([...list].sort((a, b) => a.unitKey.localeCompare(b.unitKey)).map(({ unitKey, sku, text }) => [unitKey, sku, text]));
 function sameWorksheet(a: WorksheetRecord | undefined, b: WorksheetRecord) {
@@ -22,7 +24,8 @@ function sameWorksheet(a: WorksheetRecord | undefined, b: WorksheetRecord) {
     canonicalItems(a.items) === canonicalItems(b.items);
 }
 export function worksheetRouting(record: StoredWorksheet | undefined, production: Partial<ProductionOrder> | undefined, resolve: Resolver, truncated = false): { route: WorksheetRoute; items: WorksheetSelection['items'] } {
-  if (production?.cancelled || production?.shippedDay || production?.productionComplete || Number.isFinite(record?.completedAt)) return { route: 'finished', items: [] };
+  if (production?.cancelled || production?.shippedDay || production?.productionComplete || Number.isFinite(record?.completedAt) ) return { route: 'finished', items: [] };
+  if (pendingManualBatch(record)) return { route: 'review', items: [] };
   const worksheet = record?.worksheet;
   if (!worksheet || truncated) return { route: 'review', items: [] };
   const known = new Set(worksheet.items.map(item => unitId(worksheet.barcode, item.unitKey)));
@@ -62,7 +65,7 @@ export async function recordSharedWorksheet(db: Firestore, sourceId: unknown, va
       const production = orders[index].data() as Omit<ProductionOrder, 'id'> | undefined;
       // Preserve the original unit identity when reimporting the same tracking code.
       // Finished/partially generated orders are immutable except for deadline/channel metadata.
-      const started = Number.isFinite(old?.completedAt) || Boolean(production?.productionComplete || production?.shippedDay || production?.packedDay ||
+      const started = Number.isFinite(old?.completedAt) || Boolean(old?.pendingManualBatchId) || Boolean(production?.productionComplete || production?.shippedDay || production?.packedDay ||
         Object.keys(old?.worksheetReady ?? {}).length || Object.keys(production?.completed ?? {}).length);
       const items = started && old?.worksheet ? old.worksheet.items : input.items.map(({ unitKey, sku, text }) => ({ unitKey, sku, text }));
       if (started && old?.worksheet) {
@@ -74,6 +77,8 @@ export async function recordSharedWorksheet(db: Firestore, sourceId: unknown, va
       const ids = items.map(item => unitId(input.barcode, item.unitKey));
       const required = started && previous.required.length ? previous.required : ids;
       const completed = { ...previous.completed };
+      if (required.length === 1 && Number.isFinite(old?.lotUnboundAt) && !Number.isFinite(completed[required[0]]))
+        completed[required[0]] = old!.lotUnboundAt!;
       const unitTitles = Object.fromEntries(items.map(item => [unitId(input.barcode, item.unitKey), item.sku.slice(0, 500)]));
       const { marketplace: oldMarketplace, ...previousFields } = previous;
       const marketplace = worksheet.marketplace ?? (!worksheet.marketplacePending || started ? oldMarketplace : undefined);
@@ -83,11 +88,12 @@ export async function recordSharedWorksheet(db: Firestore, sourceId: unknown, va
         ...(labels[input.barcode].length ? { labels: labels[input.barcode], cancelled: false } : {}),
       };
       const pending = !Number.isFinite(old?.completedAt) && !previous.productionComplete &&
-        !required.every(key => old?.worksheetReady?.[key] || Number.isFinite(completed[key]));
+        (pendingManualBatch(old, now) || !required.every(key => old?.worksheetReady?.[key] || Number.isFinite(completed[key])));
       const same = sameWorksheet(old?.worksheet, worksheet);
       if (same && old?.worksheetPending === pending && production?.imported && production.reference === order.reference && production.dueDay === order.dueDay &&
         production.marketplace === order.marketplace && production.cancelled === order.cancelled &&
         JSON.stringify(production.required) === JSON.stringify(order.required) &&
+        JSON.stringify(production.completed) === JSON.stringify(order.completed) &&
         JSON.stringify(production.labels) === JSON.stringify(order.labels)) return;
       const metadata = { barcode: input.barcode, worksheet, worksheetPending: pending, worksheetMatch: true, worksheetSource: worksheet.sourceId,
         dueDay: worksheet.dueDay, marketplace: worksheet.marketplace ?? null,
@@ -152,7 +158,7 @@ export async function prepareWorksheetBatch(db: Firestore, tx: Transaction, job:
     throw new OperationsError('As unidades do pedido devem usar a mesma origem.', 409);
   if (record.worksheetReady?.[binding.unitId] || Number.isFinite(order?.completed?.[binding.unitId]))
     throw new OperationsError('Esta unidade já foi gerada em outro lote.', 409);
-  if (order?.shippedDay || order?.cancelled || order?.productionComplete || Number.isFinite(record.completedAt))
+  if (order?.shippedDay || order?.cancelled || order?.productionComplete || Number.isFinite(record.completedAt) || pendingManualBatch(record))
     throw new OperationsError('Este pedido não está mais disponível para produção.', 409);
   // A saved recipe already snapshots the verified model. Completion only needs the
   // current order version, live label and atomic duplicate check, not a full library scan.

@@ -1970,9 +1970,12 @@ test('lote de fabricação aceita PDF manual salvo, conserva etiqueta e reaprove
     assert.equal(item.barcode, manualLabel.barcode); assert.equal(item.hasFile, true);
     assert.deepEqual(docs.get('_staffPdfBatchItems/' + item.id).manualLabel, manualLabel);
     const completion = (await (await request('/library/manual-orders/lookup', 'generator', { barcodes: [manualLabel.barcode] })).json()).orders[manualLabel.barcode];
-    assert.equal(completion.done, true); assert.equal(completion.documentId, documentId); assert.equal(completion.batchId, batch.id); assert.ok(Number.isFinite(completion.completedAt));
+    assert.equal(completion.done, false); assert.equal(completion.review, true); assert.equal(completion.completedAt, undefined);
     const again = await request(endpoint, 'generator', { documentId }); assert.deepEqual((await again.json()).item, item);
     assert.equal(docs.get('_staffPdfBatches/' + batch.id).itemCount, 1); assert.equal(docs.get('_staffPdfBatches/' + batch.id).fileCount, 1);
+    const archived = await request(`/library/batches/${batch.id}/archive`, 'generator', { format: 'pdf' }); assert.equal(archived.status, 200, await archived.clone().text());
+    const concluded = (await (await request('/library/manual-orders/lookup', 'generator', { barcodes: [manualLabel.barcode] })).json()).orders[manualLabel.barcode];
+    assert.equal(concluded.done, true); assert.equal(concluded.documentId, documentId); assert.equal(concluded.batchId, batch.id); assert.ok(Number.isFinite(concluded.completedAt));
     const channel = (await (await request('/library/batches', 'generator', { requestId: '22222222-1234-4234-8234-123456789012', marketplace: 'shopee' })).json()).batch;
     const channelEndpoint = `/library/batches/${channel.id}/manual-items`;
     assert.equal((await request(channelEndpoint, 'generator', { documentId })).status, 409);

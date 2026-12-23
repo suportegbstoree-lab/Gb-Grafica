@@ -1,5 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { parseStaffPdfCsv } from '../src/lib/staffPdfCsv';
 
 const header = ['pedido_plataforma', 'barcode', 'af_clean', 'nome', 'prazo_envio', 'quantidade_itens', 'origem'];
 
@@ -49,6 +51,12 @@ for (const { width, height, extra } of [
     const valuesBox = (await data.boundingBox())!, actionsBox = (await actions.boundingBox())!;
     expect(actionsBox.y).toBeGreaterThanOrEqual(valuesBox.y + valuesBox.height - 1);
     if (width >= 1366) {
+      const centered = await actions.evaluate(el => {
+        const bounds = [...el.querySelectorAll(':scope > button, :scope > select')].map(child => child.getBoundingClientRect());
+        const group = el.getBoundingClientRect();
+        return Math.abs((Math.min(...bounds.map(b => b.left)) + Math.max(...bounds.map(b => b.right))) / 2 - (group.left + group.width / 2)) <= 2;
+      });
+      expect(centered).toBe(true);
       const bottoms = await actions.locator(':scope > button, :scope > select').evaluateAll(elements => elements.map(el => el.getBoundingClientRect().top));
       expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThanOrEqual(2);
       if (!extra) {
@@ -80,3 +88,26 @@ for (const { width, height, extra } of [
     await expect(dialog).toHaveCount(0);
   });
 }
+
+test('exclusão em massa seleciona linhas em páginas diferentes, exige confirmação e conserva as demais no CSV', async ({ page }) => {
+  const dialog = await openReview(page, 1366, 768);
+  await dialog.getByRole('checkbox', { name: 'Selecionar linhas desta página' }).check();
+  await expect(dialog.getByText('50 selecionada(s)', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Limpar seleção', exact: true }).click();
+  await dialog.getByRole('checkbox', { name: 'Selecionar linha 2', exact: true }).check();
+  await dialog.getByRole('button', { name: 'Próximas linhas', exact: true }).click();
+  await dialog.getByRole('checkbox', { name: 'Selecionar linha 52', exact: true }).check();
+  await expect(dialog.getByText('2 selecionada(s)', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Excluir selecionadas', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Cancelar exclusão', exact: true }).click();
+  await expect(dialog.getByText('51 registro(s)', { exact: false })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Excluir selecionadas', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Confirmar exclusão de 2 linha(s)', exact: true }).click();
+  await expect(dialog.getByTestId('import-review-order')).toHaveCount(49);
+  await expect(dialog.getByRole('status')).toContainText('2 linha(s) excluída(s)');
+  const event = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Baixar CSV revisado', exact: true }).click();
+  const rows = parseStaffPdfCsv(await readFile((await (await event).path())!, 'utf8'));
+  expect(rows).toHaveLength(50);
+  expect(rows[1][0]).toBe('PED-0002'); expect(rows.at(-1)![0]).toBe('PED-0050');
+});

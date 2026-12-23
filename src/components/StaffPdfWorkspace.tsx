@@ -433,6 +433,20 @@ export default function StaffPdfWorkspace({
       if (alive.current) setBusy(false);
     }
   }
+  async function deleteCsvRows(rows: StaffPdfCsvOrder["csvRow"][]) {
+    if (running.current) throw new Error("Aguarde a operação atual.");
+    const keys = new Set(rows.map(csvRowKey));
+    const selected = (item: QueueItem) => isTemplateQueueItem(item) && !!item.csvRow && keys.has(csvRowKey(item.csvRow));
+    // Check every selected row before mutating the queue, so a locked item cannot cause a partial deletion.
+    await setQueue(old => {
+      if (running.current) throw new Error("Aguarde a operação atual.");
+      if ([...keys].some(key => lockedCsvRows.current.has(key)) ||
+          old.some(item => selected(item) && (item.batchId || item.batchPlan || item.status === "ready")))
+        throw new Error("A seleção contém uma linha que já pertence a um lote. Nenhuma linha foi excluída.");
+      return old.filter(item => !selected(item));
+    });
+    if (editingId && !savedQueue.current.some(item => item.id === editingId)) setEditingId(null);
+  }
   async function reviseCsvRow(
     row: StaffPdfCsvOrder["csvRow"],
     replacement?: StaffPdfCsvOrder,
@@ -846,6 +860,7 @@ export default function StaffPdfWorkspace({
     const completedBatches = new Set<string>();
     const assets = createStaffPdfAssetCache();
     let successes = 0;
+    const manualReady = new Set<string>();
     let manualSuccesses = 0;
     let failures = 0;
     let disconnected = false;
@@ -867,7 +882,7 @@ export default function StaffPdfWorkspace({
         row.id === item.id ? { ...row, status: "ready", reference } : row,
       ));
       successes++;
-      if (isManualQueueItem(item)) { manualSuccesses++; window.dispatchEvent(new Event("gb:manual-orders-updated")); }
+      if (isManualQueueItem(item)) { manualReady.add(item.job.barcode); window.dispatchEvent(new Event("gb:manual-orders-updated")); }
       if (item.csvRow) lockedCsvRows.current.add(csvRowKey(item.csvRow));
       if (item.csvRow?.sharedWorksheet) window.dispatchEvent(new Event("gb:manual-orders-updated"));
       updateProgress();
@@ -1075,6 +1090,12 @@ export default function StaffPdfWorkspace({
           await loadStaffPdfArchive(batches, batchId, { active: canStart })
             .catch(() => undefined); // The download can resume archive preparation.
         }
+        // Individual PDFs are not a completion receipt. Count only orders confirmed by the server after consolidation.
+        if (manualReady.size && api.manualOrders) {
+          const result = await api.manualOrders.lookup([...manualReady]).catch(() => undefined);
+          if (result) manualSuccesses = [...manualReady].filter(code => result[code]?.done).length;
+        }
+        window.dispatchEvent(new Event("gb:manual-orders-updated"));
       }
       if (alive.current) {
         setBatchRevision((old) => old + 1);
@@ -1386,9 +1407,9 @@ export default function StaffPdfWorkspace({
       )}
       {progress && <StaffPdfQueueProgress value={progress} />}
       {manualPreview && <EditorModal wide title="Arte do pedido manual" closeLabel="Fechar arte do pedido" doneLabel="Voltar à fila" footerText={manualPreview.job.outputName} onClose={() => setManualPreview(undefined)}><StaffPdfPreview original={manualPreview.manual.pdf} pageCount={manualPreview.manual.manifest.pages.length} lines={[]} fonts={fonts} fitMargin={0} /></EditorModal>}
-      {manualCompleted > 0 && <EditorModal title="Pedido Feito" closeLabel="Fechar confirmação do pedido" doneLabel="Voltar à fila" footerText="Os pedidos concluídos ficam em Pedidos manuais → Feitos." onClose={() => setManualCompleted(0)}><p>{manualCompleted} pedido(s) manual(is) incluído(s) no lote de fabricação.</p></EditorModal>}
+      {manualCompleted > 0 && <EditorModal title="Pedido Feito" closeLabel="Fechar confirmação do pedido" doneLabel="Voltar à fila" footerText="Os pedidos concluídos ficam em Pedidos manuais → Feitos." onClose={() => setManualCompleted(0)}><p>{manualCompleted} pedido(s) manual(is) com lote de fabricação concluído.</p></EditorModal>}
       {manualOpened && canGenerate && <div hidden={!visible || tab !== "manual"}>
-        <React.Suspense fallback={<p role="status">Abrindo pedidos manuais…</p>}>{manualEditing ? <div className="space-y-4"><button className="rounded-lg border border-gray-700 px-3 py-2" onClick={() => setManualEditingId(undefined)}>Voltar aos pedidos manuais</button><FreePdfEditor key={manualEditing.requestId} owner={storageOwner} fonts={fonts} api={api} draftKey={"queue-edit:" + manualEditing.requestId} initialProject={manualEditing.manual.project} manualLabel={manualEditing.manual.manifest.manualLabel} onQueue={manual => enqueueManual(manual, manualEditing.job.marketplace)} /></div> : <WorkshopManualOrders active={visible && tab === "manual" && !manualEditing} api={api} fonts={fonts} owner={storageOwner} onQueue={enqueueManual} queuedBarcodes={queue.filter(isManualQueueItem).filter(item => item.status !== "ready").map(item => item.job.barcode)} />}</React.Suspense>
+        <React.Suspense fallback={<p role="status">Abrindo pedidos manuais…</p>}>{manualEditing ? <div className="space-y-4"><button className="rounded-lg border border-gray-700 px-3 py-2" onClick={() => setManualEditingId(undefined)}>Voltar aos pedidos manuais</button><FreePdfEditor key={manualEditing.requestId} owner={storageOwner} fonts={fonts} api={api} draftKey={"queue-edit:" + manualEditing.requestId} initialProject={manualEditing.manual.project} manualLabel={manualEditing.manual.manifest.manualLabel} onQueue={manual => enqueueManual(manual, manualEditing.job.marketplace)} /></div> : <WorkshopManualOrders active={visible && tab === "manual" && !manualEditing} api={api} fonts={fonts} owner={storageOwner} onQueue={enqueueManual} queuedBarcodes={queue.map(item => labelBarcode(item.job.barcode ?? "")).filter(Boolean)} />}</React.Suspense>
       </div>}
       {freeOpened && canGenerate && (
         <div hidden={!visible || tab !== "free"}><React.Suspense fallback={<p role="status">Abrindo editor livre…</p>}>
@@ -1439,6 +1460,7 @@ export default function StaffPdfWorkspace({
             onAdd={importOrders}
             onReviewQueue={() => { setTab("edit"); setMobileSection("queue"); }}
             onReviseRow={reviseCsvRow}
+            onDeleteRows={deleteCsvRows}
             onMarketplace={updateQueuedMarketplace}
             reviewRequest={csvReview}
             storageOwner={storageOwner}

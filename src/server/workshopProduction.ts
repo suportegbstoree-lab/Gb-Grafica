@@ -1,3 +1,4 @@
+import { MANUAL_ORDERS } from '../lib/workshopManualOrders.js';
 import { touchManualDesigns } from './workshopManualSignals.js';
 import { readManualDesignMetrics } from './workshopManualMetrics.js';
 import express from 'express';
@@ -61,10 +62,15 @@ export async function importProductionOrders(db: Firestore, input: unknown, now 
         ...(input.marketplace ? { marketplace: input.marketplace } : {}),
       };
       if (order.required.length > 4000) throw new OperationsError('Este pedido excede o limite de itens de produção.');
+      const lot = shared[index].data();
+      if (order.required.length === 1 && lot?.barcode === input.barcode && Number.isFinite(lot.lotUnboundAt) &&
+        !Number.isFinite(order.completed[order.required[0]]))
+        order.completed = { ...order.completed, [order.required[0]]: lot.lotUnboundAt };
+
       if (labels[input.barcode].length) { order.labels = labels[input.barcode]; order.cancelled = false; }
       if (old?.imported && old.reference === order.reference && old.dueDay === order.dueDay &&
         old.marketplace === order.marketplace && old.cancelled === order.cancelled &&
-        JSON.stringify(old.required) === JSON.stringify(order.required) && JSON.stringify(old.labels) === JSON.stringify(order.labels) &&
+        JSON.stringify(old.required) === JSON.stringify(order.required) && JSON.stringify(old.completed) === JSON.stringify(order.completed) && JSON.stringify(old.labels) === JSON.stringify(order.labels) &&
         JSON.stringify(old.unitTitles ?? {}) === JSON.stringify(unitTitles)) return;
       changed = true;
       tx.set(refs[index], finishOrder(order, now));
@@ -79,6 +85,16 @@ export function newProductionEvent(batchId: string, fingerprint: string, binding
   return { batchId, fingerprint, units: [...new Map(bindings.map(unit => [unit.orderId + unit.unitId, unit])).values()],
     state: 'pending', cursor: 0, createdAt: now };
 }
+/** Receipts for exact tracking codes, independent of the editor/worksheet that generated the PDF. */
+export type LotLabel = { barcode: string; documentId?: string; unbound?: boolean };
+export function newLotLabelEvent(batchId: string, labels: LotLabel[], actorId: string, now: number) {
+  const grouped = new Map<string, LotLabel>();
+  for (const label of labels) {
+    const old = grouped.get(label.barcode);
+    grouped.set(label.barcode, { ...old, ...label, ...(old?.unbound || label.unbound ? { unbound: true } : {}) });
+  }
+  return { kind: 'lot-labels', batchId, labels: [...grouped.values()], actorId, state: 'pending', cursor: 0, createdAt: now };
+}
 export function newProductionExclusionEvent(pages: { barcode: string; key: string }[], now: number) {
   return { kind: 'exclusion', pages, state: 'pending', cursor: 0, createdAt: now };
 }
@@ -89,6 +105,35 @@ export async function applyProductionEvent(db: Firestore, id: string, now = Date
     const more = await db.runTransaction(async tx => {
       const event = (await tx.get(ref)).data();
       if (!event || event.state !== 'pending') return false;
+      if (event.kind === 'lot-labels') {
+        const selected = (event.labels as LotLabel[]).slice(event.cursor, event.cursor + 100);
+        const refs = selected.map(label => db.collection(MANUAL_ORDERS).doc(productionOrderId(label.barcode)));
+        const [saved, orders] = await Promise.all([
+          Promise.all(refs.map(item => tx.get(item))),
+          Promise.all(selected.map(label => label.unbound ? tx.get(db.collection(PRODUCTION_ORDERS).doc(productionOrderId(label.barcode))) : Promise.resolve(undefined))),
+        ]);
+        selected.forEach((label, index) => {
+          const old = saved[index].data();
+          const at = Math.min(old?.lotCompletedAt ?? Infinity, event.createdAt);
+          const manual = label.documentId && (!Number.isFinite(old?.completedAt) || !Number.isFinite(old?.lotCompletedAt));
+          tx.set(refs[index], {
+            barcode: label.barcode, lotCompletedAt: at,
+            ...(label.unbound ? { lotUnboundAt: Math.min(old?.lotUnboundAt ?? Infinity, event.createdAt) } : {}),
+            ...(!Number.isFinite(old?.lotCompletedAt) ? { batchId: event.batchId } : {}),
+            ...(manual ? { completedAt: event.createdAt, completedBy: event.actorId, batchId: event.batchId, documentId: label.documentId, pendingManualBatchId: null, ...(old?.worksheet ? { worksheetPending: false } : {}) } : {}),
+          }, { merge: true });
+          // A PDF outside the worksheet can identify an individual unit only when the order has exactly one.
+          const order = orders[index]?.data() as Omit<ProductionOrder, 'id'> | undefined;
+          if (order?.barcode === label.barcode && order.required?.length === 1 && !order.productionComplete) {
+            const unit = order.required[0];
+            tx.set(db.collection(PRODUCTION_ORDERS).doc(productionOrderId(label.barcode)), finishOrder({ ...order, completed: { ...order.completed, [unit]: event.createdAt } }, now));
+          }
+        });
+        if (selected.length) touchManualDesigns(db, tx);
+        const cursor = event.cursor + selected.length, pending = cursor < event.labels.length;
+        tx.update(ref, { cursor, state: pending ? 'pending' : 'done', ...(pending ? {} : { appliedAt: now, labels: [] }) });
+        return pending;
+      }
       if (event.kind === 'exclusion') {
         const selected = event.pages.slice(event.cursor, event.cursor + 100);
         const apply = await prepareProductionExclusions(tx, db, selected, now);
@@ -109,6 +154,7 @@ export async function applyProductionEvent(db: Firestore, id: string, now = Date
         if (Object.keys(order.completed).length > 4000) throw new OperationsError('Pedido com muitos registros de produção.');
         tx.set(db.collection(PRODUCTION_ORDERS).doc(id), finishOrder(order, now));
       });
+      if (selection.length) touchManualDesigns(db, tx);
       const cursor = event.cursor + selection.length;
       const pending = cursor < event.units.length;
       tx.update(ref, { cursor, state: pending ? 'pending' : 'done', ...(pending ? {} : { appliedAt: now, units: [] }) });

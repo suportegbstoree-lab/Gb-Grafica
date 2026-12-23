@@ -95,6 +95,7 @@ export default function StaffPdfBatches({
       });
       if (!alive.current) return;
       if (!delivery) throw new Error("O lote ainda não tem PDFs concluídos.");
+      window.dispatchEvent(new Event("gb:manual-orders-updated"));
       downloadFile(delivery);
     });
   }

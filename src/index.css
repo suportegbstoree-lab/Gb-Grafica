@@ -854,6 +854,7 @@ label:has(input[type="checkbox"]:enabled) { cursor: pointer; }
   .staff-import-review-table:not([data-many-columns]) { display: table; }
   .staff-import-review-table:not([data-many-columns]) colgroup { display: table-column-group; }
   .staff-import-review-line-col { width: 3.25rem; }
+  .staff-import-review-line-selectable { width: 4.75rem; }
   .staff-import-review-quantity-col { width: 8rem; }
   .staff-import-review-barcode-col { width: 10.5rem; }
   .staff-import-review-delivery-col { width: 7rem; }

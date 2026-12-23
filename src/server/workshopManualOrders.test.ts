@@ -2,19 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { createServer } from 'node:http';
+import { PRODUCTION_EVENTS } from '../lib/workshopProduction';
 import { memoryFirestore } from '../../test/helpers/memoryFirestore';
 import { manualOrderStatus, manualOrderRef, recordManualWorksheet, prepareManualCompletion, checkManualOrder, workshopManualOrdersRouter } from './workshopManualOrders';
-import { importProductionOrders } from './workshopProduction';
+import { importProductionOrders, newLotLabelEvent, newProductionEvent, applyProductionEvent, productionBinding } from './workshopProduction';
 
 const code = '000123456789', source = '11111111-1111-4111-8111-111111111111', actor = { uid: 'staff', admin: false, permissions: ['documents.generate'] as any }, now = 1800000000000;
 test('correspondência usa o rastreio completo; planilha antiga é reconhecida e a ausência de base não transforma a etiqueta em manual', async () => {
   const { db } = memoryFirestore();
-  assert.deepEqual(await manualOrderStatus(db, code), { inWorksheet: false, done: false, dueDay: null });
+  assert.deepEqual(await manualOrderStatus(db, code), { inWorksheet: false, done: false, review: false, dueDay: null });
   await importProductionOrders(db, [{ barcode: code, reference: 'Pedido', dueDay: '2026-12-03', units: ['item'] }], now);
   assert.equal((await manualOrderStatus(db, code)).inWorksheet, true);
   await assert.rejects(() => checkManualOrder(db, code), /pedido da planilha/);
   await recordManualWorksheet(db, source, [{ barcode: code, matched: false, dueDay: null }], actor, now);
-  assert.deepEqual(await manualOrderStatus(db, code), { inWorksheet: true, done: false, dueDay: null });
+  assert.deepEqual(await manualOrderStatus(db, code), { inWorksheet: true, done: false, review: true, dueDay: null });
   await assert.rejects(() => checkManualOrder(db, code), /pedido da planilha/);
   assert.equal((await manualOrderStatus(db, code.slice(1))).inWorksheet, false, 'Zeros fazem parte da identidade');
 });
@@ -72,7 +73,7 @@ test('classificação antiga sem base é corrigida na leitura, sem reimportar ne
   const legacy = { barcode: code, worksheetSource: source, worksheetMatch: false, dueDay: '2026-12-03', marketplace: 'shopee' };
   docs.set(path, legacy);
   const before = JSON.stringify([...docs]);
-  assert.deepEqual(await manualOrderStatus(db, code), { inWorksheet: true, done: false, dueDay: '2026-12-03', marketplace: 'shopee' });
+  assert.deepEqual(await manualOrderStatus(db, code), { inWorksheet: true, done: false, review: true, dueDay: '2026-12-03', marketplace: 'shopee' });
   await assert.rejects(() => checkManualOrder(db, code), /pedido da planilha/);
   assert.equal(JSON.stringify([...docs]), before, 'A leitura retroativa não altera documentos');
   await recordManualWorksheet(db, source, [{ barcode: code, matched: false, dueDay: '2026-12-03', marketplace: 'shopee' }], actor, now);
@@ -83,4 +84,57 @@ test('classificação antiga sem base é corrigida na leitura, sem reimportar ne
   docs.set(path, { ...legacy, completedAt: now, batchId: 'batch', documentId: 'document' });
   const completed = await manualOrderStatus(db, code);
   assert.equal(completed.done, true); assert.equal(completed.completedAt, now); assert.equal(completed.documentId, 'document');
+});
+
+test('etiquetas de qualquer origem ficam em revisão até o recibo do lote; pedidos com várias unidades exigem todas', async () => {
+  const { db, docs } = memoryFirestore();
+  const automatic = 'BR001', manual = 'BR002', direct = 'BR003';
+  await importProductionOrders(db, [{ barcode: automatic, reference: 'Pedido', dueDay: null, units: ['um', 'dois'] }], now);
+  for (const barcode of [direct, manual]) docs.set(manualOrderRef(db, barcode).path, {
+    barcode, reviewBatchId: 'lote', ...(barcode === manual ? { pendingManualBatchId: 'lote' } : {}),
+  });
+  for (const barcode of [automatic, manual, direct]) {
+    const status = await manualOrderStatus(db, barcode);
+    assert.equal(status.done, false); assert.equal(status.review, true);
+  }
+  const receipt = async (id: string, event: object) => {
+    await db.collection(PRODUCTION_EVENTS).doc(id).set(event);
+    await applyProductionEvent(db, id, now + 10);
+  };
+  await receipt('labels', newLotLabelEvent('lote', [{ barcode: automatic }, { barcode: direct, unbound: true }, { barcode: manual, documentId: 'documento', unbound: true }], 'staff', now));
+  assert.equal((await manualOrderStatus(db, direct)).done, true);
+  assert.equal((await manualOrderStatus(db, manual)).done, true);
+  assert.equal((await manualOrderStatus(db, automatic)).done, false, 'O rastreio sozinho não confirma todas as unidades');
+  await receipt('unit1', newProductionEvent('lote', 'fp1', [productionBinding({ barcode: automatic, unitKey: 'um' }, automatic)!], now));
+  assert.equal((await manualOrderStatus(db, automatic)).done, false);
+  await receipt('unit2', newProductionEvent('lote2', 'fp2', [productionBinding({ barcode: automatic, unitKey: 'dois' }, automatic)!], now + 100));
+  assert.equal((await manualOrderStatus(db, automatic)).done, true);
+  assert.equal((await manualOrderStatus(db, automatic)).completedAt, now + 100);
+  assert.equal((await manualOrderStatus(db, automatic.slice(1))).done, false);
+  assert.equal(docs.get(manualOrderRef(db, direct).path)!.completedAt, undefined, 'Não infla as métricas de design manual');
+  assert.equal(docs.get(manualOrderRef(db, manual).path)!.completedAt, now);
+  await importProductionOrders(db, [{ barcode: direct, reference: 'Pedido', dueDay: null, units: ['unico'] }], now + 200);
+  assert.equal((await manualOrderStatus(db, direct)).done, true, 'Uma unidade inequivocamente vinculada depois mantém a conclusão');
+  const single = 'BR004';
+  await importProductionOrders(db, [{ barcode: single, reference: 'Pedido', dueDay: null, units: ['unico'] }], now);
+  await receipt('single', newLotLabelEvent('lote', [{ barcode: single, unbound: true }], 'staff', now + 100));
+  assert.equal((await manualOrderStatus(db, single)).done, true, 'Editor simples sem vínculo de unidade também conclui um pedido de unidade única');
+});
+
+test('registro antigo de manual com lote retido e sem consolidado não aparece como feito', async () => {
+  const { db, docs } = memoryFirestore();
+  docs.set(manualOrderRef(db, code).path, { barcode: code, completedAt: now, batchId: 'lote' });
+  docs.set('_staffPdfBatches/lote', { fileCount: 1 });
+  assert.equal((await manualOrderStatus(db, code)).done, false);
+  assert.equal((await manualOrderStatus(db, code)).review, true);
+  docs.set('_staffPdfBatches/lote', { fileCount: 1, archive: { fileCount: 1, fingerprint: 'a'.repeat(64) } });
+  assert.equal((await manualOrderStatus(db, code)).done, true);
+});
+
+test('lote manual expirado sem consolidado não vira feito nem bloqueia outra tentativa', async () => {
+  const { db, docs } = memoryFirestore(), expired = Date.now() - 1000;
+  docs.set(manualOrderRef(db, code).path, { barcode: code, reviewBatchId: 'lote', pendingManualBatchId: 'lote', reviewBatchExpiresAt: expired, pendingManualExpiresAt: expired });
+  const status = await manualOrderStatus(db, code);
+  assert.equal(status.done, false); assert.equal(status.inBatch, undefined);
+  await checkManualOrder(db, code);
 });

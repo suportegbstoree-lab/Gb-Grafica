@@ -5,7 +5,7 @@ import { productionDay, PRODUCTION_EVENTS, PRODUCTION_ORDERS } from '../lib/work
 import { MANUAL_DESIGN_SIGNAL, type ManualDesignMetrics } from '../lib/workshopManualMetrics.js';
 import { readWorksheetLibrary } from './workshopWorksheetLibrary.js';
 import { worksheetResolver } from '../lib/workshopWorksheet.js';
-import { worksheetRouting, type StoredWorksheet } from './workshopWorksheet.js';
+import { worksheetRouting, pendingManualBatch, type StoredWorksheet } from './workshopWorksheet.js';
 import { MANUAL_ORDERS } from '../lib/workshopManualOrders.js';
 
 const activeCache = new WeakMap<Firestore, { revision: unknown; at: number; codes: string[]; withoutTracking: number }>();
@@ -48,7 +48,7 @@ export async function readManualDesignMetrics(db: Firestore, input: unknown): Pr
   for (let start = 0; start < active.codes.length; start += 30) {
     const codes = active.codes.slice(start, start + 30);
     const [manuals, orders] = await Promise.all([
-      db.collection(MANUAL_ORDERS).where('barcode', 'in', codes).select('barcode', 'worksheetMatch', 'completedAt', 'dueDay', 'worksheet', 'worksheetReady').get(),
+      db.collection(MANUAL_ORDERS).where('barcode', 'in', codes).select('barcode', 'worksheetMatch', 'completedAt', 'lotCompletedAt', 'pendingManualBatchId', 'pendingManualExpiresAt', 'dueDay', 'worksheet', 'worksheetReady').get(),
       db.collection(PRODUCTION_ORDERS).where('barcode', 'in', codes).select('barcode', 'imported', 'dueDay', 'cancelled', 'shippedDay', 'required', 'completed', 'productionComplete').get(),
     ]);
     const manualByCode = new Map(manuals.docs.map(doc => [doc.data().barcode, doc.data()])), orderByCode = new Map(orders.docs.map(doc => [doc.data().barcode, doc.data()]));
@@ -56,7 +56,7 @@ export async function readManualDesignMetrics(db: Firestore, input: unknown): Pr
       const manual = manualByCode.get(code), order = orderByCode.get(code);
       if (manual?.worksheet && !library) { library = await readWorksheetLibrary(db); resolve = worksheetResolver(library); }
       const automatic = manual?.worksheet && resolve ? worksheetRouting(manual as StoredWorksheet, order, resolve, library!.truncated).route !== 'manual' : typeof manual?.worksheetMatch === 'boolean' || order?.imported === true;
-      if (automatic || Number.isFinite(manual?.completedAt) || order?.cancelled || order?.shippedDay) continue;
+      if ((automatic && !pendingManualBatch(manual as StoredWorksheet | undefined)) || Number.isFinite(manual?.completedAt) || order?.productionComplete || (Number.isFinite(manual?.lotCompletedAt) && !(order?.required?.length)) || order?.cancelled || order?.shippedDay) continue;
       result.pending++;
       const due = manual && 'dueDay' in manual ? manual.dueDay : order?.dueDay;
       if (validDay(due) && String(due) < day) result.overdue++;

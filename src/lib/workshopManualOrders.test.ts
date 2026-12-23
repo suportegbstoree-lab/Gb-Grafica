@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { manualLabelEntries, manualCategories, filteredManualCategories, filterManualLabels, type ManualCategorySort } from './workshopManualOrders';
+import { manualOrderStage, manualLabelEntries, manualCategories, filteredManualCategories, filterManualLabels, type ManualCategorySort } from './workshopManualOrders';
 
 test('categorias contam etiquetas uma vez por categoria, omitem excluídas e mantêm ordem numérica e alfabética', () => {
   const header = { id: 'a'.repeat(64), revision: 'b'.repeat(32), state: 'ready', importedAt: 1 } as any;
@@ -42,18 +42,20 @@ test('categorias mostram só pendentes por padrão; feitos e prazos atualizam li
     '00000': { inWorksheet: false, done: false, dueDay: '2026-12-23' },
     '00001': { inWorksheet: false, done: true, dueDay: '2026-12-24' },
     '00002': { inWorksheet: false, done: false, dueDay: null },
-    '00003': { inWorksheet: true, done: false, dueDay: '2026-12-23' }, // automatic
+    '00003': { inWorksheet: true, done: false, dueDay: '2026-12-23' }, // revisão da planilha
     '00004': { inWorksheet: false, done: false, dueDay: '2026-12-24' },
     // 00005 still awaiting classification; not visible
   };
   const groups = (filter: Parameters<typeof filteredManualCategories>[3], range: Parameters<typeof filteredManualCategories>[4] = null) =>
     Object.fromEntries(filteredManualCategories(directory, entries, statuses, filter, range).map(group => [group.name, group.entries.map(entry => entry.label.number)]));
   for (const filter of ['name-asc', 'name-desc', 'count-asc', 'count-desc', 'todo'] as const)
-    assert.deepEqual(groups(filter), { Agendas: [1], Cadernos: [3], 'Sem categoria': [5] });
+    assert.deepEqual(groups(filter), { Agendas: [1], Cadernos: [3, 4], 'Sem categoria': [5] });
+  assert.equal(manualOrderStage(entries.find(entry => entry.label.number === 4)!, statuses), 'review');
+  assert.equal(manualOrderStage(entries.find(entry => entry.label.number === 1)!, statuses, new Set(['00000'])), 'review');
   assert.deepEqual(groups('done'), { Agendas: [2], Cadernos: [] });
   const range = { start: '2026-12-24', end: '2026-12-24' };
   assert.deepEqual(groups('todo', range), { Agendas: [], Cadernos: [], 'Sem categoria': [5] });
   assert.deepEqual(groups('done', range), { Agendas: [2], Cadernos: [] });
   statuses['00000'].done = true;
-  assert.deepEqual(groups('name-asc'), { Agendas: [], Cadernos: [3], 'Sem categoria': [5] });
+  assert.deepEqual(groups('name-asc'), { Agendas: [], Cadernos: [3, 4], 'Sem categoria': [5] });
 });

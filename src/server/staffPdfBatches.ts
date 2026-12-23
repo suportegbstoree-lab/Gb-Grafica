@@ -1,3 +1,5 @@
+import { manualOrderRef } from './workshopManualOrders.js';
+import { labelBarcode } from '../lib/staffLabelTracking.js';
 import { addManualBatchItem } from './workshopManualBatch.js';
 import express from "express";
 import { createHash } from "node:crypto";
@@ -45,7 +47,7 @@ import type { StaffDocumentDeps } from "./staffDocuments.js";
 import type { WorkActor } from "./workRouter.js";
 import { PRODUCTION_EVENTS } from '../lib/workshopProduction.js';
 import { prepareWorksheetBatch } from './workshopWorksheet.js';
-import { productionBinding, productionEventId, newProductionEvent, applyProductionEvent, type ProductionBinding } from './workshopProduction.js';
+import { productionBinding, productionEventId, newProductionEvent, newLotLabelEvent, applyProductionEvent, type ProductionBinding } from './workshopProduction.js';
 
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
@@ -532,6 +534,8 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
         const position = (parent.itemCount ?? parent.itemIds?.length ?? 0) + 1;
         const data = { ...value, position, ...(worksheet.version !== undefined ? { worksheetVersion: worksheet.version } : {}) };
         tx.create(itemRef, data);
+        const code = labelBarcode(job.barcode ?? '');
+        if (code) tx.set(manualOrderRef(services().db, code), { barcode: code, reviewBatchId: batchId, reviewBatchExpiresAt: Date.parse(parent.expiresAt) }, { merge: true });
         tx.set(batchRef, { itemCount: position }, { merge: true });
         return { id, data, created: true };
       });
@@ -690,19 +694,21 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
       const candidates = format === "pdf" ? [data.archive, data.consolidatedArchive] : [data.archive];
       const cached = candidates.find((entry) =>
         entry?.version === STAFF_PDF_ARCHIVE_VERSION &&
-        entry.fileCount === count &&
+        entry.fileCount === count && entry.labelStatusVersion === 1 &&
         /^[a-f0-9]{64}$/.test(entry.fingerprint),
       );
       if (cached) {
         // A previous response may have completed the PDF while its production receipt was pending.
         if (cached.productionEventId)
           await applyProductionEvent(db, cached.productionEventId, now()).catch(() => undefined);
+        if (cached.labelEventId)
+          await applyProductionEvent(db, cached.labelEventId, now()).catch(() => console.warn('[produção] Registro de etiquetas pendente.'));
         await sendArchive(staffPdfBatchArchivePath(batchId, cached.fingerprint, format));
         return;
       }
       const rows = await db.collection("_staffPdfBatchItems")
         .where("batchId", "==", batchId)
-        .select("ownerId", "status", "pdf", "job.outputName", "position", "completedAt", "production", "productionUnits")
+        .select("ownerId", "status", "pdf", "job.outputName", "job.barcode", "manualLabel", "documentId", "position", "completedAt", "production", "productionUnits")
         .get();
       const ready = rows.docs.filter((row) => row.data().status === "ready" && row.data().ownerId === data.ownerId);
       const legacy = ready.filter((row) => !row.get("pdf")).map((row) => row.id);
@@ -739,22 +745,32 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
       // New completions invalidate the archive. Retain the current snapshot for its caller.
       const bindings = ready.flatMap(row => row.get('production') ? [row.get('production') as ProductionBinding] : (row.get('productionUnits') as ProductionBinding[] | undefined) ?? []);
       const eventRef = db.collection(PRODUCTION_EVENTS).doc(productionEventId(batchId, result.fingerprint));
+      const labels = ready.flatMap(row => {
+        const barcode = labelBarcode(row.data().job?.barcode ?? '');
+        const documentId = row.get('manualLabel')?.barcode === barcode ? row.get('documentId') : undefined;
+        return barcode ? [{ barcode, ...(documentId ? { documentId } : {}), ...(!row.get('production') && !row.get('productionUnits')?.length ? { unbound: true } : {}) }] : [];
+      });
+      const labelRef = db.collection(PRODUCTION_EVENTS).doc(productionEventId(batchId, result.fingerprint + ':lot-labels-v1'));
       await db.runTransaction(async (tx) => {
-        const [parent, receipt] = await Promise.all([tx.get(ref), bindings.length ? tx.get(eventRef) : Promise.resolve(undefined)]);
+        const [parent, receipt, labelReceipt] = await Promise.all([tx.get(ref), bindings.length ? tx.get(eventRef) : Promise.resolve(undefined), labels.length ? tx.get(labelRef) : Promise.resolve(undefined)]);
         const current = parent.data();
         if (current && (current.fileCount ?? 0) === count)
           tx.set(ref, {
-            [cacheField]: { version: STAFF_PDF_ARCHIVE_VERSION, fileCount: count, fingerprint: result.fingerprint,
+            [cacheField]: { version: STAFF_PDF_ARCHIVE_VERSION, fileCount: count, fingerprint: result.fingerprint, labelStatusVersion: 1,
+              ...(labels.length ? { labelEventId: labelRef.id } : {}),
               ...(bindings.length ? { productionEventId: eventRef.id } : {}),
             },
           }, { merge: true });
         if (bindings.length && !receipt?.exists)
           tx.create(eventRef, newProductionEvent(batchId, result.fingerprint, bindings, now()));
+        if (labels.length && !labelReceipt?.exists)
+          tx.create(labelRef, newLotLabelEvent(batchId, labels, actor(res).uid, now()));
       });
       if (bindings.length)
         await applyProductionEvent(db, eventRef.id, now()).catch(() => {
           console.warn('[produção] Consolidado pronto. Registro pendente para recuperação pelo painel.');
         });
+      if (labels.length) await applyProductionEvent(db, labelRef.id, now()).catch(() => console.warn('[produção] Registro de etiquetas pendente.'));
       await sendArchive(result.file.name);
     }),
   );

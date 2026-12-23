@@ -13,6 +13,7 @@ export default function StaffPdfImportTable({
   nameColumn,
   quantityColumn,
   onRevise,
+  onDeleteRows,
   onDownload,
   onClose,
   onObserve,
@@ -33,6 +34,7 @@ export default function StaffPdfImportTable({
     cells: string[] | null,
     pastedColumn?: number,
   ) => Promise<void>;
+  onDeleteRows?: (indices: number[]) => Promise<void>;
   onDownload: () => void;
   onClose: () => void;
   onObserve?: (index: number, note: string) => Promise<void>;
@@ -48,6 +50,8 @@ export default function StaffPdfImportTable({
   }>(initiallyEditing && rows[0] ? { index: rows[0].index, cells: [...rows[0].cells] } : undefined);
   const [observing, setObserving] = React.useState<{ index: number; note: string }>();
   const [removing, setRemoving] = React.useState<number>();
+  const [selection, setSelection] = React.useState<Set<number>>(() => new Set());
+  const [confirmBulk, setConfirmBulk] = React.useState(false);
   const [notice, setNotice] = React.useState("");
   const [applying, setApplying] = React.useState(false);
   const applyingRef = React.useRef(false);
@@ -65,6 +69,33 @@ export default function StaffPdfImportTable({
   ).length;
   const pages = Math.max(1, Math.ceil(rows.length / 50));
   const currentPage = Math.min(page, pages - 1);
+  const selectable = rows.filter(row => !row.marketplaceLocked);
+  const selected = selectable.filter(row => selection.has(row.index)).map(row => row.index);
+  const pageRows = rows.slice(currentPage * 50, (currentPage + 1) * 50).filter(row => !row.marketplaceLocked);
+  const pageSelected = pageRows.length > 0 && pageRows.every(row => selection.has(row.index));
+  const selectionDisabled = applying || !!editing || !!observing || removing !== undefined || confirmBulk;
+  function toggleRows(indices: number[], checked: boolean) {
+    setSelection(old => {
+      const next = new Set(old);
+      for (const index of indices) if (checked) next.add(index); else next.delete(index);
+      return next;
+    });
+  }
+  async function deleteSelected() {
+    if (!selected.length || !onDeleteRows || applyingRef.current) return;
+    applyingRef.current = true; setApplying(true); setNotice("");
+    try {
+      await onDeleteRows(selected);
+      setSelection(new Set()); setConfirmBulk(false);
+      setPage(Math.min(currentPage, Math.max(0, Math.ceil((rows.length - selected.length) / 50) - 1)));
+      setNotice(`${selected.length} linha(s) excluída(s).`);
+    } catch (error) {
+      setNotice((error as Error).message);
+      setConfirmBulk(false);
+    } finally {
+      applyingRef.current = false; setApplying(false);
+    }
+  }
   React.useEffect(() => { if (scrollArea.current) scrollArea.current.scrollTop = 0; }, [currentPage]);
   const columnPages = Math.max(1, Math.ceil(headers.length / 16));
   const columns = headers.slice(columnPage * 16, (columnPage + 1) * 16);
@@ -110,6 +141,7 @@ export default function StaffPdfImportTable({
       await onRevise(index, cells, pasteName ? nameColumn : undefined);
       setEditing(undefined);
       setRemoving(undefined);
+      if (!cells) toggleRows([index], false);
       if (!cells)
         setPage(
           Math.min(
@@ -159,7 +191,7 @@ export default function StaffPdfImportTable({
         <button
           type="button"
           className={button}
-          disabled={applying || !!editing || !!observing || removing !== undefined}
+          disabled={applying || !!editing || !!observing || removing !== undefined || confirmBulk}
           onClick={() => {
             try {
               onDownload();
@@ -181,13 +213,24 @@ export default function StaffPdfImportTable({
             " Os destaques identificam entregas com mais de um item."}
         </p>
       </div>
+      {onDeleteRows && <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 text-sm" role="group" aria-label="Excluir linhas selecionadas">
+        <label className="flex items-center gap-2"><input type="checkbox" aria-label="Selecionar linhas desta página" checked={pageSelected} disabled={selectionDisabled || !pageRows.length} onChange={event => toggleRows(pageRows.map(row => row.index), event.target.checked)} />Selecionar página</label>
+        <span aria-live="polite">{selected.length} selecionada(s)</span>
+        {confirmBulk ? <>
+          <button type="button" className={button + ' border-red-500 text-red-200'} disabled={applying || !selected.length} onClick={() => void deleteSelected()}>Confirmar exclusão de {selected.length} linha(s)</button>
+          <button type="button" className={button} disabled={applying} onClick={() => setConfirmBulk(false)}>Cancelar exclusão</button>
+        </> : <>
+          <button type="button" className={button + ' text-red-200'} disabled={selectionDisabled || !selected.length} onClick={() => setConfirmBulk(true)}>Excluir selecionadas</button>
+          {selected.length > 0 && <button type="button" className={button} disabled={selectionDisabled} onClick={() => setSelection(new Set())}>Limpar seleção</button>}
+        </>}
+      </div>}
       <p role="status" className={notice ? "shrink-0 break-words text-sm text-gray-300" : "sr-only"}>
         {notice}
       </p>
       <div ref={scrollArea} data-import-review-scroll className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain rounded-lg border border-gray-700">
         <table role="table" className="staff-import-review-table w-full text-left text-sm" data-many-columns={columns.length > 10 || undefined}>
           <colgroup>
-            <col className="staff-import-review-line-col" />
+            <col className={onDeleteRows ? "staff-import-review-line-col staff-import-review-line-selectable" : "staff-import-review-line-col"} />
             {columns.map((_, index) => (
               <col key={index} className={columnPage * 16 + index === quantityColumn ? "staff-import-review-quantity-col" : columnPage * 16 + index === barcodeColumn ? "staff-import-review-barcode-col" : undefined} />
             ))}
@@ -224,7 +267,10 @@ export default function StaffPdfImportTable({
                   >
                   <tr role="row" data-import-review-values>
                     <th role="rowheader" scope="row" data-review-label="Linha" className="font-normal">
-                      {index + 1}
+                      <span className="inline-flex items-center gap-2">
+                        {onDeleteRows && <input type="checkbox" aria-label={`Selecionar linha ${index + 1}`} checked={!marketplaceLocked && selection.has(index)} disabled={selectionDisabled || marketplaceLocked} onChange={event => toggleRows([index], event.target.checked)} />}
+                        {index + 1}
+                      </span>
                     </th>
                     {columns.map((header, column) => {
                       const position = columnPage * 16 + column;
@@ -259,7 +305,7 @@ export default function StaffPdfImportTable({
                                 disabled={
                                   applying ||
                                   !!editing || !!observing ||
-                                  removing !== undefined
+                                  removing !== undefined || confirmBulk
                                 }
                                 className="cursor-pointer text-amber-300 hover:underline disabled:opacity-40"
                                 onClick={() => void apply(index, cells, true)}
@@ -298,14 +344,14 @@ export default function StaffPdfImportTable({
                   </tr>
                   <tr role="row" data-import-review-actions>
                     <td role="cell" colSpan={columns.length + 2 + Number(showLabelMatches)}>
-                      <div role="group" aria-label={`Ações da linha ${index + 1}`} className="staff-import-review-actions flex flex-wrap items-center gap-2">
+                      <div role="group" aria-label={`Ações da linha ${index + 1}`} className="staff-import-review-actions flex flex-wrap items-center justify-center gap-2">
                       {observing?.index === index ? (
                         <div className="grid w-full min-w-0 gap-2">
                           <textarea autoFocus aria-label="Observação do pedido" maxLength={2000} rows={3}
                             className="w-full min-w-0 rounded-lg border border-gray-700 bg-black p-2"
                             value={observing.note} disabled={applying}
                             onChange={event => setObserving({ index, note: event.target.value })} />
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex flex-wrap items-center justify-center gap-2">
                             <button type="button" className={button} disabled={applying || !observing.note.trim()} onClick={() => void saveObservation()}>Salvar observação</button>
                             <button type="button" className={button} disabled={applying} onClick={() => setObserving(undefined)}>Cancelar</button>
                           </div>
@@ -354,7 +400,7 @@ export default function StaffPdfImportTable({
                             type="button"
                             className={button}
                             disabled={
-                              applying || !!editing || !!observing || removing !== undefined
+                              applying || !!editing || !!observing || removing !== undefined || confirmBulk
                             }
                             onClick={() => {
                               setNotice("");
@@ -367,7 +413,7 @@ export default function StaffPdfImportTable({
                             type="button"
                             className={button}
                             disabled={
-                              applying || !!editing || !!observing || removing !== undefined
+                              applying || !!editing || !!observing || removing !== undefined || confirmBulk
                             }
                             onClick={() => {
                               setNotice("");
@@ -378,11 +424,11 @@ export default function StaffPdfImportTable({
                           </button>
                           {onMarketplace && (
                             <StaffPdfMarketplaceSelect label={"Origem da linha " + (index + 1)}
-                              value={marketplace} disabled={applying || marketplaceLocked || !!editing || !!observing || removing !== undefined}
+                              value={marketplace} disabled={applying || marketplaceLocked || !!editing || !!observing || removing !== undefined || confirmBulk}
                               onChange={channel => void onMarketplace(index, channel)} />
                           )}
                           {onObserve && <button type="button" className={button}
-                            disabled={applying || !!editing || !!observing || removing !== undefined}
+                            disabled={applying || !!editing || !!observing || removing !== undefined || confirmBulk}
                             onClick={() => { setNotice(""); setObserving({ index, note: "" }); }}>Adicionar observação</button>}
                         </>
                       )}
@@ -416,7 +462,7 @@ export default function StaffPdfImportTable({
             applying ||
             currentPage + 1 >= pages ||
             !!editing || !!observing ||
-            removing !== undefined
+            removing !== undefined || confirmBulk
           }
           aria-label="Próximas linhas"
           onClick={() => setPage(currentPage + 1)}

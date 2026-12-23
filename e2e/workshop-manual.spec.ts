@@ -31,6 +31,7 @@ test('categorias recolhem, filtram, ordenam por quantidade e nome; etiquetas abr
   const names = () => categories.getByRole('button', { name: /etiqueta\(s\)$/ }).allTextContents();
   await expect(categories.getByRole('button', { name: /^Pedidos (não )?Feitos/i })).toHaveCount(0);
   await expect(categories.getByLabel('Filtrar categorias')).toHaveCount(0);
+  await expect(categories.getByLabel('Incluir arquivos encerrados')).toHaveCount(0);
   expect((await names()).map(name => name.split('etiqueta')[0])).toEqual(['2 Receitas1 ', 'Adesivos1 ', 'Cadernos com foto2 ']);
   await page.getByLabel('Ordenar categorias').selectOption('count-desc'); expect((await names())[0]).toContain('Cadernos com foto');
   await page.getByLabel('Ordenar categorias').selectOption('count-asc'); expect((await names()).at(-1)).toContain('Cadernos com foto');
@@ -135,6 +136,10 @@ test('etiqueta inicia molde de duas páginas com rastreio, guarda rascunho e env
   await page.getByRole('button', { name: 'Adicionar à fila principal', exact: true }).click(); await expect(page.getByRole('article')).toHaveCount(1);
   await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
   await expect(page.getByRole('button', { name: /^Cadernos com foto/ })).toContainText('2 etiqueta(s)');
+  await page.getByRole('button', { name: /^Cadernos com foto/ }).click();
+  const queued = page.getByRole('region', { name: 'Etiquetas de Cadernos com foto' }).getByRole('button', { name: /^Caderno 2 / });
+  await expect(queued).toContainText('Em revisão');
+  await expect(queued).toHaveCSS('border-top-color', 'oklch(0.828 0.189 84.429)');
   await edit(page, 'Caderno 10');
   await page.getByRole('button', { name: 'Adicionar à fila principal', exact: true }).click();
   await expect(page.getByRole('article')).toHaveCount(2);
