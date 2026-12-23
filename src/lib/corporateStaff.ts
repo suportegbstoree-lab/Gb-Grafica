@@ -16,3 +16,12 @@ export interface CorporateStaffInput { localPart: string; name: string; role: st
 // Avoid '+' aliases and ambiguous leading/trailing or repeated punctuation.
 export const validCorporateLocalPart = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= 64 && /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(value);
+
+export interface CorporateStaffDeletion {
+  uid: string;
+  email: string;
+  name: string;
+  stage: 'preparing' | 'scheduled' | 'deleting' | 'cancelled' | 'done';
+  deleteAt: string;
+  issue?: string;
+}

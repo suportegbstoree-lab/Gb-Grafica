@@ -28,6 +28,9 @@ function fixture() {
       async generatePasswordResetLink() { return 'https://example.invalid/action'; },
     },
     async createMailbox(localPart, password) { calls.mail++; assert.equal(localPart, input.localPart); assert.equal(password, input.mailboxPassword); },
+    async verifyMailbox(target) { assert.equal(target, email); },
+    async listMailboxes() { return []; },
+    async validateDomain() {},
     async checkRole(role) { if (!['designer','administrator','none'].includes(role)) throw new Error('role unavailable'); },
     async creatorStillAdmin() { return true; },
     async hasExistingAccess() { return false; },
@@ -108,4 +111,30 @@ test('cancel, manual update, revocation, disabled creator and unverified Auth ac
     assert.equal(calls.grants.length, 0);
     assert.equal(docs.get(recordPath)?.stage, scenario === 'unverified' ? 'awaiting-activation' : 'cancelled');
   }
+});
+
+test('positive create reply is not enough; getUser must confirm before Firebase creation', async () => {
+  const { deps, docs, calls } = fixture();
+  deps.verifyMailbox = async () => { throw new PurelymailError(true); };
+  await assert.rejects(provisionCorporateStaff(deps, 'creator', input), /consulta da caixa/);
+  assert.equal(docs.get(recordPath)?.stage, 'mailbox-ready');
+  assert.equal(calls.auth, 0);
+  deps.verifyMailbox = async () => {};
+  assert.equal((await finishCorporateStaff(deps, corporateInviteId(email))).stage, 'awaiting-activation');
+  assert.equal(calls.mail, 1); assert.equal(calls.auth, 1);
+});
+test('manual resubmission of an ambiguous attempt requires complete provider list proving absence', async () => {
+  const { deps, calls } = fixture();
+  const create = deps.createMailbox;
+  deps.createMailbox = async () => { throw new PurelymailError(true); };
+  await assert.rejects(provisionCorporateStaff(deps, 'creator', input));
+  deps.createMailbox = create;
+  deps.listMailboxes = async () => [email];
+  await assert.rejects(provisionCorporateStaff(deps, 'creator', input), /já existe no Purelymail/);
+  deps.listMailboxes = async () => Array.from({length: 1000}, (_, n) => n + '@another.example');
+  await assert.rejects(provisionCorporateStaff(deps, 'creator', input), /limite de 1000/);
+  assert.equal(calls.mail, 0);
+  deps.listMailboxes = async () => [];
+  assert.equal((await provisionCorporateStaff(deps, 'creator', input)).stage, 'awaiting-activation');
+  assert.equal(calls.mail, 1);
 });

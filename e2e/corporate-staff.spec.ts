@@ -4,6 +4,8 @@ test('administrator creates an independent corporate mailbox and sees pending ac
   await page.goto('/__e2e/admin?corporate-email');
   await page.getByRole('button', { name: 'Funcionários', exact: true }).click();
   await page.getByRole('button', { name: 'Criar e-mail corporativo', exact: true }).click();
+  await page.getByRole('button', { name: 'Testar conexão com Purelymail' }).click();
+  await expect(page.getByText('Purelymail conectado. 2 caixa(s) encontrada(s) em @gblgrafica.com.br.')).toBeVisible();
   await page.getByLabel('Nome completo', { exact: true }).fill('Funcionária Teste');
   await page.getByLabel('Nome do e-mail corporativo').fill('funcionaria');
   await page.getByLabel('Cargo do novo funcionário').selectOption('designer');
@@ -39,4 +41,20 @@ test('corporate creation form fits a phone viewport', async ({ page }) => {
   const box = await page.getByRole('button', { name: 'Criar e-mail e conta' }).boundingBox();
   expect(box!.x).toBeGreaterThanOrEqual(0);
   expect(box!.x + box!.width).toBeLessThanOrEqual(391);
+});
+
+test('corporate removal schedules a 30-day deletion and can be cancelled', async ({ page }) => {
+  await page.goto('/__e2e/admin?corporate-email');
+  await page.getByRole('button', { name: 'Funcionários', exact: true }).click();
+  await page.getByRole('button', { name: 'Excluir funcionário equipe@gblgrafica.com.br' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('após 30 dias');
+  await dialog.getByRole('button', { name: 'Excluir funcionário', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Exclusões programadas · 1' })).toBeVisible();
+  await expect(page.getByRole('article', { name: 'Funcionário equipe@gblgrafica.com.br' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cancelar exclusão', exact: true }).click();
+  await expect(dialog).toContainText('Nenhum cargo será restaurado automaticamente');
+  await dialog.getByRole('button', { name: 'Cancelar exclusão', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /Exclusões programadas/ })).toHaveCount(0);
+  await expect(page.getByText('Exclusão cancelada. Atribua um cargo pelo e-mail cadastrado.')).toBeVisible();
 });

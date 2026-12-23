@@ -1,4 +1,4 @@
-import type { CorporateStaffInvite } from '../lib/corporateStaff';
+import type { CorporateStaffInvite, CorporateStaffDeletion } from '../lib/corporateStaff';
 import AccountNameSetup from '../components/AccountNameSetup';
 import ManualOrdersFixture from './ManualOrdersFixture';
 import { fixtureNfeAdminApi } from './nfeFixture';
@@ -375,15 +375,29 @@ function AdminFixture({ permissionOverride }: { permissionOverride?: import('../
   const members = React.useRef<StaffMember[]>([{ uid: 'fixture-admin', email: 'admin@example.com', name: 'Administrador Teste', role: 'administrator', enabled: true, canChangeRole: false }]);
   const corporateFixture = new URLSearchParams(location.search).has('corporate-email');
   const corporateInvites = React.useRef<CorporateStaffInvite[]>([]);
+  const corporateDeletions = React.useRef<CorporateStaffDeletion[]>([]);
+  const corporateMember = React.useRef(false);
+  if (corporateFixture && !corporateMember.current) {
+    corporateMember.current = true;
+    members.current.push({ uid: 'corp-fixture', email: 'equipe@gblgrafica.com.br', name: 'Equipe Teste', role: 'designer', enabled: true, canChangeRole: true });
+  }
   const staffApi = React.useMemo<StaffAdministrationApi>(() => ({
-    async load() { return { roles: structuredClone([...rolePolicies.current.values()].filter(value => !value.deleted)), members: structuredClone(members.current), emailConfigured: false, truncated: false, ...(corporateFixture ? { corporate: { enabled: true, domain: 'gblgrafica.com.br', invitationConfigured: true, invites: structuredClone(corporateInvites.current) } } : {}) }; },
+    async load() { return { roles: structuredClone([...rolePolicies.current.values()].filter(value => !value.deleted)), members: structuredClone(members.current), emailConfigured: false, truncated: false, ...(corporateFixture ? { corporate: { enabled: true, domain: 'gblgrafica.com.br', invitationConfigured: true, invites: structuredClone(corporateInvites.current) }, corporateDeletions: structuredClone(corporateDeletions.current) } : {}) }; },
+    async checkCorporate() { return { domain: 'gblgrafica.com.br', mailboxCount: 2, truncated: false }; },
     async createCorporate(input) {
       const invite: CorporateStaffInvite = { id: crypto.randomUUID(), email: input.localPart + '@gblgrafica.com.br', name: input.name, role: input.role, stage: 'awaiting-activation', invitation: 'accepted', createdAt: new Date().toISOString() };
       corporateInvites.current = [...corporateInvites.current, invite]; return invite;
     },
     async retryCorporate(id) { return corporateInvites.current.find(item => item.id === id)!; },
     async cancelCorporate(id) { corporateInvites.current = corporateInvites.current.filter(item => item.id !== id); },
-    async deleteMember(uid) { members.current = members.current.filter(member => member.uid !== uid); },
+    async deleteMember(uid) {
+      const target = members.current.find(member => member.uid === uid);
+      if (corporateFixture && target?.email.endsWith('@gblgrafica.com.br')) {
+        corporateDeletions.current.push({ uid, email: target.email, name: target.name || target.email, stage: 'scheduled', deleteAt: new Date(Date.now() + 30 * 86_400_000).toISOString() });
+      }
+      members.current = members.current.filter(member => member.uid !== uid);
+    },
+    async cancelMemberDeletion(uid) { corporateDeletions.current = corporateDeletions.current.filter(item => item.uid !== uid); },
     async deleteRole(id, expectedRevision) {
       const value = rolePolicies.current.get(id); if (!value || value.revision !== expectedRevision) throw new Error('Este cargo mudou. Atualize a lista antes de excluir.');
       rolePolicies.current.set(id, { ...value, enabled: false, deleted: true, permissions: [] });

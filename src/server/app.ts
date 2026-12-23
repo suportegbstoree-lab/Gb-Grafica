@@ -1,4 +1,6 @@
+import { scheduleCorporateStaffDeletion, cancelCorporateStaffDeletion, listCorporateStaffDeletions, pendingCorporateStaffDeletion, processDueCorporateStaffDeletions, isCorporateStaffEmail, type CorporateDeletionDeps } from './corporateStaffDeletion.js';
 import { corporateMailboxCreator, corporateStaffOverview, corporateStaffActivationPending, provisionCorporateStaff, finishCorporateStaff, cancelCorporateStaffInvite, cancelCorporateStaffInviteForEmail, activateCorporateStaff, sendCorporateStaffInvitation, type CorporateStaffDeps } from './corporateStaff.js';
+import { PurelymailError } from './purelymail.js';
 import { CORPORATE_DOMAIN } from '../lib/corporateStaff.js';
 import { closeCustomerAccount, CLOSED_CUSTOMER_ACCOUNTS } from './customerAccountDeletion.js';
 import { OperationsError } from '../lib/operations.js';
@@ -134,7 +136,7 @@ import {
 	requestRequestId,
 	responseRequestId,
 } from './observability.js';
-import { FieldValue, type DocumentReference } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore, type DocumentReference } from 'firebase-admin/firestore';
 import { getAppCheck } from 'firebase-admin/app-check';
 import {
 	APP_CHECK_HEADER,
@@ -2226,7 +2228,7 @@ function corporateStaffDependencies(): CorporateStaffDeps {
   const { db, auth } = getAdminServices();
   const mail = corporateMailboxCreator(), staff = createStaffBackend(), admin = createAdminAccessBackend();
   return {
-    db, auth, domain: mail.domain, createMailbox: mail.createMailbox,
+    db, auth, domain: mail.domain, createMailbox: mail.createMailbox, verifyMailbox: mail.verifyMailbox, listMailboxes: mail.listMailboxes, validateDomain: mail.validateDomain,
     async checkRole(role) {
       if (role === 'none' || role === 'administrator') return;
       if (!isStaffRoleId(role)) throw new StaffAccessError(422, 'Cargo inválido.');
@@ -2262,6 +2264,39 @@ function corporateStaffDependencies(): CorporateStaffDeps {
   };
 }
 
+function corporateDeletionDependencies(): CorporateDeletionDeps {
+  const { app, db, auth } = getAdminServices();
+  const staff = createStaffBackend(), admin = createAdminAccessBackend(), mail = corporateMailboxCreator();
+  return {
+    db, auth, mirrors: db.databaseId === '(default)' ? [] : [getFirestore(app)],
+    protectedAdmin: uid => staff.isProtectedAdmin(uid),
+    async isStaff(uid) {
+      return (await Promise.all(staff.stores.map(store => store.readAccess(uid)))).some(record => record && !record.removed) || await staff.isAdmin(uid);
+    },
+    async hasAccess(uid) {
+      const [staffRecords, adminRecords, profile] = await Promise.all([
+        Promise.all(staff.stores.map(store => store.readAccess(uid))),
+        Promise.all(admin.stores.map(store => store.read(uid))),
+        db.collection('users').doc(uid).get(),
+      ]);
+      return staffRecords.some(record => record?.enabled) || adminRecords.some(record => record?.enabled) || profile.data()?.role === 'admin';
+    },
+    revoke: (uid, actor) => removeStaffMember(staff, uid, actor),
+    checkDomain: mail.checkDomain, listMailboxes: mail.listMailboxes, deleteMailbox: mail.deleteMailbox,
+  };
+}
+
+app.post('/api/admin/staff/corporate/check', requireAppCheck, async (req, res) => {
+  try {
+    const actor = await requireAdminUser(req), { db } = getAdminServices();
+    enforceRateLimit(`corporate-check:${actor.uid}`, 6, 60_000);
+    await enforceDistributedRateLimit(db, `corporate-check:${actor.uid}`, 20, 60_000);
+    res.set('Cache-Control', 'private, no-store');
+    const mail = corporateMailboxCreator();
+    const [domain, users] = await Promise.all([mail.checkDomain(), mail.listMailboxes()]);
+    res.json({ domain: mail.domain, symbolicSubaddressing: domain.symbolicSubaddressing, mailboxCount: users.filter(email => email.endsWith('@' + mail.domain)).length, truncated: users.length >= 1000 });
+  } catch (error) { sendStaffError(res, error instanceof PurelymailError ? new StaffAccessError(503, error.message) : error); }
+});
 app.post('/api/admin/staff/corporate/create', requireAppCheck, async (req, res) => {
   try {
     const actor = await requireAdminUser(req), { db } = getAdminServices();
@@ -2299,7 +2334,7 @@ app.post('/api/account/corporate/activate', requireAppCheck, async (req, res) =>
     res.set('Cache-Control', 'private, no-store');
     if (!user.email_verified || !user.email?.toLowerCase().endsWith('@' + CORPORATE_DOMAIN)) { res.json({ activated: false }); return; }
     // Only lock for a valid invite; other corporate users should not contend.
-    if (!await corporateStaffActivationPending(db, user)) { res.json({ activated: false }); return; }
+    if (await pendingCorporateStaffDeletion(db, user.uid) || !await corporateStaffActivationPending(db, user)) { res.json({ activated: false }); return; }
     const deps = corporateStaffDependencies();
     const result = await withStaffManagementLock(() => activateCorporateStaff(deps, user));
     res.json({ activated: result });
@@ -2352,7 +2387,7 @@ app.get('/api/admin/staff', requireAppCheck, async (req, res) => {
     }))).filter(Boolean);
     const pending = await db.collection('_staffNotifications').where('status', '==', 'pending').limit(30).get();
     const notifications = pending.docs.map(doc => ({ id: doc.id, email: textValue(doc.data().email, 254), createdAt: textValue(doc.data().createdAt, 40) }));
-    res.json({ roles, members, notifications, corporate: await corporateStaffOverview(db), emailConfigured: staffEmailConfigured(), truncated: staff.length > 200 || administrators.size > 200 || active.size > 200 });
+    res.json({ roles, members, notifications, corporate: await corporateStaffOverview(db), corporateDeletions: await listCorporateStaffDeletions(db), emailConfigured: staffEmailConfigured(), truncated: staff.length > 200 || administrators.size > 200 || active.size > 200 });
   } catch (error) { sendStaffError(res, error); }
 });
 
@@ -2397,6 +2432,7 @@ app.post('/api/admin/staff/assign', requireAppCheck, async (req, res) => {
     if (target.disabled && role !== 'none') throw new HttpError(422, 'A conta está desativada.');
     if (role !== 'none' && target.emailVerified !== true) throw new HttpError(422, 'O funcionário precisa confirmar o e-mail antes de receber um cargo.');
     const changed = await staffMutation(req, async () => {
+      if (role !== 'none' && await pendingCorporateStaffDeletion(db, target.uid)) throw new HttpError(409, 'Cancele a exclusão programada antes de atribuir um cargo.');
       if (role !== 'none' && (await db.collection(CLOSED_CUSTOMER_ACCOUNTS).doc(target.uid).get()).exists) throw new HttpError(409, 'Esta conta está em processo de exclusão.');
       if (role !== 'administrator' && await createStaffBackend().isProtectedAdmin(target.uid)) throw new HttpError(403, 'Administradores protegidos não podem ter sua função alterada pelo painel.');
       if (target.uid === actor.uid && role !== 'administrator') throw new HttpError(422, 'Sua própria função administrativa não pode ser removida por esta tela.');
@@ -2425,8 +2461,24 @@ app.post('/api/admin/staff/members/:uid/delete', requireAppCheck, async (req, re
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) throw new HttpError(422, 'Funcionário inválido.');
     enforceRateLimit(`staff-delete-member:${actor.uid}`, 12, 60_000);
     await enforceDistributedRateLimit(db, `staff-delete-member:${actor.uid}`, 30, 60_000);
-    await staffMutation(req, () => removeStaffMember(createStaffBackend(), uid, actor.uid));
-    res.json({ deleted: true });
+    const deletion = await staffMutation(req, async () => {
+      const target = await getAdminServices().auth.getUser(uid);
+      if (isCorporateStaffEmail(target.email?.toLowerCase())) return scheduleCorporateStaffDeletion(corporateDeletionDependencies(), uid, actor.uid);
+      await removeStaffMember(createStaffBackend(), uid, actor.uid);
+      return null;
+    });
+    res.json({ deleted: true, ...(deletion ? { scheduled: true, deleteAt: deletion.deleteAt } : {}) });
+  } catch (error) { sendStaffError(res, error); }
+});
+
+app.post('/api/admin/staff/members/:uid/cancel-deletion', requireAppCheck, async (req, res) => {
+  try {
+    const actor = await requireAdminUser(req), { db } = getAdminServices(), uid = req.params.uid;
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) throw new HttpError(422, 'Funcionário inválido.');
+    enforceRateLimit(`staff-cancel-deletion:${actor.uid}`, 12, 60_000);
+    await enforceDistributedRateLimit(db, `staff-cancel-deletion:${actor.uid}`, 30, 60_000);
+    await staffMutation(req, () => cancelCorporateStaffDeletion(corporateDeletionDependencies(), uid));
+    res.json({ cancelled: true });
   } catch (error) { sendStaffError(res, error); }
 });
 
@@ -2780,6 +2832,12 @@ app.get('/api/internal/maintenance', async (req, res) => {
       expirePromotions(db), processTrackingJobs(db, (id, order) => verifyOperationalPayment(db, id, order)), dispatchCustomerEmails(db, getAdminServices().auth), cleanupStaffDocuments(getAdminServices()), cleanupStaffPdfBatches(getAdminServices()), cleanupCatalog(getAdminServices()),
       reviewCouponHolds(db, async (id, order) => { await reconcileStoredOrderPayment(db, id, order, getPagBankConfig()); }),
       processMelhorEnvioTracking(db, () => getPagBankConfig().environment, (id, order) => verifyOperationalPayment(db, id, order)),
+      // Avoid taking the shared staff-management lock when no deletion is due.
+      (async () => {
+        if (!(await db.collection('_corporateStaffDeletions').where('dueAt', '<=', new Date().toISOString()).limit(1).get()).size) return;
+        const result = await withStaffManagementLock(() => processDueCorporateStaffDeletions(corporateDeletionDependencies()));
+        logEvent(result.failed ? 'warn' : 'info', 'corporate_staff_deletions_completed', result);
+      })(),
     ]);
     const cleanup = work[5];
     if (cleanup.status === 'fulfilled') logEvent(cleanup.value.failed || cleanup.value.scanDeferred ? 'warn' : 'info', 'catalog_cleanup_completed', { ...cleanup.value });

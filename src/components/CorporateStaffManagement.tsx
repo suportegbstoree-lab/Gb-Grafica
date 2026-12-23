@@ -17,7 +17,7 @@ function generatePassword() {
 const stageText: Record<CorporateStaffInvite['stage'], string> = {
   'mailbox-creating': 'Criação não confirmada',
   'mailbox-uncertain': 'Verificar no Purelymail',
-  'mailbox-ready': 'Caixa criada · cadastro pendente',
+  'mailbox-ready': 'Criação aceita · confirmação pendente',
   'awaiting-activation': 'Aguardando ativação',
   active: 'Ativo',
   cancelled: 'Cancelado',
@@ -67,6 +67,10 @@ export default function CorporateStaffManagement({ configuration, roles, api, on
     </button>
     <div id={panelId} hidden={!expanded} className="space-y-4 border-t border-gray-800 p-4">
       {!configuration.enabled && <p className="text-sm text-amber-300">Configure a integração Purelymail no servidor para criar caixas corporativas.</p>}
+      {configuration.enabled && api.checkCorporate && <button type="button" disabled={busy || disabled} onClick={() => void run(async () => {
+        const result = await api.checkCorporate!();
+        setNotice(`Purelymail conectado. ${result.mailboxCount} caixa(s) encontrada(s) em @${result.domain}${result.truncated ? ' (lista limitada)' : ''}.${result.symbolicSubaddressing ? ' Use apenas letras e números no endereço.' : ''}`);
+      })} className="ui-button ui-button--secondary text-xs">Testar conexão com Purelymail</button>}
       {!configuration.invitationConfigured && <p className="text-xs text-amber-300">Envio de convites indisponível. O funcionário poderá definir a senha do site em “Esqueci minha senha”.</p>}
       {error && <p role="alert" className="break-words text-sm text-red-300">{error}</p>}
       {notice && <p role="status" className="text-sm text-green-300">{notice}</p>}
@@ -108,7 +112,7 @@ export default function CorporateStaffManagement({ configuration, roles, api, on
         <div className="min-w-0 flex-1 text-xs"><p className="font-medium text-white [overflow-wrap:anywhere]">{invite.name} · {invite.email}</p>
           <p className="mt-1 text-amber-300">{stageText[invite.stage]} · {invite.role === 'administrator' ? 'Administrador' : invite.role === 'none' ? 'Sem acesso ao painel' : staffRoleName(invite.role, roles.find(item => item.id === invite.role))}</p>
           {invite.stage === 'awaiting-activation' && <p className="mt-1 text-gray-400">{invite.invitation === 'accepted' ? 'Convite aceito para envio' : 'Convite não enviado'}</p>}
-          {['mailbox-creating', 'mailbox-uncertain'].includes(invite.stage) && <p className="mt-1 text-gray-400">Confira se a caixa existe no Purelymail. Não será recriada automaticamente.</p>}
+          {['mailbox-creating', 'mailbox-uncertain'].includes(invite.stage) && <p className="mt-1 text-gray-400">Confira se a caixa existe no Purelymail. Se não existir, preencha novamente o formulário com o mesmo endereço para verificar e tentar criar.</p>}
         </div>
         <div className="flex items-center gap-1">
           {['mailbox-ready', 'awaiting-activation'].includes(invite.stage) && <AdminActionButton icon={RefreshCw} disabled={busy || !api.retryCorporate} label={invite.stage === 'mailbox-ready' ? 'Retomar convite' : 'Reenviar convite'} onClick={() => void run(async () => { const value = await api.retryCorporate!(invite.id); setExpanded(true); setNotice(value.invitation === 'accepted' ? 'Convite aceito para envio.' : 'Envio ainda pendente.'); })} />}

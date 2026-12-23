@@ -8,11 +8,13 @@ import type { StaffOverview, StaffRoleId, StaffRoleView, StaffPermission, Assign
 export interface StaffAssignmentResult { changed: boolean; uid: string; email: string; role: AssignedRole; notification: { id?: string; status: string }; }
 export interface StaffAdministrationApi {
   load(): Promise<StaffOverview>;
+  checkCorporate?(): Promise<{ domain: string; mailboxCount: number; truncated: boolean; symbolicSubaddressing?: boolean }>;
   createCorporate?(input: CorporateStaffInput): Promise<CorporateStaffInvite>;
   retryCorporate?(id: string): Promise<CorporateStaffInvite>;
   cancelCorporate?(id: string): Promise<void>;
   saveRole(id: StaffRoleId, permissions: StaffPermission[], expectedRevision: string | null, name?: string): Promise<StaffRoleView>;
   deleteMember(uid: string): Promise<void>;
+  cancelMemberDeletion?(uid: string): Promise<void>;
   deleteRole(id: StaffRoleId, expectedRevision: string | null): Promise<void>;
   assign(email: string, role: AssignedRole, name?: string): Promise<StaffAssignmentResult>;
   saveName?(uid: string, name: string): Promise<void>;
@@ -30,9 +32,11 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
   return data as T;
 }
 export const staffAdministrationApi: StaffAdministrationApi = {
+  checkCorporate: () => request('/corporate/check', {}),
   createCorporate: input => request('/corporate/create', input),
   retryCorporate: id => request('/corporate/' + encodeURIComponent(id) + '/retry', {}),
   cancelCorporate: id => request('/corporate/' + encodeURIComponent(id) + '/cancel', {}),
+  cancelMemberDeletion: uid => request(`/members/${encodeURIComponent(uid)}/cancel-deletion`, {}),
   deleteMember: uid => request(`/members/${encodeURIComponent(uid)}/delete`, {}),
   deleteRole: (id, expectedRevision) => request(`/roles/${encodeURIComponent(id)}/delete`, { expectedRevision }),
   saveName: (uid, name) => request(`/profiles/${encodeURIComponent(uid)}`, { name }),

@@ -108,7 +108,7 @@ export async function revokeStaffAccess(backend: AdminAccessBackend, uid: string
 export async function removeStaffMember(backend: StaffBackend, uid: string, actor: string) {
   if (uid === actor || await backend.isProtectedAdmin(uid)) throw new StaffAccessError(403, 'Administradores são protegidos.');
   const before = await Promise.all(backend.stores.map(target => target.readAccess(uid)));
-  if (!before.some(Boolean)) throw new StaffAccessError(404, 'Funcionário não encontrado.');
+  if (!before.some(Boolean) && !await backend.isAdmin(uid)) throw new StaffAccessError(404, 'Funcionário não encontrado.');
   // Revoke the panel grant and staff claims, preserving the customer account.
   await backend.removeAdmin(uid);
   const results = await Promise.allSettled(backend.stores.map(async (target) => {

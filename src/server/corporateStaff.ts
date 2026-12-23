@@ -7,7 +7,7 @@ import { isValidAccountPassword } from '../lib/passwordPolicy.js';
 import { isStaffRoleId } from '../lib/staffAccess.js';
 import { StaffAccessError } from './staffAccess.js';
 import { CLOSED_CUSTOMER_ACCOUNTS } from './customerAccountDeletion.js';
-import { PurelymailError, purelymailConfiguration, createPurelymailMailbox } from './purelymail.js';
+import { PurelymailError, purelymailConfiguration, createPurelymailMailbox, verifyPurelymailMailbox, listPurelymailUsers, checkPurelymailDomain, deletePurelymailMailbox } from './purelymail.js';
 import { staffEmailConfigured } from './staffEmail.js';
 
 const COLLECTION = '_corporateStaffInvites';
@@ -21,6 +21,9 @@ export type CorporateStaffDeps = {
   db: Firestore; auth: AuthApi;
   domain: string;
   createMailbox: (localPart: string, password: string) => Promise<void>;
+  verifyMailbox: (email: string) => Promise<void>;
+  validateDomain: (localPart: string) => Promise<void>;
+  listMailboxes: () => Promise<string[]>;
   checkRole: (role: string) => Promise<void>;
   creatorStillAdmin: (uid: string) => Promise<boolean>;
   hasExistingAccess: (uid: string) => Promise<boolean>;
@@ -66,7 +69,27 @@ export async function provisionCorporateStaff(deps: CorporateStaffDeps, actor: s
   const email = value.localPart + '@' + deps.domain, ref = refFor(deps.db, email);
   await deps.checkRole(value.role);
   // Never adopt an existing Firebase account or overwrite a mailbox.
-  if ((await ref.get()).exists || await getByEmail(deps.auth, email)) throw new StaffAccessError(409, 'Este endereço já possui cadastro ou tentativa de criação. Confira os convites e a conta existente.');
+  if (await getByEmail(deps.auth, email)) throw new StaffAccessError(409, 'Este endereço já possui cadastro no site. Vincule a conta existente.');
+  // Fail before creating a reservation if the API token/domain is not usable.
+  try { await deps.validateDomain(value.localPart); }
+  catch (error) { throw error instanceof StaffAccessError ? error : new StaffAccessError(503, error instanceof PurelymailError ? error.message : 'Não foi possível validar o domínio no Purelymail.'); }
+  const previous = await ref.get();
+  if (previous.exists) {
+    const record = previous.data() as RecordData | undefined;
+    // Recover a previous failed attempt only on an explicit new submission.
+    // An incomplete list (provider cap: 1000) cannot prove absence.
+    const retryable = validRecord(record, ref.id) && record.invitation === 'not-sent' &&
+      (record.stage === 'mailbox-uncertain' || record.stage === 'cancelled' ||
+        (record.stage === 'mailbox-creating' && Date.now() - Date.parse(record.updatedAt) > 120_000));
+    if (!retryable) throw new StaffAccessError(409, 'Este endereço já possui cadastro ou tentativa de criação. Confira os convites.');
+    let users: string[];
+    try { users = await deps.listMailboxes(); }
+    catch (error) { throw new StaffAccessError(503, error instanceof PurelymailError ? error.message : 'Não foi possível consultar as caixas do Purelymail.'); }
+    if (users.includes(email)) throw new StaffAccessError(409, 'A caixa já existe no Purelymail. Não será sobrescrita. Confira o endereço e use o vínculo de conta existente.');
+    if (users.length >= 1000) throw new StaffAccessError(409, 'A lista do Purelymail está no limite de 1000 usuários. Não é possível confirmar a ausência da caixa; confira manualmente.');
+    // Only the old server-side reservation is removed; no mailbox or Auth account is deleted.
+    await ref.delete();
+  }
   const data: RecordData = { email, uid: 'corp-' + randomUUID(), name: value.name, role: value.role, createdBy: actor, stage: 'mailbox-creating', invitation: 'not-sent', createdAt: now(), updatedAt: now() };
   await ref.create(data);
   try { await deps.createMailbox(value.localPart, value.mailboxPassword); }
@@ -77,7 +100,7 @@ export async function provisionCorporateStaff(deps: CorporateStaffDeps, actor: s
       throw new StaffAccessError(422, error.message);
     }
     await ref.set({ stage: 'mailbox-uncertain', updatedAt: now() }, { merge: true });
-    throw new StaffAccessError(503, 'A criação da caixa não foi confirmada. Confira o Purelymail. Nenhum cargo foi concedido.');
+    throw new StaffAccessError(503, error instanceof PurelymailError ? error.message + ' Nenhum cargo foi concedido.' : 'A criação da caixa não foi confirmada. Confira o Purelymail. Nenhum cargo foi concedido.');
   }
   await ref.set({ stage: 'mailbox-ready', updatedAt: now() }, { merge: true });
   return finishCorporateStaff(deps, ref.id);
@@ -88,6 +111,13 @@ export async function finishCorporateStaff(deps: CorporateStaffDeps, id: string)
   const { ref, data } = await readRecord(deps.db, id);
   if (!['mailbox-ready', 'awaiting-activation'].includes(data.stage)) throw new StaffAccessError(409, 'Este convite não pode ser retomado automaticamente.');
   if (data.email.split('@')[1] !== deps.domain) throw new StaffAccessError(409, 'Domínio corporativo alterado.');
+  if (data.stage === 'mailbox-ready') {
+    try { await deps.verifyMailbox(data.email); }
+    catch (error) {
+      throw new StaffAccessError(503, 'A criação foi aceita, mas a consulta da caixa ainda não foi confirmada. Use Retomar convite (não cria outra caixa). ' +
+        (error instanceof PurelymailError ? error.message : 'Falha de consulta ao Purelymail.'));
+    }
+  }
   let account = await getByEmail(deps.auth, data.email);
   if (account && account.uid !== data.uid) throw new StaffAccessError(409, 'Já existe outra conta com esse e-mail. Vincule-a manualmente após confirmar o endereço.');
   if (!account) {
@@ -180,8 +210,20 @@ export async function sendCorporateStaffInvitation(auth: AuthApi, email: string,
 
 export function corporateMailboxCreator() {
   const config = purelymailConfiguration();
-  return { domain: config.domain, enabled: config.enabled, createMailbox: (localPart: string, password: string) => {
+  function requireConfiguration() {
     if (!config.enabled) throw new StaffAccessError(503, 'Configure o Purelymail no servidor.');
-    return createPurelymailMailbox(config.token, config.domain, localPart, password);
-  } };
+  }
+  return {
+    domain: config.domain, enabled: config.enabled,
+    checkDomain: () => { requireConfiguration(); return checkPurelymailDomain(config.token, config.domain); },
+    async validateDomain(localPart: string) {
+      requireConfiguration();
+      const info = await checkPurelymailDomain(config.token, config.domain);
+      if (info.symbolicSubaddressing && /[._-]/.test(localPart)) throw new StaffAccessError(422, 'O domínio utiliza Symbolic Subaddressing. Use apenas letras e números no nome da caixa.');
+    },
+    deleteMailbox: (email: string) => { requireConfiguration(); return deletePurelymailMailbox(config.token, email); },
+    createMailbox: (localPart: string, password: string) => { requireConfiguration(); return createPurelymailMailbox(config.token, config.domain, localPart, password); },
+    verifyMailbox: (email: string) => { requireConfiguration(); return verifyPurelymailMailbox(config.token, email); },
+    listMailboxes: () => { requireConfiguration(); return listPurelymailUsers(config.token); },
+  };
 }

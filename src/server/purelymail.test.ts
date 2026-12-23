@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPurelymailMailbox, PurelymailError } from './purelymail.js';
+import { createPurelymailMailbox, PurelymailError, verifyPurelymailMailbox, listPurelymailUsers, checkPurelymailDomain, deletePurelymailMailbox } from './purelymail.js';
 
 test('Purelymail uses the fixed API endpoint, authentication header and dedicated mailbox payload', async () => {
   await createPurelymailMailbox('test-token', 'gblgrafica.com.br', 'funcionario', 'TestMailbox1!1234', async (url, options) => {
@@ -24,4 +24,40 @@ test('Purelymail failures are sanitized and uncertain results do not imply a saf
   }
   await assert.rejects(createPurelymailMailbox('token','gblgrafica.com.br','test','secret', async () => { throw new Error('secret'); }), (error: unknown) =>
     error instanceof PurelymailError && error.uncertain && !error.message.includes('secret'));
+});
+
+test('HTTP 200 with the Purelymail error envelope reports the diagnostic without sensitive text', async () => {
+  await assert.rejects(createPurelymailMailbox('test-private-key','gblgrafica.com.br','test','Aa1!Secret12345', async () =>
+    Response.json({ type: 'error', code: 'invalidToken', message: 'private message containing test-private-key' })), (error: unknown) =>
+    error instanceof PurelymailError && !error.uncertain && error.message.includes('HTTP 200') && error.message.includes('invalidToken') && !error.message.includes('test-private-key') && !error.message.includes('private message'));
+  await assert.rejects(createPurelymailMailbox('test-private-key','gblgrafica.com.br','test','Aa1!Secret12345', async () =>
+    Response.json({ type: 'error', code: 'internalError', message: 'internal failure' })), (error: unknown) => error instanceof PurelymailError && error.uncertain);
+});
+
+test('read endpoints check exact mailbox, owned domain and list; delete uses full address', async () => {
+  const email = 'ana@gblgrafica.com.br';
+  const result = { enableSearchIndexing: true, recoveryEnabled: false, requireTwoFactorAuthentication: false, enableSpamFiltering: true, resetMethods: [] };
+  await verifyPurelymailMailbox('key', email, async (url, options) => {
+    assert.equal(url, 'https://purelymail.com/api/v0/getUser');
+    assert.deepEqual(JSON.parse(String(options?.body)), { userName: email });
+    return Response.json({ result });
+  });
+  await assert.rejects(verifyPurelymailMailbox('key', email, async () => Response.json({ result: {} })));
+  await assert.rejects(verifyPurelymailMailbox('key', email, async () => Response.json({ type: 'error', code: 'userNotFound' })));
+  assert.deepEqual(await listPurelymailUsers('key', async (url, options) => {
+    assert.equal(url, 'https://purelymail.com/api/v0/listUser');
+    assert.deepEqual(JSON.parse(String(options?.body)), {});
+    return Response.json({ result: { users: [email] } });
+  }), [email]);
+  assert.deepEqual(await checkPurelymailDomain('key', 'gblgrafica.com.br', async (url, options) => {
+    assert.equal(url, 'https://purelymail.com/api/v0/listDomains');
+    assert.deepEqual(JSON.parse(String(options?.body)), { includeShared: false });
+    return Response.json({ result: { domains: [{ name: 'gblgrafica.com.br', isShared: false, symbolicSubaddressing: true }] } });
+  }), { symbolicSubaddressing: true });
+  await assert.rejects(checkPurelymailDomain('key', 'gblgrafica.com.br', async () => Response.json({ result: { domains: [] } })));
+  await deletePurelymailMailbox('key', email, async (url, options) => {
+    assert.equal(url, 'https://purelymail.com/api/v0/deleteUser');
+    assert.deepEqual(JSON.parse(String(options?.body)), { userName: email });
+    return Response.json({ result: {} });
+  });
 });
