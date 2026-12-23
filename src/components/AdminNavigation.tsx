@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { ChevronDown, FileText, Image, Layout, List, Package, Settings, ShoppingBag, Tag, Type, Users } from 'lucide-react';
+import { ChevronDown, FileText, Image, Layout, List, Package, Settings, ShoppingBag, Tag, Users } from 'lucide-react';
 import type { PanelSection } from '../lib/panelAccess';
 import { cn } from '../lib/utils';
 
@@ -28,7 +28,6 @@ const entries: Entry[] = [
   { id: 'promotions', label: 'Promoções', group: 'discounts', order: 0, Icon: Tag },
   { id: 'coupons', label: 'Cupons', group: 'discounts', order: 1, Icon: Tag },
   { id: 'branding', label: 'Identidade Visual', group: 'store', order: 0, Icon: Image },
-  { id: 'fonts', label: 'Fontes', group: 'pdf', order: 4, Icon: Type },
   { id: 'config', label: 'Configurações', group: 'store', order: 1, Icon: Settings, organizedLabel: 'Informações da Loja' },
   { id: 'email', label: 'E-mails', group: 'store', order: 2, Icon: Settings },
   { id: 'staff', label: 'Funcionários', group: 'team', order: 0, Icon: Settings, rolesLabel: 'Cargos e permissões' },

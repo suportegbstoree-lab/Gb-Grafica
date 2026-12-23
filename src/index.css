@@ -844,7 +844,7 @@ label:has(input[type="checkbox"]:enabled) { cursor: pointer; }
 .staff-import-review-table [data-import-review-actions],
 .staff-import-review-table [data-import-review-actions] > td { display: block; }
 .staff-import-review-table [data-import-review-actions] > td { padding: .375rem .625rem .625rem; }
-.staff-import-review-actions > :is(button, select) { min-height: 2.375rem; max-width: 100%; }
+.staff-import-review-actions > :is(button:not(.admin-icon-action), select) { min-height: 2.375rem; max-width: 100%; }
 .staff-import-review-actions > select { min-width: min(8rem, 100%); }
 @container import-review (min-width: 44rem) {
   .staff-import-review-table [data-import-review-values] { grid-template-columns: repeat(4, minmax(0, 1fr)); }

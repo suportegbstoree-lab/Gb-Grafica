@@ -4,8 +4,8 @@ import { readFile } from 'node:fs/promises';
 test('designer only sees permitted areas and has a product editor without commercial fields', async ({ page }) => {
   await page.goto('/__e2e/admin?role=designer');
   const nav = page.getByRole('navigation', { name: 'Seções administrativas' });
-  for (const label of ['Produtos', 'Pedidos', 'Identidade Visual', 'Fontes']) await expect(nav.getByRole('button', { name: label, exact: true })).toBeVisible();
-  for (const label of ['Categorias', 'Promoções', 'Configurações', 'Funcionários']) await expect(nav.getByRole('button', { name: label, exact: true })).toHaveCount(0);
+  for (const label of ['Produtos', 'Pedidos', 'Identidade Visual']) await expect(nav.getByRole('button', { name: label, exact: true })).toBeVisible();
+  for (const label of ['Categorias', 'Promoções', 'Configurações', 'Funcionários', 'Fontes']) await expect(nav.getByRole('button', { name: label, exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Novo Produto', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Excluir Carimbo', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Editar Carimbo', exact: true }).click();
@@ -66,8 +66,14 @@ test('administrator assigns registered email, edits role permissions and sees pe
   await page.getByRole('button', { name: 'Aplicar função', exact: true }).click();
   await expect(page.getByLabel('Função de designer@example.com')).toHaveValue('designer');
   await expect(page.getByText(/aviso está pendente porque o envio de e-mail não foi configurado/)).toBeVisible();
+  const designer = page.getByRole('button', { name: 'Designer', exact: true });
+  await expect(designer).toHaveAttribute('aria-expanded', 'false');
+  await designer.click();
   const permission = page.getByLabel('Designer: Alterar etapas de produção e envio', { exact: true });
   await expect(permission).not.toBeChecked(); await permission.check();
+  await designer.click(); await expect(permission).not.toBeVisible();
+  await designer.focus(); await page.keyboard.press('Enter');
+  await expect(permission).toBeVisible(); await expect(permission).toBeChecked();
   await expect(page.getByRole('button', { name: 'Aplicar função', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Salvar permissões de Designer', exact: true }).click();
   await expect(permission).toBeChecked();
@@ -75,20 +81,31 @@ test('administrator assigns registered email, edits role permissions and sees pe
   await expect(page.getByLabel('Função de admin@example.com', { exact: true })).toBeDisabled();
 });
 
-test('separate branding and font tabs preserve commercial configuration', async ({ page }) => {
+test('combined branding and fonts preserve commercial configuration', async ({ page }) => {
   await page.goto('/__e2e/admin');
   await page.getByRole('button', { name: 'Configurações', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Identidade visual e banner', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Gerenciar fontes', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Identidade Visual', exact: true }).click();
   await page.getByLabel('Título do Banner', { exact: true }).fill('Nova identidade');
+  await page.getByRole('button', { name: 'Gerenciar fontes', exact: true }).click();
+  const modal = page.getByRole('dialog', { name: 'Fontes da personalização', exact: true });
+  await modal.getByLabel('Nome da nova fonte do sistema', { exact: true }).fill('Fonte Identidade');
+  await modal.getByLabel('Família CSS da nova fonte', { exact: true }).fill('Verdana');
+  await modal.getByRole('button', { name: 'Adicionar fonte do sistema', exact: true }).click();
+  await modal.getByRole('button', { name: 'Concluir edição de fontes', exact: true }).click();
   await page.getByRole('button', { name: 'Salvar identidade visual', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Configurações salvas');
   await page.getByRole('button', { name: 'Configurações', exact: true }).click();
   await expect(page.getByLabel('Razão social ou nome completo', { exact: true })).toHaveValue('GB Gráfica Teste');
   await expect(page.getByLabel('E-mail de privacidade/LGPD', { exact: true })).toHaveValue('privacidade@example.com');
-  await page.getByRole('button', { name: 'Fontes', exact: true }).click();
+  await page.getByRole('button', { name: 'Identidade Visual', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Gerenciar fontes', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Título do Banner', { exact: true })).toHaveValue('Nova identidade');
+  await expect(page.getByRole('navigation', { name: 'Seções administrativas' }).getByRole('button', { name: 'Fontes', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Gerenciar fontes', exact: true }).click();
+  await modal.getByLabel('Filtrar fontes', { exact: true }).fill('Fonte Identidade');
+  await expect(modal.getByRole('textbox', { name: /^Nome da fonte \d+$/ })).toHaveValue('Fonte Identidade');
 });
 
 test.describe('staff panel on mobile', () => {
@@ -115,6 +132,7 @@ test('deleting an assigned role leaves the employee disabled and allows removing
   await page.getByRole('button', { name: 'Aplicar função', exact: true }).click();
   const role = page.getByLabel('Função de designer@example.com', { exact: true });
   await expect(role).toHaveValue('designer');
+  await page.getByRole('button', { name: 'Designer', exact: true }).click();
   await page.getByRole('button', { name: 'Excluir cargo Designer' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Excluir cargo', exact: true }).click();
   await expect(role).toHaveValue('none');
@@ -123,4 +141,17 @@ test('deleting an assigned role leaves the employee disabled and allows removing
   await page.getByRole('alertdialog').getByRole('button', { name: 'Excluir funcionário', exact: true }).click();
   await expect(role).toHaveCount(0);
   await expect(page.getByLabel('Função de admin@example.com', { exact: true })).toBeDisabled();
+});
+
+test('legacy font route opens visual identity and organized menu keeps fonts out of PDF', async ({ page }) => {
+  await page.goto('/admin/fonts');
+  await expect(page).toHaveURL(/\/admin\/branding$/);
+  await expect(page.getByRole('button', { name: 'Gerenciar fontes', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Usar menu organizado', exact: true }).click();
+  const nav = page.getByRole('navigation', { name: 'Seções administrativas' });
+  await expect(nav.getByRole('button', { name: 'Loja', exact: true })).toHaveAttribute('aria-expanded', 'true');
+  await expect(nav.getByRole('button', { name: 'Identidade Visual', exact: true })).toBeVisible();
+  await nav.getByRole('button', { name: 'Gerar PDF', exact: true }).click();
+  await expect(nav.getByRole('button', { name: 'Fontes', exact: true })).toHaveCount(0);
+  await expect(nav.getByRole('button', { name: 'Oficina de PDFs', exact: true })).toBeVisible();
 });

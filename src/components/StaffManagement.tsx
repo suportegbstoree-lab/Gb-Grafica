@@ -1,6 +1,6 @@
 import AdminHelp from './AdminHelp';
 import AdminActionButton from './AdminActionButton';
-import { Save, Trash2 } from 'lucide-react';
+import { ChevronDown, Save, Trash2 } from 'lucide-react';
 import React from 'react';
 import ConfirmDialog from './ConfirmDialog';
 import { STAFF_PERMISSIONS, STAFF_PERMISSION_DEPENDENCIES, staffRoleName, type StaffRoleView, type StaffMember, type StaffOverview, type AssignedRole, type StaffPermission } from '../lib/staffAccess';
@@ -18,6 +18,8 @@ export default function StaffManagement({ api = staffAdministrationApi, view }: 
   const [busy, setBusy] = React.useState(false), [error, setError] = React.useState(''), [message, setMessage] = React.useState('');
   const [notification, setNotification] = React.useState<{ id?: string; status: string } | null>(null);
   const dirtyRoles = React.useRef(new Set<string>());
+  const [expandedRoles, setExpandedRoles] = React.useState<Set<string>>(() => new Set());
+  const rolePanelId = React.useId();
   const alive = React.useRef(true), sequence = React.useRef(0);
   const reload = React.useCallback(async () => {
     const request = ++sequence.current;
@@ -101,12 +103,24 @@ export default function StaffManagement({ api = staffAdministrationApi, view }: 
       <form className="flex flex-wrap items-end gap-3 rounded-xl border border-gray-700 p-5" onSubmit={event => { event.preventDefault(); void run(async () => { const id = `role-${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`; await api.saveRole(id, [], null, newRole); setNewRole(''); await reload(); setMessage('Cargo criado. Selecione as permissões e salve antes de atribuí-lo.'); }); }}>
         <label className="min-w-0 flex-1 text-sm">Nome do novo cargo<input required minLength={1} maxLength={80} value={newRole} onChange={event => setNewRole(event.target.value)} className="mt-2 w-full rounded-lg border border-gray-700 bg-black p-3" /></label><button type="submit" className="admin-primary-action rounded-lg bg-pink-500 px-5 py-3 text-sm font-bold">Criar cargo</button>
       </form>
-      <div className="grid gap-5 lg:grid-cols-2">{overview.roles.map(value => <section key={value.id} className="space-y-4 rounded-xl border border-gray-800 bg-[#111111] p-5">
+      <div className="grid items-start gap-3 lg:grid-cols-2">{overview.roles.map(value => {
+        const expanded = expandedRoles.has(value.id);
+        const panelId = rolePanelId + '-' + value.id;
+        return <section key={value.id} className="min-w-0 rounded-xl border border-gray-800 bg-[#111111]">
+        <button type="button" aria-expanded={expanded} aria-controls={panelId}
+          onClick={() => setExpandedRoles(current => { const next = new Set(current); if (next.has(value.id)) next.delete(value.id); else next.add(value.id); return next; })}
+          className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left text-sm font-semibold hover:bg-gray-800/40">
+          <span className="min-w-0 break-words [overflow-wrap:anywhere]">{staffRoleName(value.id, value)}</span>
+          <ChevronDown size={18} aria-hidden="true" className={`shrink-0 text-gray-400 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+        </button>
+        <div id={panelId} hidden={!expanded} className="space-y-4 border-t border-gray-800 p-4">
         <label className="block text-sm font-bold">Nome do cargo<input disabled={value.deletionPending} aria-label={`Nome do cargo ${staffRoleName(value.id, value)}`} maxLength={80} value={value.name || staffRoleName(value.id)} onChange={event => { dirtyRoles.current.add(value.id); setOverview(current => current && ({ ...current, roles: current.roles.map(item => item.id === value.id ? { ...item, name: event.target.value } : item) })); }} className="mt-2 w-full rounded-lg border border-gray-700 bg-black p-2" /></label>{value.deletionPending && <p className="text-xs text-amber-300">Exclusão pendente. Conclua a exclusão deste cargo.</p>}{!value.enabled && !value.deletionPending && <p className="text-xs text-amber-300">Função bloqueada. Confira e salve as permissões para concluir a configuração.</p>}
         <div className="space-y-3">{STAFF_PERMISSIONS.map(permission => <label key={permission.id} className="flex items-start gap-3 text-sm text-gray-300"><input type="checkbox" disabled={value.deletionPending} checked={value.permissions.includes(permission.id)} onChange={event => changePermission(value.id, permission.id, event.target.checked)} aria-label={`${staffRoleName(value.id, value)}: ${permission.label}`} className="mt-1 shrink-0" /><span>{permission.label}</span></label>)}</div>
         <button type="button" disabled={value.deletionPending} onClick={() => void save(value)} className="admin-primary-action max-w-full break-words rounded-lg bg-purple-500 px-4 py-3 text-xs font-bold [overflow-wrap:anywhere]">Salvar permissões de {staffRoleName(value.id, value)}</button>
         <AdminActionButton icon={Trash2} danger label={`${value.deletionPending ? "Concluir exclusão de" : "Excluir cargo"} ${staffRoleName(value.id, value)}`} onClick={() => setPendingDelete(value)} />
-      </section>)}</div>
+        </div>
+      </section>;
+      })}</div>
       </div>
     </fieldset>}
     {memberToDelete && <ConfirmDialog title="Excluir funcionário" message={`Remover ${memberToDelete.name || memberToDelete.email} da equipe e revogar o acesso ao painel? A conta da loja e o histórico ficam disponíveis.`} confirmLabel="Excluir funcionário" busy={busy} danger onCancel={() => setMemberToDelete(null)} onConfirm={() => void run(async () => {

@@ -5,7 +5,7 @@ const sections = [
   ['orders', 'Pedidos Recebidos'], ['shipment-labels', 'Etiquetas de postagem'],
   ['promotions', 'Gerenciar Promoções'], ['coupons', 'Cupons de desconto'],
   ['variation-types', 'Tipos de variação'], ['bundles', 'Pacotes de produtos'],
-  ['branding', 'Identidade Visual'], ['fonts', 'Fontes da personalização'],
+  ['branding', 'Identidade Visual'], ['fonts', 'Identidade Visual'],
   ['config', 'Configurações do Site'], ['staff', 'Funcionários e permissões'],
   ['email', 'E-mails e campanhas'], ['operations', 'Operações'],
   ['documents', 'Gerar PDFs'], ['imported-labels', 'Etiquetas importadas'],

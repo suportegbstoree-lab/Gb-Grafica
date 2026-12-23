@@ -16,9 +16,20 @@ test('direct panel navigation waits for the policy before making an access decis
   await expect(page.getByRole('heading', { name: 'Verificando acesso ao painel', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Esta conta não possui uma seção liberada', exact: true })).toHaveCount(0);
   const nav = page.getByRole('navigation', { name: 'Seções administrativas' });
-  await expect(nav.getByRole('button', { name: 'Fontes', exact: true })).toBeVisible();
+  await expect(nav.getByRole('button', { name: 'Identidade Visual', exact: true })).toBeVisible();
+  await expect(nav.getByRole('button', { name: 'Fontes', exact: true })).toHaveCount(0);
   await expect(nav.getByRole('button')).toHaveCount(1);
-  await expect(page.getByRole('heading', { name: 'Fontes da personalização', exact: true, level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Identidade Visual', exact: true, level: 2 })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Gerenciar fontes', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Título do Banner', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Salvar fontes', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Gerenciar fontes', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Fontes da personalização', exact: true })).toBeVisible();
+  // Retaining branding permission must not keep the font modal accessible after revocation.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('e2e:staff-policy', { detail: ['branding.manage'] })));
+  await expect(page.getByRole('dialog', { name: 'Fontes da personalização', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Gerenciar fontes', exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Título do Banner', { exact: true })).toBeVisible();
 });
 
 test('an assigned account with an old session can find the sign-in instruction and refresh by signing in', async ({ page }) => {

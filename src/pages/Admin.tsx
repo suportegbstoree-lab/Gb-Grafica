@@ -246,7 +246,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
   const navigate = useNavigate();
   const routeTab = /^\/admin\/([^/]+)/.exec(adminLocation.pathname)?.[1] || 'products';
   // Existing bookmarks still open the same editor inside the workshop.
-  const activeTab = (routeTab === 'free-pdf' ? 'documents' : routeTab) as AdminTab;
+  const activeTab = (routeTab === 'free-pdf' ? 'documents' : routeTab === 'fonts' ? 'branding' : routeTab) as AdminTab;
   const staffRoles = /^\/admin\/staff\/cargos\/?$/.test(adminLocation.pathname);
   const [menuLayout, setMenuLayout] = useState<AdminMenuLayout>(() => {
     try { return localStorage.getItem(ADMIN_MENU_STORAGE_KEY) === 'classic' ? 'classic' : 'organized'; }
@@ -273,6 +273,9 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
   const tabAllowed = (tab: AdminTab) => allowedSections.includes(tab);
   const accessKey = `${fullAdmin}:${effectivePermissions.join(',')}`;
   React.useEffect(() => {
+    // Keep old /admin/fonts links working without exposing a second menu entry.
+    if (routeTab === 'fonts' && tabAllowed('branding')) navigate('/admin/branding' + adminLocation.search, { replace: true });
+    if (!can('fonts.manage')) setIsFontsEditorOpen(false);
     if (activeTab === 'documents' && tabAllowed('documents')) setPdfOpened(true);
     if (!can('documents.generate')) setPdfProgress(undefined);
     if (!tabAllowed(activeTab)) {
@@ -281,7 +284,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
       setNfeDefaultsOpen(false);
     }
     if (!can('orders.artwork')) { modelRequest.current++; setModelDocument(null); }
-  }, [activeTab, accessKey]);
+  }, [activeTab, routeTab, accessKey]);
 
   const [editingProduct, setEditingProduct] = useState<Partial<Anuncio> | null>(null);
   const [editingPromotion, setEditingPromotion] = useState<Partial<Promocao> | null>(null);
@@ -297,6 +300,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
   const [configUploads, setConfigUploads] = useState<Partial<Record<'logo_url' | 'banner_principal', UploadedAdminAsset>>>({});
   const [isUploadingAdminAsset, setIsUploadingAdminAsset] = useState(false);
   const [configDraft, setConfigDraft] = useState<SiteConfig>(() => structuredClone(config));
+  const configBaseline = React.useRef(config);
   const defaultShippingProfile = parseShippingProfile(config.defaultShippingProfile) ?? undefined;
   const fontDraftRef = React.useRef(configDraft);
   React.useEffect(() => { fontDraftRef.current = configDraft; }, [configDraft]);
@@ -317,7 +321,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
   const [productStorageId, setProductStorageId] = useState<string | null>(null);
   const [sessionCatalogUploads, setSessionCatalogUploads] = useState<UploadedCatalogImage[]>([]);
   const [isUploadingCatalogImages, setIsUploadingCatalogImages] = useState(false);
-  const workReference = editingProduct ? `product:${editingProduct.id||productStorageId||''}` : editingPromotion ? `promotion:${editingPromotion.id||''}` : activeTab==='categories'&&categoryDraft.nome ? `category:${editingCategoryId||''}` : ['config','branding','fonts'].includes(activeTab)&&configDirty ? 'settings:main' : '';
+  const workReference = editingProduct ? `product:${editingProduct.id||productStorageId||''}` : editingPromotion ? `promotion:${editingPromotion.id||''}` : activeTab==='categories'&&categoryDraft.nome ? `category:${editingCategoryId||''}` : ['config','branding'].includes(activeTab)&&configDirty ? 'settings:main' : '';
   React.useEffect(()=>{if(workReference){const separator=workReference.indexOf(':');return beginWorkTask(workReference.slice(0,separator) as import('../lib/work').WorkKind,workReference.slice(separator+1),workClient);}},[workReference,workClient]);
 
   const originalProductImagesRef = React.useRef<{ productId: string; urls: string[] } | null>(null);
@@ -342,7 +346,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
   }, [successMessage, errorMessage]);
 
   React.useEffect(() => {
-    if (!configDirty) setConfigDraft(structuredClone(config));
+    if (!configDirty) { configBaseline.current = config; setConfigDraft(structuredClone(config)); }
   }, [config]);
   const [showBulkImageForm, setShowBulkImageForm] = useState(false);
   const [bulkImages, setBulkImages] = useState('');
@@ -486,7 +490,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
 
   const requestTabChange = (nextTab: AdminTab, roles = false) => {
     if (isUploadingAdminAsset || !tabAllowed(nextTab) || (nextTab === activeTab && roles === staffRoles)) return;
-    if (['config', 'branding', 'fonts'].includes(activeTab) && configDirty) {
+    if (['config', 'branding'].includes(activeTab) && configDirty) {
       setConfirmation({
         title: 'Sair sem salvar?',
         message: 'As alterações feitas nas configurações serão perdidas.',
@@ -498,6 +502,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
             .filter((upload): upload is UploadedAdminAsset => Boolean(upload))
             .map(upload => upload.path));
           setConfigUploads({});
+          configBaseline.current = config;
           setConfigDraft(structuredClone(config));
           setConfigDirty(false);
           if (allowedSectionsRef.current.includes(nextTab)) setActiveTab(nextTab, roles);
@@ -708,7 +713,16 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
       defaultShippingProfile: configDraft.defaultShippingProfile,
     };
 
-    const fields = activeTab === 'branding' ? BRANDING_FIELDS : activeTab === 'fonts' ? FONTS_FIELDS : SETTINGS_FIELDS;
+    // Both visual sections share a page, not a permission. Send only authorized,
+    // changed visual fields to avoid overwriting fonts when editing a banner (and vice versa).
+    const fields = activeTab === 'branding'
+      ? [...(can('branding.manage') ? BRANDING_FIELDS : []), ...(can('fonts.manage') ? FONTS_FIELDS : [])]
+        .filter(key => {
+          const fingerprint = (source: SiteConfig) => draftFingerprint(key === 'fontes_personalizacao' ? source[key] ?? [] : source[key]);
+          return fingerprint(updatedConfig) !== fingerprint(configBaseline.current) && fingerprint(updatedConfig) !== fingerprint(config);
+        })
+      : SETTINGS_FIELDS;
+    if (!tabAllowed(activeTab)) return;
     const scopedConfig = { ...config, ...Object.fromEntries(fields.map(key => [key, updatedConfig[key]])) } as SiteConfig;
     const validation = validateSiteConfig(scopedConfig);
     if (validation.ok === false) {
@@ -719,8 +733,10 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
     setIsSaving(true);
     try {
       const patch = Object.fromEntries(fields.filter(key => validation.value[key] !== undefined).map(key => [key, validation.value[key]]));
-      if (persistence.patchDocument) await persistence.patchDocument('config', 'main', patch);
-      else await persistence.setDocument('config', 'main', { ...config, ...patch });
+      if (Object.keys(patch).length) {
+        if (persistence.patchDocument) await persistence.patchDocument('config', 'main', patch);
+        else await persistence.setDocument('config', 'main', { ...config, ...patch });
+      }
       const usedConfigUrls = new Set([validation.value.logo_url, validation.value.banner_principal]);
       const unusedConfigPaths = Object.values(configUploads)
         .filter((upload): upload is UploadedAdminAsset => Boolean(upload))
@@ -733,6 +749,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
           console.error('Configurações salvas, mas um arquivo substituído não pôde ser removido:', cleanupError);
         }
       }
+      configBaseline.current = validation.value;
       setConfigDraft(validation.value);
       setConfigUploads({});
       setConfigDirty(false);
@@ -803,7 +820,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
     else {
       if (fontDraftRef.current !== configDraft) {
         setConfigDraft(fontDraftRef.current);
-        setSuccessMessage('Fontes enviadas. Salve as fontes para publicar.');
+        setSuccessMessage('Fontes enviadas. Salve as alterações para publicar.');
       }
     }
   };
@@ -1653,15 +1670,15 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
           </div>
         )}
 
-        {['config', 'branding', 'fonts'].includes(activeTab) && tabAllowed(activeTab) && (
+        {['config', 'branding'].includes(activeTab) && tabAllowed(activeTab) && (
           <div className="max-w-5xl space-y-8">
             <div>
-              <h2 className="text-2xl font-bold">{activeTab === 'branding' ? 'Identidade Visual' : activeTab === 'fonts' ? 'Fontes da personalização' : menuLayout === 'organized' ? 'Informações da Loja' : 'Configurações do Site'}</h2>
-              <p className="mt-2 text-sm text-gray-500">{activeTab === 'branding' ? 'Logo e banner da loja.' : activeTab === 'fonts' ? 'Fontes usadas pelos clientes na personalização.' : 'Atendimento, benefícios e dados comerciais da loja.'}</p>
+              <h2 className="text-2xl font-bold">{activeTab === 'branding' ? 'Identidade Visual' : menuLayout === 'organized' ? 'Informações da Loja' : 'Configurações do Site'}</h2>
+              <p className="mt-2 text-sm text-gray-500">{activeTab === 'branding' ? (can('branding.manage') && can('fonts.manage') ? 'Logo, banner e fontes da personalização.' : can('branding.manage') ? 'Logo e banner da loja.' : 'Fontes usadas pelos clientes na personalização.') : 'Atendimento, benefícios e dados comerciais da loja.'}</p>
             </div>
 
             <form key={draftFingerprint(config)} onSubmit={handleSaveConfig} onChange={() => setConfigDirty(true)} className="space-y-8">
-              {activeTab === 'branding' && <>
+              {activeTab === 'branding' && can('branding.manage') && <>
               <section className="rounded-xl border border-gray-800 bg-[#111111] p-6 space-y-6">
                 <div className="flex items-center gap-3">
                   <Image className="text-[#ff4d79]" size={20} />
@@ -1728,7 +1745,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                 </section>
               </>}
 
-              {activeTab === 'fonts' && <>
+              {activeTab === 'branding' && can('fonts.manage') && <>
               <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-purple-500/30 bg-[#111111] p-6">
                 <div className="flex items-center gap-3"><Type className="text-purple-400" size={20} /><div><h3 className="font-bold">Fontes da personalização</h3><p className="mt-1 text-xs text-gray-500">{(configDraft.fontes_personalizacao || []).filter(font => font.ativo).length} fontes ativas · WOFF2, TTF ou OTF</p></div></div>
                 <button type="button" onClick={() => setIsFontsEditorOpen(true)} className="rounded-xl bg-purple-500 px-5 py-3 text-xs font-bold hover:bg-purple-600">Gerenciar fontes</button>
@@ -1782,7 +1799,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
 
               <div className="flex justify-end border-t border-gray-800 pt-6">
                 <button type="submit" disabled={isSaving || isUploadingAdminAsset} className="admin-primary-action bg-[#ff4d79] px-12 py-4 rounded-full font-bold hover:bg-[#e6004c] transition-colors shadow-lg shadow-[#ff4d79]/20 disabled:opacity-50 flex items-center justify-center gap-2">
-                  {isSaving ? <><Loader2 size={18} className="animate-spin" /> Salvando...</> : activeTab === 'branding' ? 'Salvar identidade visual' : activeTab === 'fonts' ? 'Salvar fontes' : 'Salvar Todas as Configurações'}
+                  {isSaving ? <><Loader2 size={18} className="animate-spin" /> Salvando...</> : activeTab === 'branding' ? (can('branding.manage') ? 'Salvar identidade visual' : 'Salvar fontes') : 'Salvar Todas as Configurações'}
                 </button>
               </div>
             </form>
@@ -1861,7 +1878,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
       </main>
 
       {fullAdmin && activeTab === 'config' && nfeDefaultsOpen && <NfeDefaultsEditor api={nfeApi} onClose={() => setNfeDefaultsOpen(false)} />}
-      {isFontsEditorOpen && <EditorModal title="Fontes da personalização" compact={isUploadingFonts} busy={isUploadingAdminAsset} onClose={() => setIsFontsEditorOpen(false)}>
+      {isFontsEditorOpen && activeTab === 'branding' && can('fonts.manage') && <EditorModal title="Fontes da personalização" compact={isUploadingFonts} busy={isUploadingAdminAsset} onClose={() => setIsFontsEditorOpen(false)}>
         <PersonalizationFontLoader fonts={configDraft.fontes_personalizacao || []} includeInactive />
         <div className={isUploadingFonts ? "space-y-0" : "space-y-5"}>
           <div hidden={isUploadingFonts} className="space-y-5">

@@ -75,7 +75,7 @@ test('modal mostra Enter, tamanho e cor na prévia e no modelo em resolução or
 
 test('fontes TTF e OTF são validadas, publicadas e usadas no canvas do cliente', async ({ page }) => {
   await page.goto('/__e2e/admin');
-  await page.getByRole('button', { name: 'Fontes', exact: true }).click();
+  await page.getByRole('button', { name: 'Identidade Visual', exact: true }).click();
   await expect(page.getByLabel('Nome da fonte 1')).toHaveCount(0);
   const trigger = page.getByRole('button', { name: 'Gerenciar fontes' });
   await trigger.click();
@@ -91,7 +91,7 @@ test('fontes TTF e OTF são validadas, publicadas e usadas no canvas do cliente'
   await modal.getByRole('button', { name: 'Marcar todas', exact: true }).click();
   await modal.getByRole('button', { name: 'Concluir edição de fontes' }).click();
   await expect(trigger).toBeFocused();
-  await page.getByRole('button', { name: 'Salvar fontes' }).click();
+  await page.getByRole('button', { name: 'Salvar identidade visual' }).click();
   await page.getByRole('link', { name: 'Voltar para a Loja' }).click();
   if(!page.url().includes('/produto/')) await page.locator('#produto-livro-receitas').getByRole('link', {name:'Ver e configurar produto'}).click();
   const card = page.locator('#produtos article').filter({ has: page.getByRole('heading', { name: 'Livro de Receitas Personalizado' }) });
@@ -131,7 +131,7 @@ test('400 fonts are lazy on store entry and admin previews only fetch the visibl
   await expect(page.getByTestId('e2e-store')).toBeVisible();
   await expect.poll(() => fontRequests.size).toBe(0);
   await page.getByRole('link', { name: 'Área Admin', exact: true }).click();
-  await page.getByRole('button', { name: 'Fontes', exact: true }).click();
+  await page.getByRole('button', { name: 'Identidade Visual', exact: true }).click();
   await page.getByRole('button', { name: 'Gerenciar fontes', exact: true }).click();
   const modal = page.getByRole('dialog', { name: 'Fontes da personalização', exact: true });
   await expect(modal.getByText('Página 1 de 16 · 400 fontes', { exact: true })).toBeVisible();
@@ -145,7 +145,7 @@ test('a single selection uploads 400 valid font files and preserves the last fon
   test.setTimeout(90000);
   const font = await (await import('node:fs/promises')).readFile(path.join('e2e/fixtures', 'editor-font.ttf'));
   await page.goto('/__e2e/admin?font-upload-delay=40');
-  await page.getByRole('button', { name: 'Fontes', exact: true }).click();
+  await page.getByRole('button', { name: 'Identidade Visual', exact: true }).click();
   await page.getByRole('button', { name: 'Gerenciar fontes', exact: true }).click();
   const modal = page.getByRole('dialog', { name: 'Fontes da personalização', exact: true });
   await modal.locator('input[type=file]').setInputFiles(Array.from({ length: 400 }, (_, i) => ({ name: `Lote-${i}.ttf`, mimeType: 'font/ttf', buffer: font })));
@@ -162,7 +162,7 @@ test('a single selection uploads 400 valid font files and preserves the last fon
   await expect(fontName).toBeVisible();
   await expect(fontName).toHaveValue('Lote 399');
   await modal.getByRole('button', { name: 'Concluir edição de fontes', exact: true }).click();
-  await page.getByRole('button', { name: 'Salvar fontes', exact: true }).click();
+  await page.getByRole('button', { name: 'Salvar identidade visual', exact: true }).click();
   await expect(page.getByText('Configurações salvas com sucesso!', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Gerenciar fontes', exact: true }).click();
   await modal.getByLabel('Filtrar fontes', { exact: true }).fill('Lote 399');
@@ -173,7 +173,7 @@ test('a single selection uploads 400 valid font files and preserves the last fon
 
 test('bulk font activation applies across filters and pages without changing saved fonts on entry', async ({ page }) => {
   await page.goto('/__e2e/admin?font-count=40');
-  await page.getByRole('button', { name: 'Fontes', exact: true }).click();
+  await page.getByRole('button', { name: 'Identidade Visual', exact: true }).click();
   await page.getByRole('button', { name: 'Gerenciar fontes', exact: true }).click();
   const modal = page.getByRole('dialog', { name: 'Fontes da personalização', exact: true });
   await modal.getByLabel('Filtrar fontes', { exact: true }).fill('Fonte bulk 39');

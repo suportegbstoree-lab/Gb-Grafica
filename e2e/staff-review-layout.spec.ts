@@ -45,6 +45,13 @@ for (const { width, height, extra } of [
     await expect(actions.getByRole('button', { name: 'Excluir linha', exact: true })).toBeVisible();
     await expect(actions.getByRole('combobox', { name: 'Origem da linha 2' })).toBeVisible();
     await expect(actions.getByRole('button', { name: 'Adicionar observação', exact: true })).toBeVisible();
+    for (const label of ['Editar linha', 'Excluir linha', 'Adicionar observação']) {
+      const icon = actions.getByRole('button', { name: label, exact: true });
+      await expect(icon).toHaveClass(/admin-icon-action/);
+      await expect(icon).toHaveAttribute('title', label);
+      await expect(icon.locator('svg')).toBeVisible();
+      await expect(icon).toHaveText('');
+    }
     expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     expect(await list.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
     expect(await dialog.evaluate(el => el.getBoundingClientRect().width >= innerWidth * .9)).toBe(true);
@@ -57,7 +64,7 @@ for (const { width, height, extra } of [
         return Math.abs((Math.min(...bounds.map(b => b.left)) + Math.max(...bounds.map(b => b.right))) / 2 - (group.left + group.width / 2)) <= 2;
       });
       expect(centered).toBe(true);
-      const bottoms = await actions.locator(':scope > button, :scope > select').evaluateAll(elements => elements.map(el => el.getBoundingClientRect().top));
+      const bottoms = await actions.locator(':scope > button, :scope > select').evaluateAll(elements => elements.map(el => { const rect = el.getBoundingClientRect(); return rect.top + rect.height / 2; }));
       expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThanOrEqual(2);
       if (!extra) {
         // The deliberately long first name wraps instead of being clipped. A regular

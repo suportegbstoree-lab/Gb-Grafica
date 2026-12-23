@@ -1,4 +1,6 @@
 import React from "react";
+import { MessageSquarePlus, Pencil, Trash2 } from "lucide-react";
+import AdminActionButton from "./AdminActionButton";
 import EditorModal from "./EditorModal";
 import StaffPdfMarketplaceSelect from "./StaffPdfMarketplaceSelect";
 import type { StaffPdfMarketplace } from "../lib/staffPdfMarketplace";
@@ -396,40 +398,26 @@ export default function StaffPdfImportTable({
                         </>
                       ) : (
                         <>
-                          <button
-                            type="button"
-                            className={button}
-                            disabled={
-                              applying || !!editing || !!observing || removing !== undefined || confirmBulk
-                            }
+                          <AdminActionButton icon={Pencil} label="Editar linha"
+                            disabled={applying || !!editing || !!observing || removing !== undefined || confirmBulk}
                             onClick={() => {
                               setNotice("");
                               setEditing({ index, cells: cells.slice() });
-                            }}
-                          >
-                            Editar linha
-                          </button>
-                          <button
-                            type="button"
-                            className={button}
-                            disabled={
-                              applying || !!editing || !!observing || removing !== undefined || confirmBulk
-                            }
+                            }} />
+                          <AdminActionButton icon={Trash2} danger label="Excluir linha"
+                            disabled={applying || !!editing || !!observing || removing !== undefined || confirmBulk}
                             onClick={() => {
                               setNotice("");
                               setRemoving(index);
-                            }}
-                          >
-                            Excluir linha
-                          </button>
+                            }} />
                           {onMarketplace && (
                             <StaffPdfMarketplaceSelect label={"Origem da linha " + (index + 1)}
                               value={marketplace} disabled={applying || marketplaceLocked || !!editing || !!observing || removing !== undefined || confirmBulk}
                               onChange={channel => void onMarketplace(index, channel)} />
                           )}
-                          {onObserve && <button type="button" className={button}
+                          {onObserve && <AdminActionButton icon={MessageSquarePlus} label="Adicionar observação"
                             disabled={applying || !!editing || !!observing || removing !== undefined || confirmBulk}
-                            onClick={() => { setNotice(""); setObserving({ index, note: "" }); }}>Adicionar observação</button>}
+                            onClick={() => { setNotice(""); setObserving({ index, note: "" }); }} />}
                         </>
                       )}
                       </div>

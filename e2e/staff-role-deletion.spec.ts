@@ -4,6 +4,7 @@ test('role deletion asks for confirmation, removes assignment options and preser
   await page.goto('/admin/staff');
   await page.getByLabel('Nome do novo cargo', { exact: true }).fill('Atendimento temporário');
   await page.getByRole('button', { name: 'Criar cargo', exact: true }).click();
+  await page.getByRole('button', { name: 'Atendimento temporário', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Atendimento temporário: Consultar pedidos e fichas de produção', exact: true }).check();
   await page.getByRole('button', { name: 'Salvar permissões de Atendimento temporário', exact: true }).click();
   await page.getByLabel('Nome do funcionário', { exact: true }).fill('Ana Teste');
@@ -35,6 +36,9 @@ test('role deletion asks for confirmation, removes assignment options and preser
 test('default role deletion works on mobile and can be cancelled without discarding edited permissions', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/admin/staff');
+  const designer = page.getByRole('button', { name: 'Designer', exact: true });
+  await expect(designer).toHaveAttribute('aria-expanded', 'false');
+  await designer.click();
   const changed = page.getByRole('checkbox', { name: 'Designer: Gerenciar categorias', exact: true }); await changed.check();
   const remove = page.getByRole('button', { name: 'Excluir cargo Designer', exact: true });
   await remove.click();
@@ -46,5 +50,6 @@ test('default role deletion works on mobile and can be cancelled without discard
   await expect(remove).toHaveCount(0);
   await expect(page.getByLabel('Função', { exact: true })).toHaveValue('none');
   await expect(page.getByRole('button', { name: 'Aplicar função', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Gestor de Produtos', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Excluir cargo Gestor de Produtos', exact: true })).toBeVisible();
 });

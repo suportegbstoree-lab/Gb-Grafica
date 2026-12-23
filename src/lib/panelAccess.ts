@@ -1,6 +1,6 @@
 import type { StaffPermission } from './staffAccess';
 
-export type PanelSection = 'products' | 'categories' | 'orders' | 'shipment-labels' | 'promotions' | 'branding' | 'fonts' | 'config' | 'staff' | 'operations' | 'email' | 'bundles' | 'documents' | 'imported-labels' | 'production' | 'checkout-orders' | 'variation-types' | 'coupons';
+export type PanelSection = 'products' | 'categories' | 'orders' | 'shipment-labels' | 'promotions' | 'branding' | 'config' | 'staff' | 'operations' | 'email' | 'bundles' | 'documents' | 'imported-labels' | 'production' | 'checkout-orders' | 'variation-types' | 'coupons';
 const SECTION_PERMISSIONS: Record<PanelSection, readonly StaffPermission[]> = {
   operations: ['operations.manage','operations.self'],
   documents:['documents.generate','documents.templates.manage'],
@@ -12,7 +12,7 @@ const SECTION_PERMISSIONS: Record<PanelSection, readonly StaffPermission[]> = {
   products: ['products.manage', 'products.images', 'products.personalization'],
   'variation-types': ['products.manage'], coupons: ['coupons.manage'],
   categories: ['categories.manage'], orders: ['orders.read'], 'shipment-labels': ['shipments.read'], promotions: ['promotions.manage'],
-  branding: ['branding.manage'], fonts: ['fonts.manage'], config: ['settings.manage'], staff: [],
+  branding: ['branding.manage', 'fonts.manage'], config: ['settings.manage'], staff: [],
 };
 
 /** A role name never substitutes for its live policy. Staff management is root-admin only. */
