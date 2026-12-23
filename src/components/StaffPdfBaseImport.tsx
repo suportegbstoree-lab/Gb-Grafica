@@ -28,9 +28,9 @@ interface UploadRow extends ImportFiles {
   error?: string;
 }
 const field =
-  "mt-1 block w-full rounded-lg border border-gray-700 bg-black p-2";
+  "ui-field mt-1 block w-full border border-gray-700 bg-black";
 const button =
-  "rounded-lg border border-gray-700 px-3 py-2 text-sm disabled:opacity-40";
+  "ui-button border border-gray-700 disabled:opacity-40";
 
 export default function StaffPdfBaseImport({
   api,
@@ -446,7 +446,7 @@ export default function StaffPdfBaseImport({
                           (row.replacement
                             ? "Já existe. Marque para substituir."
                             : "Novo PDF")}</span>
-                      {row.status === "ready" && row.storedBaseId && onEditBase && <button type="button" disabled={busy || !bases.some(base => base.id === row.storedBaseId)} className="mt-2 block rounded-lg border border-pink-400/50 px-3 py-2 font-semibold text-pink-200" onClick={() => { const id = row.storedBaseId!; setRows(undefined); onEditBase(id); }}>{editLabel}</button>}
+                      {row.status === "ready" && row.storedBaseId && onEditBase && <button type="button" disabled={busy || !bases.some(base => base.id === row.storedBaseId)} className="ui-button ui-button--secondary mt-2 block text-pink-200" onClick={() => { const id = row.storedBaseId!; setRows(undefined); onEditBase(id); }}>{editLabel}</button>}
                     </td>
                   </tr>
                 ))}

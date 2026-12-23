@@ -68,7 +68,7 @@ export default function WorkdayBar({ api = workApi }: { api?: WorkApi }) {
             <button
               disabled={busy}
               onClick={() => void change("break")}
-              className="rounded-lg border border-gray-700 px-3 py-2 text-xs"
+              className="ui-button ui-button--secondary"
             >
               Iniciar intervalo
             </button>
@@ -77,7 +77,7 @@ export default function WorkdayBar({ api = workApi }: { api?: WorkApi }) {
             <button
               disabled={busy}
               onClick={() => void change("return")}
-              className="rounded-lg border border-gray-700 px-3 py-2 text-xs"
+              className="ui-button ui-button--secondary"
             >
               Retornar do intervalo
             </button>
@@ -86,7 +86,7 @@ export default function WorkdayBar({ api = workApi }: { api?: WorkApi }) {
             <button
               disabled={busy}
               onClick={() => void change("close")}
-              className="rounded-lg border border-gray-700 px-3 py-2 text-xs"
+              className="ui-button ui-button--secondary"
             >
               Encerrar expediente
             </button>
@@ -95,7 +95,7 @@ export default function WorkdayBar({ api = workApi }: { api?: WorkApi }) {
             <button
               disabled={busy}
               onClick={() => void change("resume")}
-              className="rounded-lg border border-gray-700 px-3 py-2 text-xs"
+              className="ui-button ui-button--secondary"
             >
               Retomar expediente
             </button>

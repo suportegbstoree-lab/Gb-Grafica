@@ -6,9 +6,9 @@ import WorkshopPackedHistory from './WorkshopPackedHistory';
 import ConfirmDialog from './ConfirmDialog';
 import EditorModal from './EditorModal';
 
-const button = 'rounded-lg border border-gray-700 px-4 py-2.5 text-sm font-semibold hover:border-pink-400 disabled:opacity-40';
-const primary = button + ' bg-pink-600 hover:bg-pink-500';
-const field = 'min-w-0 w-full rounded-lg border border-gray-700 bg-black p-3';
+const button = 'ui-button border border-gray-700 hover:border-pink-400 disabled:opacity-40';
+const primary = button + ' ui-button--primary';
+const field = 'ui-field min-w-0 w-full border border-gray-700 bg-black';
 const labelKey = (label: CheckoutSession['labels'][number]) => `${label.importId}:${label.revision}:${label.number}`;
 export default function WorkshopCheckout({ api, owner = 'current', canManage = false, canBypass = false }: {
   api?: CheckoutApi; owner?: string; canManage?: boolean; canBypass?: boolean;

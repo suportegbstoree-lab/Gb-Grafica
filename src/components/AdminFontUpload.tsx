@@ -126,13 +126,13 @@ export default function AdminFontUpload({
       )
     : 0;
   const button =
-    "rounded-lg border border-gray-700 px-4 py-2 text-xs font-bold disabled:opacity-40";
+    "ui-button border border-gray-700 disabled:opacity-40";
   return (
     <section aria-label="Envio de fontes" className="space-y-3">
       {!busy && (
         <>
           <p className="text-sm text-gray-400">{fonts.length} de {MAX_PERSONALIZATION_FONTS} fontes cadastradas. Envie os arquivos e salve ao concluir.</p>
-          <label className="flex w-fit cursor-pointer rounded-lg bg-purple-500 px-5 py-3 text-xs font-bold text-white">
+          <label className="ui-button ui-button--secondary flex w-fit items-center">
             Enviar fonte WOFF2, TTF ou OTF
             <UploadInput
               multiple

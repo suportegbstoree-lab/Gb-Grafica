@@ -24,7 +24,7 @@ import {
 } from "../lib/staffPdf";
 import UploadInput from "./UploadInput";
 const field =
-  "mt-2 w-full rounded-lg border border-gray-700 bg-black px-3 py-2 text-sm";
+  "ui-field mt-2 w-full border border-gray-700 bg-black";
 const searchableName = (value: string) =>
   value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
@@ -76,7 +76,7 @@ function LibrarySelect({
           aria-label={`Buscar ${label.toLowerCase()}`}
           aria-expanded={searching}
           aria-controls={filterId}
-          className="rounded-lg border border-gray-700 p-2"
+          className="ui-button ui-button--secondary"
           onClick={() => {
             setSearching(!searching);
             setQuery("");
@@ -228,7 +228,7 @@ export default function ProductProductionEditor({
           <button
             type="button"
             onClick={() => void run(async () => setLibrary(await api.list()))}
-            className="rounded-lg border border-gray-600 px-4 py-3 text-sm"
+            className="ui-button ui-button--secondary"
           >
             Carregar bases e moldes da oficina
           </button>
@@ -288,7 +288,7 @@ export default function ProductProductionEditor({
               <button
                 type="button"
                 disabled={!baseId || !layoutId}
-                className="rounded-lg bg-purple-500 px-4 py-3 text-sm disabled:opacity-40"
+                className="ui-button ui-button--primary disabled:opacity-40"
                 onClick={() =>
                   void run(async () => {
                     if (!base || !layout || !product.id)

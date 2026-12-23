@@ -8,7 +8,7 @@ import { retryStaffPdfRateLimit } from '../services/staffPdfBatchService';
 import { findStaffLabelMatches } from '../services/staffLabelMatches';
 import ConfirmDialog from './ConfirmDialog';
 
-const button = 'rounded-lg border border-gray-700 px-3 py-2 text-sm hover:border-pink-400 disabled:opacity-40';
+const button = 'ui-button border border-gray-700 hover:border-pink-400 disabled:opacity-40';
 const dateLabel = (day: string | null) => day ? day.split('-').reverse().join('/') : 'Sem prazo';
 export default function WorkshopProduction({ api, canManage = false, labelCategories }: { api?: WorkshopProductionApi; canManage?: boolean; labelCategories?: LabelCategoryApi }) {
   const [day, setDay] = React.useState(() => productionDay());
@@ -174,11 +174,11 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
       <summary className="cursor-pointer font-semibold">Pedidos e registros de embalagem e envio</summary>
       <p className="my-3 text-sm text-gray-400">Consulte os pedidos e atualize a embalagem ou o envio.</p>
       <div className="my-4 flex flex-wrap items-end gap-3">
-        <label className="grid gap-1 text-sm">Buscar pedido ou rastreio<input className="rounded-lg border border-gray-700 bg-black p-2" value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} /></label>
-        <label className="grid gap-1 text-sm">Mostrar<select aria-label="Mostrar" className="rounded-lg border border-gray-700 bg-black p-2" value={filter} onChange={event => { setFilter(event.target.value); setPage(0); }}>
+        <label className="grid gap-1 text-sm">Buscar pedido ou rastreio<input className="ui-field border border-gray-700 bg-black" value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} /></label>
+        <label className="grid gap-1 text-sm">Mostrar<select aria-label="Mostrar" className="ui-field border border-gray-700 bg-black" value={filter} onChange={event => { setFilter(event.target.value); setPage(0); }}>
           <option value="open">Não enviados</option><option value="today">Prazo para hoje</option><option value="overdue">Atrasados</option><option value="all">Todos</option><option value="cancelled">Cancelados</option>
         </select></label>
-        {canManage && <label className="grid gap-1 text-sm">Data do registro<input type="date" max={day} value={recordDay} className="rounded-lg border border-gray-700 bg-black p-2" onChange={event => setRecordDay(event.target.value)} /></label>}
+        {canManage && <label className="grid gap-1 text-sm">Data do registro<input type="date" max={day} value={recordDay} className="ui-field border border-gray-700 bg-black" onChange={event => setRecordDay(event.target.value)} /></label>}
       </div>
       {canManage && <div className="mb-4 flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-2 text-sm sm:hidden"><input aria-label="Selecionar pedidos desta página" type="checkbox" disabled={busy || !rows.some(row => !row.cancelled)} checked={rows.some(row => !row.cancelled) && rows.filter(row => !row.cancelled).every(row => selected.has(row.id))} onChange={event => rows.filter(row => !row.cancelled).forEach(row => select(row.id, event.target.checked))} />Selecionar esta página</label>

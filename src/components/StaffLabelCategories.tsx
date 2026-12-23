@@ -28,8 +28,8 @@ import { LabelExclusionError } from "../services/staffLabelExclusion";
 import { listLabelImports, readLabelImport, forgetLocalLabelImport } from "../services/staffLabelImport";
 
 const button =
-  "rounded-lg border border-gray-700 px-3 py-2 text-sm hover:border-pink-400 focus-visible:outline-pink-400 disabled:opacity-50";
-const input = "min-w-0 rounded-lg border border-gray-700 bg-black p-2 text-sm";
+  "ui-button border border-gray-700 hover:border-pink-400 focus-visible:outline-pink-400 disabled:opacity-50";
+const input = "ui-field min-w-0 border border-gray-700 bg-black";
 const emptyDirectory: LabelCategoryDirectory = { categories: [], assignments: {} };
 function productName(p: ImportedProduct) {
   return [p.description, p.variation, p.sku && "SKU " + p.sku].filter(Boolean).join(" · ");

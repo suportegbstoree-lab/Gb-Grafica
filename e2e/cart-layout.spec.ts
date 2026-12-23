@@ -48,6 +48,8 @@ for (const width of [320, 390, 768, 1024, 1280, 1600]) {
     await productEditor.getByLabel('Preço base sem opções', { exact: true }).fill('12345,67');
     await productEditor.getByRole('button', { name: 'Salvar Produto', exact: true }).click();
     await expect(productEditor).toHaveCount(0);
+    const menu = page.getByRole('button', { name: 'Abrir menu', exact: true });
+    if (await menu.isVisible()) await menu.click();
     await page.getByRole('link', { name: 'Voltar para a Loja' }).click();
     if(!page.url().includes('/produto/')) await page.locator('#produto-livro-receitas').getByRole('link', {name:'Ver e configurar produto'}).click();
   const card = page.locator('#produto-livro-receitas');

@@ -73,7 +73,7 @@ export default function StaffPdfPicker({
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          className="mt-1 block w-full rounded-lg border border-gray-700 bg-black p-2"
+          className="ui-field mt-1 block w-full border border-gray-700 bg-black"
         />
       </label>
       <div className="mt-3 space-y-4">

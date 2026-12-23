@@ -75,7 +75,7 @@ export default function CatalogProductCard({
             <Link
               to={`/produto/${encodeURIComponent(product.id)}`}
               aria-label="Ver e configurar produto"
-              className="store-catalog-action flex min-h-11 items-center justify-center rounded-lg border border-gray-200 px-2 text-center text-sm font-bold text-gray-900 md:mt-3 md:block md:rounded-xl md:border-0 md:bg-gray-900 md:px-4 md:py-4 md:text-xs md:font-black md:uppercase md:tracking-wide md:text-white"
+              className="ui-button ui-button--secondary store-catalog-action flex items-center justify-center text-center md:mt-3"
             >
               <span className="hidden md:inline">Ver e configurar produto</span>
               <span className="md:hidden">Ver produto</span>
@@ -97,7 +97,7 @@ export default function CatalogProductCard({
                   });
               }}
               aria-label="Adicionar ao Carrinho"
-              className="store-catalog-action min-h-11 w-full rounded-lg bg-gray-900 px-2 text-sm font-bold text-white disabled:opacity-40 md:mt-3 md:rounded-xl md:px-4 md:py-4 md:text-xs md:font-black md:uppercase md:tracking-wide"
+              className="ui-button ui-button--primary store-catalog-action w-full md:mt-3"
             >
               <span className="hidden md:inline">Adicionar ao Carrinho</span>
               <span className="md:hidden">Adicionar</span>

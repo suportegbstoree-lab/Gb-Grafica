@@ -14,11 +14,11 @@ import type { SalesAdminApi } from "../services/salesService";
 import type { Anuncio, Category } from "../types";
 
 const field =
-  "mt-1 block w-full rounded-lg border border-gray-700 bg-black px-3 py-2";
+  "ui-field mt-1 block w-full border border-gray-700 bg-black";
 const primary =
-  "rounded-lg bg-[#ff4d79] px-4 py-2 font-bold disabled:opacity-40";
+  "ui-button ui-button--primary disabled:opacity-40";
 const secondary =
-  "rounded-lg border border-gray-700 px-3 py-2 hover:border-pink-500 disabled:opacity-40";
+  "ui-button border border-gray-700 hover:border-pink-500 disabled:opacity-40";
 
 type ConfirmDelete = (label: string, run: () => Promise<void>) => void;
 

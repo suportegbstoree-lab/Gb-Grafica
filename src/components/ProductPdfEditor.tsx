@@ -204,7 +204,7 @@ export default function ProductPdfEditor({
     <button
       type="button"
       disabled={busy || !recipe || !!fontError || (textEnabled && !text.trim())}
-      className="rounded-lg bg-pink-600 px-5 py-3 font-bold disabled:opacity-40"
+      className="ui-button ui-button--primary disabled:opacity-40"
       onClick={async () => {
         setBusy(true);
         setError("");
@@ -250,7 +250,7 @@ export default function ProductPdfEditor({
                 setError("");
                 setText(event.target.value);
               }}
-              className="mt-2 w-full rounded-lg border border-gray-600 bg-black p-3"
+              className="ui-field mt-2 w-full border border-gray-600 bg-black"
             />
           </label>
         )}
@@ -270,7 +270,7 @@ export default function ProductPdfEditor({
               aria-label="Página da prévia"
               value={visiblePages[0]}
               onChange={(event) => setPage(Number(event.target.value))}
-              className="ml-3 rounded border border-gray-600 bg-black p-2"
+              className="ui-field ml-3 border border-gray-600 bg-black"
             >
               {binding.pdf.pages.map((_, i) => (
                 <option key={i} value={i}>

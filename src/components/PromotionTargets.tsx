@@ -32,7 +32,7 @@ export default function PromotionTargets({
               alvoNomes: [],
             })
           }
-          className="ml-3 rounded border border-gray-700 bg-black p-2"
+          className="ui-field ml-3 border border-gray-700 bg-black"
         >
           <option value="produto">Produtos selecionados</option>
           <option value="categoria">Categorias inteiras</option>
@@ -49,7 +49,7 @@ export default function PromotionTargets({
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         placeholder="Buscar por nome ou categoria"
-        className="w-full rounded border border-gray-700 bg-black p-3"
+        className="ui-field w-full border border-gray-700 bg-black"
       />
       <div className="max-h-64 space-y-2 overflow-y-auto">
         {targets

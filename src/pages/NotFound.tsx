@@ -21,7 +21,7 @@ export default function NotFound() {
         </p>
         <Link
           to="/"
-          className="mt-7 inline-flex items-center gap-2 rounded-full bg-gray-900 px-7 py-4 text-xs font-black uppercase tracking-widest text-white transition-colors hover:bg-pink-500"
+          className="ui-button ui-button--primary mt-7 inline-flex items-center gap-2"
         >
           <ArrowLeft size={16} aria-hidden="true" /> Voltar à loja
         </Link>

@@ -15,8 +15,8 @@ import ManualDeadlineFilter from './ManualDeadlineFilter';
 import type { ManualDeadlineRange } from '../lib/manualDeadlineRange';
 const FreePdfEditor = React.lazy(() => import("./FreePdfEditor"));
 
-const button = 'rounded-lg border border-gray-700 px-3 py-2.5 text-sm font-semibold hover:border-pink-400 disabled:opacity-40';
-const field = 'min-w-0 w-full rounded-lg border border-gray-700 bg-black p-2.5 text-sm';
+const button = 'ui-button border border-gray-700 hover:border-pink-400 disabled:opacity-40';
+const field = 'ui-field min-w-0 w-full border border-gray-700 bg-black';
 
 function LabelPreview({ entry, api, onClose, onEdit, canEdit }: { entry: ManualLabelEntry; api: NonNullable<StaffPdfApi['labelCategories']>; onClose(): void; onEdit(): void; canEdit: boolean }) {
   const canvas = React.useRef<HTMLCanvasElement>(null), [error, setError] = React.useState(''), [ready, setReady] = React.useState(false), [attempt, setAttempt] = React.useState(0);

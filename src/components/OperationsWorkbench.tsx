@@ -7,7 +7,7 @@ import { durationLabel } from "./WorkdayBar";
 import { ACTIVITY_LABELS } from "../lib/staffActivity";
 import { downloadPersonalization } from "../services/personalizationExport";
 const button =
-  "rounded-lg border border-gray-700 px-4 py-2 text-sm font-bold disabled:opacity-40";
+  "ui-button border border-gray-700 disabled:opacity-40";
 export default function OperationsWorkbench({
   workClient = workApi,
   fullAdmin = false,
@@ -115,7 +115,7 @@ export default function OperationsWorkbench({
                 aria-label="Período da produtividade"
                 value={period}
                 onChange={(e) => filter({ period: e.target.value })}
-                className="ml-3 rounded-lg border border-gray-700 bg-black p-3"
+                className="ui-field ml-3 border border-gray-700 bg-black"
               >
                 <option value="day">Hoje</option>
                 <option value="week">Últimos 7 dias</option>
@@ -129,7 +129,7 @@ export default function OperationsWorkbench({
                   aria-label="Filtrar funcionário"
                   value={employee}
                   onChange={(e) => filter({ employee: e.target.value })}
-                  className="ml-3 rounded-lg border border-gray-700 bg-black p-3"
+                  className="ui-field ml-3 border border-gray-700 bg-black"
                 >
                   <option value="">Todos</option>
                   {people.map((person) => (

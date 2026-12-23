@@ -36,7 +36,7 @@ function PreviewFrame({ html }: { html: string }) {
   ) : null;
 }
 const inputClass =
-  "mt-2 w-full rounded-lg border border-gray-700 bg-black p-3 text-white disabled:opacity-60";
+  "ui-field mt-2 w-full border border-gray-700 bg-black text-white disabled:opacity-60";
 export default function EmailCampaignEditor({
   campaign,
   api,
@@ -145,7 +145,7 @@ export default function EmailCampaignEditor({
             type="submit"
             form={`${fieldsId}-form`}
             disabled={saving}
-            className="flex items-center justify-center gap-2 rounded-xl bg-pink-500 px-5 py-3 text-xs font-bold disabled:opacity-50"
+            className="ui-button ui-button--primary flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {saving && <Loader2 size={16} className="animate-spin" />}
             {saving
@@ -274,7 +274,7 @@ export default function EmailCampaignEditor({
                 <button
                   type="button"
                   onClick={() => setRetry((value) => value + 1)}
-                  className="mt-3 rounded-lg border border-red-400 px-3 py-2"
+                  className="ui-button ui-button--danger mt-3"
                 >
                   Tentar prévia novamente
                 </button>

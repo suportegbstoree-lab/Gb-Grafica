@@ -12,7 +12,7 @@ const addressFields = [
   ['cep', 'CEP'], ['street', 'Rua'], ['number', 'Número'], ['complement', 'Complemento'],
   ['neighborhood', 'Bairro'], ['city', 'Cidade'], ['state', 'Estado (UF)'],
 ] as const;
-const inputClass = 'mt-2 w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-gray-900';
+const inputClass = 'ui-field mt-2 w-full border border-gray-200 bg-gray-50 text-gray-900';
 export default function CustomerProfile({
   uid,
   email,
@@ -169,7 +169,7 @@ export default function CustomerProfile({
               <div className="flex items-end gap-2">
                 <div className="min-w-0 flex-1">{field(addressFields[0])}</div>
                 <button type="button" onClick={() => void consultCep()} disabled={!profile.cep.trim()}
-                  className="shrink-0 rounded-xl border border-gray-200 px-3 py-3 text-sm font-bold hover:border-pink-500 disabled:opacity-50">
+                  className="ui-button ui-button--secondary shrink-0 hover:border-pink-500 disabled:opacity-50">
                   {lookupBusy ? 'Consultando…' : 'Buscar CEP'}
                 </button>
               </div>
@@ -195,9 +195,9 @@ export default function CustomerProfile({
               <button type="button" onClick={() => setProfile(current => ({ ...current, fiscalRecipient: null }))}
                 className="rounded-lg px-3 py-2 text-sm font-bold text-pink-600 hover:bg-pink-50">Usar dados do pagador</button>
             </> : <button type="button" onClick={() => setProfile(current => ({ ...current, fiscalRecipient: EMPTY_NFE_RECIPIENT }))}
-              className="rounded-lg border border-gray-200 px-3 py-2 text-sm font-bold hover:border-pink-500">Salvar outro destinatário</button>}
+              className="ui-button ui-button--secondary hover:border-pink-500">Salvar outro destinatário</button>}
           </fieldset>
-          <button disabled={busy || lookupBusy} className="rounded-xl bg-pink-500 px-5 py-3 font-bold text-white hover:bg-pink-600 disabled:opacity-50">
+          <button disabled={busy || lookupBusy} className="ui-button ui-button--primary disabled:opacity-50">
             {busy ? 'Salvando...' : 'Salvar meus dados'}
           </button>
         </form>

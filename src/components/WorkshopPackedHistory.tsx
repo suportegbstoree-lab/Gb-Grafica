@@ -1,8 +1,8 @@
 import React from 'react';
 import type { CheckoutApi } from '../lib/workshopCheckout';
 import type { ProductionOrder } from '../lib/workshopProduction';
-const button = 'rounded-lg border border-gray-700 px-3 py-2 text-sm hover:border-pink-400 disabled:opacity-40';
-const field = 'min-w-0 w-full rounded-lg border border-gray-700 bg-black p-2';
+const button = 'ui-button border border-gray-700 hover:border-pink-400 disabled:opacity-40';
+const field = 'ui-field min-w-0 w-full border border-gray-700 bg-black';
 export default function WorkshopPackedHistory({ api, disabled, onOpen }: {
   api: CheckoutApi; disabled: boolean; onOpen: (barcode: string) => void;
 }) {

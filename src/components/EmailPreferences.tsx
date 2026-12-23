@@ -15,7 +15,7 @@ export default function EmailPreferences({ api = emailApi }: { api?: EmailApi })
       <label className="flex items-start gap-3"><input className="mt-1" type="checkbox" checked={value.promotions} onChange={event => setValue({ ...value, promotions: event.target.checked })} /><span>Receber promoções</span></label>
       <label className="flex items-start gap-3"><input className="mt-1" type="checkbox" checked={value.news} onChange={event => setValue({ ...value, news: event.target.checked })} /><span>Receber novidades e informativos</span></label>
       <p className="text-xs opacity-70">As opções são desmarcadas por padrão. Você pode desativá-las aqui ou pelo link de descadastro nas mensagens.</p>
-      <button type="submit" className="rounded-xl bg-[#d14d8c] px-5 py-3 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Salvando...' : 'Salvar preferências'}</button>
+      <button type="submit" className="ui-button ui-button--primary disabled:opacity-50">{busy ? 'Salvando...' : 'Salvar preferências'}</button>
     </fieldset>}
   </form>;
 }

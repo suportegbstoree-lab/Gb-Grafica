@@ -4,7 +4,7 @@ import { labelPdfFile } from "../services/staffLabelArchive";
 import EditorModal from "./EditorModal";
 
 const button =
-  "rounded-lg border border-gray-700 px-3 py-2 text-sm hover:border-pink-400 focus-visible:outline-pink-400 disabled:opacity-50";
+  "ui-button border border-gray-700 hover:border-pink-400 focus-visible:outline-pink-400 disabled:opacity-50";
 
 export default function StaffLabelViewer({
   api,

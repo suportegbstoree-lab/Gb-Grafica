@@ -11,7 +11,7 @@ import EditorModal from "./EditorModal";
 import StaffPdfPreview from "./StaffPdfPreview";
 import { StaffPdfTextColor } from "./StaffPdfTextControls";
 
-const input = "mt-1 block w-full rounded-lg border border-gray-700 bg-black p-2";
+const input = "ui-field mt-1 block w-full border border-gray-700 bg-black";
 export default function StaffPdfCompoundMarkerEditor({
   value, bases, readBase, onClose, onSave,
 }: {
@@ -76,7 +76,7 @@ export default function StaffPdfCompoundMarkerEditor({
   return (
     <EditorModal wide title="Identificador visual" busy={busy} onClose={onClose} closeLabel="Fechar identificador visual" doneLabel="Voltar" footerText=""
       footerActions={<button type="button" disabled={busy}
-        className="rounded-lg bg-pink-600 px-4 py-2 font-bold disabled:opacity-40" onClick={() => void save()}>Salvar identificador</button>}>
+        className="ui-button ui-button--primary disabled:opacity-40" onClick={() => void save()}>Salvar identificador</button>}>
       <p className="mb-3 text-sm text-gray-300">O identificador fica na primeira página e mostra a origem do pedido quando informada. Se o rastreio se repetir no mesmo lote, ele também marca o pedido como composto. Use uma base de exemplo para conferir a posição.</p>
       {error && <p role="alert" className="mb-3 text-red-300">{error}</p>}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
@@ -111,9 +111,9 @@ export default function StaffPdfCompoundMarkerEditor({
             </select>
           </label>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="rounded border border-gray-700 p-2 disabled:opacity-40" disabled={!selectedId || checking}
+            <button type="button" className="ui-button ui-button--secondary disabled:opacity-40" disabled={!selectedId || checking}
               onClick={() => setPreviewSettings({ ...marker })}>Atualizar prévia</button>
-            <button type="button" className="rounded border border-gray-700 p-2" onClick={() => {
+            <button type="button" className="ui-button ui-button--secondary" onClick={() => {
               setMarker(DEFAULT_STAFF_PDF_COMPOUND_MARKER);
               setPreviewSettings({ ...DEFAULT_STAFF_PDF_COMPOUND_MARKER });
             }}>Restaurar padrão</button>

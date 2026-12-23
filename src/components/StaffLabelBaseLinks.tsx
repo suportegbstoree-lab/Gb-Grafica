@@ -14,7 +14,7 @@ import StaffPdfPicker from "./StaffPdfPicker";
 import ConfirmDialog from "./ConfirmDialog";
 
 const button =
-  "rounded-lg border border-gray-700 px-3 py-2 text-sm hover:border-pink-400 focus-visible:outline-pink-400 disabled:opacity-50";
+  "ui-button border border-gray-700 hover:border-pink-400 focus-visible:outline-pink-400 disabled:opacity-50";
 type ProductGroup = { identity: string; product: ImportedProduct; pages: Set<number> };
 export default function StaffLabelBaseLinks({
   pages,
@@ -165,7 +165,7 @@ export default function StaffLabelBaseLinks({
         <label className="grid gap-1 text-sm">
           Filtrar produtos para vincular
           <input
-            className="min-w-0 rounded-lg border border-gray-700 bg-black p-2"
+            className="ui-field min-w-0 border border-gray-700 bg-black"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />

@@ -87,8 +87,8 @@ export default function PersonalizationViewer({ document: model, onClose, allowD
           </div>
           <span className="text-xs text-gray-500" aria-live="polite">{size.width > 0 && `${size.width} × ${size.height} px`}{zoom !== null && ` · ${Math.round(zoom * 100)}%`}</span>
           {allowDownload && <div className="ml-auto flex flex-wrap gap-2">
-            <button type="button" disabled={exporting} onClick={() => void download('jpg')} className="flex items-center gap-1 rounded-lg border border-gray-300 px-3 py-2 text-xs font-bold disabled:opacity-50"><Download size={14} /> JPG desta face</button>
-            <button type="button" disabled={exporting} onClick={() => void download('pdf')} className="flex items-center gap-1 rounded-lg bg-gray-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"><Download size={14} /> {exporting ? 'Exportando...' : 'Baixar PDF'}</button>
+            <button type="button" disabled={exporting} onClick={() => void download('jpg')} className="ui-button ui-button--secondary flex items-center gap-1 disabled:opacity-50"><Download size={14} /> JPG desta face</button>
+            <button type="button" disabled={exporting} onClick={() => void download('pdf')} className="ui-button ui-button--primary flex items-center gap-1 disabled:opacity-50"><Download size={14} /> {exporting ? 'Exportando...' : 'Baixar PDF'}</button>
           </div>}
         </div>
         {model.printProfile && <div className="max-h-40 shrink-0 overflow-auto px-3 py-2"><PrintProfileNotice profile={model.printProfile} width={size.width} height={size.height} /></div>}

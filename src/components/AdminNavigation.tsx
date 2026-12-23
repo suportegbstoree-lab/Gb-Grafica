@@ -53,7 +53,7 @@ export default function AdminNavigation({ allowed, active, roles, layout, onSele
     <nav aria-label="Seções administrativas" className="flex gap-2 overflow-x-auto pb-2 lg:block lg:space-y-2 lg:overflow-visible lg:pb-0">
       {visible.map(({ id, label, Icon }) => <button key={id} type="button" onClick={() => onSelect(id)}
         aria-current={active === id ? 'page' : undefined}
-        className={cn('flex w-auto shrink-0 items-center gap-3 rounded-lg px-4 py-3 text-sm font-bold transition-colors lg:w-full', active === id ? 'bg-[#ff4d79] text-white' : 'text-gray-400 hover:bg-gray-800')}>
+        className={cn('flex w-auto shrink-0 items-center gap-3 rounded-lg px-4 py-2.5 text-sm font-semibold transition-colors lg:w-full', active === id ? 'bg-[#ff4d79]/15 text-pink-200' : 'text-gray-400 hover:bg-gray-800')}>
         <Icon size={18} aria-hidden="true" />{label}
       </button>)}
     </nav>

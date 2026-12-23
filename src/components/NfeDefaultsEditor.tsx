@@ -63,7 +63,7 @@ export default function NfeDefaultsEditor({ onClose, api = nfeAdminApi }: { onCl
 
   return <EditorModal title="Configuração de NF-e" busy={busy} onClose={onClose} closeLabel="Fechar configuração de NF-e" doneLabel="Voltar" footerText=""
     footerActions={<button type="submit" form="nfe-defaults-form" disabled={busy || !config}
-      className="rounded-lg bg-pink-600 px-4 py-2 text-sm font-bold hover:bg-pink-700 disabled:opacity-40">Salvar configuração fiscal</button>}>
+      className="ui-button ui-button--primary disabled:opacity-40">Salvar configuração fiscal</button>}>
     <p className="text-sm text-gray-400">Use os dados fiscais confirmados pela contabilidade. Você pode salvar a configuração em etapas.</p>
     {error && <p role="alert" className="mt-3 rounded-lg bg-red-950 p-3 text-sm text-red-200">{error}</p>}
     {!config && !error && <p role="status" className="mt-3 text-sm text-gray-400">Carregando padrões…</p>}
@@ -106,7 +106,7 @@ export default function NfeDefaultsEditor({ onClose, api = nfeAdminApi }: { onCl
               </label>)}
             </div>
             <button type="button" disabled={!config.issuer.address.cep} onClick={() => void consultCep()}
-              className="rounded-lg border border-gray-700 px-3 py-2 text-sm hover:bg-gray-800 disabled:opacity-40">Consultar CEP do emitente</button>
+              className="ui-button ui-button--secondary hover:bg-gray-800 disabled:opacity-40">Consultar CEP do emitente</button>
           </fieldset>
         </fieldset>
         <div>

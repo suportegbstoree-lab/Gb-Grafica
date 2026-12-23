@@ -79,7 +79,7 @@ export interface StaffPdfCsvNamePaste {
     column: number,
   ) => NonNullable<StaffPdfCsvOrder["csvRow"]["textWarnings"]>;
 }
-const input = "min-w-0 w-full rounded-lg border border-gray-700 bg-black p-2";
+const input = "ui-field min-w-0 w-full border border-gray-700 bg-black";
 interface ObservedOrder {
   production?: ProductionUnit;
   id: string;
@@ -813,7 +813,7 @@ export default function StaffPdfCsvImport({
         <p role="status" className="text-sm text-gray-300">{matching.working ||
           `${workbookCodes.filter(code=>labelMatch(code)?.labels.length).length} de ${workbookCodes.length} registro(s) com etiqueta localizada.`}</p>
         {matching.error && <p role="alert" className="text-sm text-amber-300">{matching.error}</p>}
-        <button type="button" className="rounded-lg border border-gray-700 px-3 py-2 text-sm" disabled={!!matching.working}
+        <button type="button" className="ui-button ui-button--secondary" disabled={!!matching.working}
           onClick={matching.retry}>Atualizar vínculos com etiquetas</button>
       </section>}
       <section className="space-y-4 rounded-2xl border border-gray-800 p-5">
@@ -860,12 +860,12 @@ export default function StaffPdfCsvImport({
             </legend>
             <button
               type="button"
-              className="rounded-lg border border-gray-700 px-3 py-2 text-sm"
+              className="ui-button ui-button--secondary"
               onClick={() => setTable(true)}
             >
               Visualizar planilha importada
             </button>
-            <button type="button" className="ml-2 rounded-lg border border-gray-700 px-3 py-2 text-sm"
+            <button type="button" className="ui-button ui-button--secondary ml-2"
               onClick={() => {
                 try { downloadReviewed(); }
                 catch (failure) { setError((failure as Error).message); }
@@ -877,7 +877,7 @@ export default function StaffPdfCsvImport({
               </p>
               <p className="text-xs text-gray-400">A correspondência é feita pelo rastreio.</p>
               {matching.error && <p role="alert" className="text-sm text-amber-300">{matching.error}</p>}
-              <button type="button" className="rounded-lg border border-gray-700 px-3 py-2 text-sm" disabled={!!matching.working}
+              <button type="button" className="ui-button ui-button--secondary" disabled={!!matching.working}
                 onClick={matching.retry}>Atualizar vínculos com etiquetas</button>
             </section>}
             {origins ? (
@@ -892,7 +892,7 @@ export default function StaffPdfCsvImport({
             {transferred ? (
               <div className="flex flex-wrap items-center gap-3 text-sm">
                 <span>Planilha enviada à fila para revisão.</span>
-                <button type="button" className="rounded-lg border border-gray-700 px-4 py-2"
+                <button type="button" className="ui-button ui-button--secondary"
                   onClick={onReviewQueue}>Revisar fila principal</button>
               </div>
             ) : null}
@@ -1135,14 +1135,14 @@ export default function StaffPdfCsvImport({
               <button
                 type="button"
                 disabled={!pending.length}
-                className="rounded-lg bg-pink-600 px-4 py-2 font-bold disabled:opacity-40"
+                className="ui-button ui-button--primary disabled:opacity-40"
                 onClick={() => void addOrders()}
               >
                 Enviar todos os pedidos válidos à fila
               </button>
               <button
                 type="button"
-                className="rounded-lg border border-gray-700 px-4 py-2"
+                className="ui-button ui-button--secondary"
                 onClick={onReviewQueue}
               >
                 Revisar fila principal

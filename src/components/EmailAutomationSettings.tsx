@@ -6,7 +6,7 @@ const labels: Record<EmailAutomationEvent, string> = {
   promotion: "Nova promoção ativa",
   coupon: "Novo cupom ativo",
 };
-const input = "mt-1 block w-full rounded-lg border border-gray-700 bg-black p-2";
+const input = "ui-field mt-1 block w-full border border-gray-700 bg-black";
 
 function AutomationRuleForm({
   rule,
@@ -42,7 +42,7 @@ function AutomationRuleForm({
           onChange={(event) => setDraft({ ...draft, text: event.target.value })} />
       </label>
       <button type="submit" disabled={JSON.stringify(draft) === JSON.stringify(rule)}
-        className="rounded-lg border border-gray-700 px-4 py-2 text-sm disabled:opacity-50">
+        className="ui-button ui-button--secondary disabled:opacity-50">
         Salvar automação
       </button>
     </form>

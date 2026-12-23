@@ -1359,11 +1359,11 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
         <div className="p-4 sm:p-6 lg:p-8">
           <div className="flex items-center justify-between gap-3 text-xl font-black tracking-tighter text-white lg:mb-8">
             <span>GB <span className="text-[#ff4d79]">ADMIN</span></span>
-            <button type="button" className="flex min-h-11 items-center gap-2 rounded-lg border border-gray-700 px-3 text-sm font-semibold lg:hidden" aria-expanded={mobileMenuOpen} aria-controls="admin-navigation-content" onClick={() => setMobileMenuOpen(open => !open)}>{mobileMenuOpen ? 'Fechar menu' : 'Abrir menu'}<ChevronDown size={16} aria-hidden="true" /></button>
+            <button type="button" className="ui-button ui-button--secondary flex min-h-11 items-center gap-2 lg:hidden" aria-expanded={mobileMenuOpen} aria-controls="admin-navigation-content" onClick={() => setMobileMenuOpen(open => !open)}>{mobileMenuOpen ? 'Fechar menu' : 'Abrir menu'}<ChevronDown size={16} aria-hidden="true" /></button>
           </div>
           <div id="admin-navigation-content" className={mobileMenuOpen ? 'mt-4 lg:mt-0' : 'hidden lg:block'}>
 
-          <Link to="/?preview=customer" className="mb-4 block rounded-lg border border-gray-700 px-4 py-3 text-sm">Visualizar como cliente</Link>
+          <Link to="/?preview=customer" className="ui-button ui-button--secondary mb-4 block">Visualizar como cliente</Link>
           <AdminNavigation allowed={allowedSections} active={activeTab} roles={staffRoles}
             layout={menuLayout} onSelect={(section, roles) => { requestTabChange(section, roles); setMobileMenuOpen(false); }} />
           <button type="button" onClick={toggleMenuLayout}
@@ -1466,7 +1466,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                   combinacoes: {},
                   tipoInput: 'nenhum'
                 })}
-                className="admin-primary-action bg-[#ff4d79] px-6 py-2 rounded-full font-bold text-sm flex items-center gap-2 hover:bg-[#e6004c] transition-colors"
+                className="admin-primary-action flex items-center gap-2"
               >
                 <Plus size={18} /> Novo Produto
               </button>}
@@ -1475,17 +1475,17 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
             <div className="mb-6 flex flex-wrap items-end gap-4 rounded-xl border border-gray-800 bg-[#151515] p-4">
               <label className="min-w-0 flex-1 text-sm">Buscar produto por nome
                 <input value={productSearch} onChange={event => setProductSearch(event.target.value.slice(0, 100))}
-                  className="mt-2 w-full rounded-lg border border-gray-700 bg-black p-3" />
+                  className="ui-field mt-2 w-full border border-gray-700 bg-black" />
               </label>
               <label className="text-sm">Categoria
                 <select aria-label="Filtrar produtos por categoria" value={productCategory} onChange={event => setProductCategory(event.target.value)}
-                  className="mt-2 block rounded-lg border border-gray-700 bg-black p-3">
+                  className="ui-field mt-2 block border border-gray-700 bg-black">
                   <option value="">Todas as categorias</option>
                   {categories.map(category => <option key={category.id} value={category.nome}>{category.nome}</option>)}
                 </select>
               </label>
               <button type="button" onClick={() => { setProductSearch(''); setProductCategory(''); setProductFiscalOnly(false); }}
-                className="rounded-lg border border-gray-700 p-3 text-sm hover:bg-gray-800">Limpar filtros</button>
+                className="ui-button ui-button--secondary hover:bg-gray-800">Limpar filtros</button>
               {canManageProducts && <label className="flex items-center gap-2 self-center text-sm">
                 <input type="checkbox" checked={productFiscalOnly} onChange={event => setProductFiscalOnly(event.target.checked)} />
                 Só produtos com pendências fiscais
@@ -1515,7 +1515,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                     {missing.length > 0 && <div className="mt-3 space-y-2">
                       <p className="text-xs text-amber-200">Confira {missing.join(', ')}.</p>
                       <button type="button" onClick={() => openProductEditor(p, true)}
-                        className="rounded-lg border border-gray-700 px-3 py-2 text-sm hover:bg-gray-800">Editar classificação fiscal</button>
+                        className="ui-button ui-button--secondary hover:bg-gray-800">Editar classificação fiscal</button>
                     </div>}
                   </div>
                 </div>;
@@ -1543,7 +1543,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                     value={categoryDraft.nome}
                     onChange={(e) => setCategoryDraft(current => ({ ...current, nome: e.target.value }))}
                     placeholder="Ex: Etiquetas p/ Objetos"
-                    className="w-full bg-black border border-gray-800 rounded-lg px-4 py-3 outline-none focus:border-[#ff4d79]"
+                    className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]"
                   />
                 </div>
                 <div className="space-y-2">
@@ -1567,17 +1567,17 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                       value={categoryDraft.icon}
                       onChange={(e) => setCategoryDraft(current => ({ ...current, icon: e.target.value }))}
                       placeholder="https://exemplo.com/icone.png"
-                      className="mt-2 w-full bg-black border border-gray-800 rounded-lg px-4 py-3 outline-none focus:border-[#ff4d79]"
+                      className="ui-field mt-2 w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]"
                     />
                   </details>
                 </div>
               </div>
               <div className="flex flex-col gap-3 sm:flex-row">
-                <button type="button" onClick={handleSaveCategory} disabled={isSaving || isUploadingAdminAsset} className="admin-primary-action bg-[#ff4d79] px-8 py-3 rounded-lg font-bold hover:bg-[#e6004c] w-full sm:w-auto disabled:opacity-50">
+                <button type="button" onClick={handleSaveCategory} disabled={isSaving || isUploadingAdminAsset} className="admin-primary-action w-full sm:w-auto disabled:opacity-50">
                   {isSaving ? 'Salvando...' : editingCategoryId ? 'Salvar Categoria' : 'Adicionar Categoria'}
                 </button>
                 {editingCategoryId && (
-                  <button type="button" onClick={() => void resetCategoryEditor(true)} disabled={isSaving || isUploadingAdminAsset} className="px-8 py-3 rounded-lg border border-gray-700 font-bold hover:bg-gray-800 disabled:opacity-50">
+                  <button type="button" onClick={() => void resetCategoryEditor(true)} disabled={isSaving || isUploadingAdminAsset} className="ui-button ui-button--secondary hover:bg-gray-800 disabled:opacity-50">
                     Cancelar edição
                   </button>
                 )}
@@ -1614,12 +1614,12 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
               <h2 className="text-2xl font-bold">Pedidos Recebidos</h2>
               <p className="mt-2 text-sm text-gray-500">Acompanhe os pedidos por etapa e abra cada um para ver os detalhes.</p>
             </div>
-            {fullAdmin && <AdminHelp title="Ferramentas fiscais"><button type="button" onClick={() => setNfeSimulationOpen(true)} className="rounded-lg border border-gray-700 px-3 py-2 text-sm hover:bg-gray-800">Simular NF-e</button></AdminHelp>}
+            {fullAdmin && <AdminHelp title="Ferramentas fiscais"><button type="button" onClick={() => setNfeSimulationOpen(true)} className="ui-button ui-button--secondary hover:bg-gray-800">Simular NF-e</button></AdminHelp>}
             {fullAdmin && nfeSimulationOpen && <NfeSimulationEditor api={nfeApi} onClose={() => setNfeSimulationOpen(false)} />}
             {can('documents.generate') && pdfProgress && <StaffPdfQueueProgress value={pdfProgress} />}
             {can('fiscal.manage') && ordersReady && !ordersError && <div className="space-y-3">
               <button type="button" aria-expanded={nfeOrdersOpen} onClick={() => setNfeOrdersOpen(open => !open)}
-                className="rounded-lg border border-pink-400/40 px-3 py-2 text-sm font-bold text-pink-300 hover:bg-pink-400/10">
+                className="ui-button ui-button--secondary text-pink-300 hover:bg-pink-400/10">
                 {nfeOrdersOpen ? 'Ocultar pendências fiscais' : 'Ver pendências fiscais'}
               </button>
               {nfeOrdersOpen && <NfeOrdersPanel orders={orders} api={nfeApi} />}
@@ -1694,7 +1694,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                       </label>
                       {configDraft.logo_url && <div className="flex h-16 w-16 items-center justify-center rounded-lg border border-gray-800 bg-white p-2"><img src={resolvePublicImage(configDraft.logo_url)} alt="Prévia do logo" className="max-h-full max-w-full object-contain" /></div>}
                     </div>
-                    <details className="text-xs text-gray-500"><summary className="cursor-pointer hover:text-gray-300">Usar URL externa</summary><input type="text" inputMode="url" autoComplete="url" spellCheck={false} aria-label="URL externa do logo" value={configDraft.logo_url || ''} onChange={event => { setConfigDraft(current => ({ ...current, logo_url: event.target.value })); setConfigDirty(true); }} className="mt-2 w-full rounded-lg border border-gray-800 bg-black px-4 py-3 outline-none focus:border-[#ff4d79]" /></details>
+                    <details className="text-xs text-gray-500"><summary className="cursor-pointer hover:text-gray-300">Usar URL externa</summary><input type="text" inputMode="url" autoComplete="url" spellCheck={false} aria-label="URL externa do logo" value={configDraft.logo_url || ''} onChange={event => { setConfigDraft(current => ({ ...current, logo_url: event.target.value })); setConfigDirty(true); }} className="ui-field mt-2 w-full border border-gray-800 bg-black outline-none focus:border-[#ff4d79]" /></details>
                   </div>
                   <div className="space-y-3">
                     <span className="text-xs font-bold uppercase tracking-widest text-gray-500">Imagem do banner principal</span>
@@ -1703,13 +1703,13 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                       <UploadInput type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={event => void handleConfigImageUpload('banner_principal', event)} disabled={isUploadingAdminAsset} className="sr-only" />
                     </label>
                     {configDraft.banner_principal && <img src={configDraft.banner_principal} alt="Prévia do banner" className="h-28 w-full rounded-lg border border-gray-800 object-cover" />}
-                    <details className="text-xs text-gray-500"><summary className="cursor-pointer hover:text-gray-300">Usar URL externa</summary><input type="text" inputMode="url" autoComplete="url" spellCheck={false} aria-label="URL externa do banner principal" value={configDraft.banner_principal} onChange={event => { setConfigDraft(current => ({ ...current, banner_principal: event.target.value })); setConfigDirty(true); }} className="mt-2 w-full rounded-lg border border-gray-800 bg-black px-4 py-3 outline-none focus:border-[#ff4d79]" /></details>
+                    <details className="text-xs text-gray-500"><summary className="cursor-pointer hover:text-gray-300">Usar URL externa</summary><input type="text" inputMode="url" autoComplete="url" spellCheck={false} aria-label="URL externa do banner principal" value={configDraft.banner_principal} onChange={event => { setConfigDraft(current => ({ ...current, banner_principal: event.target.value })); setConfigDirty(true); }} className="ui-field mt-2 w-full border border-gray-800 bg-black outline-none focus:border-[#ff4d79]" /></details>
                   </div>
                 </div>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                  <div className="space-y-2"><label htmlFor="config-banner-title" className="text-xs font-bold uppercase tracking-widest text-gray-500">Título do Banner</label><input id="config-banner-title" name="banner_titulo" defaultValue={config.banner_titulo} maxLength={160} className="w-full rounded-lg border border-gray-800 bg-black px-4 py-3 outline-none focus:border-[#ff4d79]" /></div>
-                  <div className="space-y-2"><label htmlFor="config-banner-subtitle" className="text-xs font-bold uppercase tracking-widest text-gray-500">Subtítulo</label><input id="config-banner-subtitle" name="banner_subtitulo" defaultValue={config.banner_subtitulo} maxLength={300} className="w-full rounded-lg border border-gray-800 bg-black px-4 py-3 outline-none focus:border-[#ff4d79]" /></div>
-                  <div className="space-y-2"><label htmlFor="config-banner-button" className="text-xs font-bold uppercase tracking-widest text-gray-500">Texto do botão</label><input id="config-banner-button" name="banner_botao" defaultValue={config.banner_botao} maxLength={80} className="w-full rounded-lg border border-gray-800 bg-black px-4 py-3 outline-none focus:border-[#ff4d79]" /></div>
+                  <div className="space-y-2"><label htmlFor="config-banner-title" className="text-xs font-bold uppercase tracking-widest text-gray-500">Título do Banner</label><input id="config-banner-title" name="banner_titulo" defaultValue={config.banner_titulo} maxLength={160} className="ui-field w-full border border-gray-800 bg-black outline-none focus:border-[#ff4d79]" /></div>
+                  <div className="space-y-2"><label htmlFor="config-banner-subtitle" className="text-xs font-bold uppercase tracking-widest text-gray-500">Subtítulo</label><input id="config-banner-subtitle" name="banner_subtitulo" defaultValue={config.banner_subtitulo} maxLength={300} className="ui-field w-full border border-gray-800 bg-black outline-none focus:border-[#ff4d79]" /></div>
+                  <div className="space-y-2"><label htmlFor="config-banner-button" className="text-xs font-bold uppercase tracking-widest text-gray-500">Texto do botão</label><input id="config-banner-button" name="banner_botao" defaultValue={config.banner_botao} maxLength={80} className="ui-field w-full border border-gray-800 bg-black outline-none focus:border-[#ff4d79]" /></div>
                 </div>
               </section>
               </>}
@@ -1721,7 +1721,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                     <p className="mt-1 text-sm text-gray-400">Dados do emitente e padrões fiscais para vendas.</p>
                   </div>
                   <button type="button" onClick={() => setNfeDefaultsOpen(true)}
-                    className="rounded-lg border border-gray-700 px-3 py-2 text-sm hover:bg-gray-800">Configurar NF-e</button>
+                    className="ui-button ui-button--secondary hover:bg-gray-800">Configurar NF-e</button>
                 </section>}
                 <section aria-labelledby="default-shipping-heading" className="space-y-4 rounded-xl border border-gray-800 bg-[#111111] p-6">
                   <h3 id="default-shipping-heading" className="font-bold">Peso e embalagem padrão</h3>
@@ -1737,7 +1737,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                           setConfigDraft(current => ({ ...current, defaultShippingProfile: null }));
                           setConfigDirty(true);
                         }}>Remover padrão da loja</button>
-                    : <button type="button" className="rounded-lg border border-gray-700 px-3 py-2 text-sm hover:bg-gray-800"
+                    : <button type="button" className="ui-button ui-button--secondary hover:bg-gray-800"
                         onClick={() => {
                           setConfigDraft(current => ({ ...current, defaultShippingProfile: { ...EMPTY_SHIPPING_PROFILE } }));
                           setConfigDirty(true);
@@ -1748,7 +1748,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
               {activeTab === 'branding' && can('fonts.manage') && <>
               <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-purple-500/30 bg-[#111111] p-6">
                 <div className="flex items-center gap-3"><Type className="text-purple-400" size={20} /><div><h3 className="font-bold">Fontes da personalização</h3><p className="mt-1 text-xs text-gray-500">{(configDraft.fontes_personalizacao || []).filter(font => font.ativo).length} fontes ativas · WOFF2, TTF ou OTF</p></div></div>
-                <button type="button" onClick={() => setIsFontsEditorOpen(true)} className="rounded-xl bg-purple-500 px-5 py-3 text-xs font-bold hover:bg-purple-600">Gerenciar fontes</button>
+                <button type="button" onClick={() => setIsFontsEditorOpen(true)} className="ui-button ui-button--primary">Gerenciar fontes</button>
               </section>
               </>}
 
@@ -1770,27 +1770,27 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                   <div className="space-y-2">
                     <label htmlFor="razao_social" className="text-xs font-bold uppercase tracking-widest text-gray-500">Razão social ou nome completo</label>
-                    <input id="razao_social" name="razao_social" defaultValue={config.razao_social} maxLength={160} autoComplete="organization" placeholder="Nome jurídico do fornecedor" className="w-full bg-black border border-gray-800 rounded px-3 py-2 text-sm outline-none focus:border-[#ff4d79]" />
+                    <input id="razao_social" name="razao_social" defaultValue={config.razao_social} maxLength={160} autoComplete="organization" placeholder="Nome jurídico do fornecedor" className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]" />
                   </div>
                   <div className="space-y-2">
                     <label htmlFor="documento_fiscal" className="text-xs font-bold uppercase tracking-widest text-gray-500">CNPJ ou CPF do fornecedor</label>
-                    <input id="documento_fiscal" name="documento_fiscal" defaultValue={config.documento_fiscal} maxLength={24} inputMode="numeric" placeholder="00.000.000/0000-00" className="w-full bg-black border border-gray-800 rounded px-3 py-2 text-sm outline-none focus:border-[#ff4d79]" />
+                    <input id="documento_fiscal" name="documento_fiscal" defaultValue={config.documento_fiscal} maxLength={24} inputMode="numeric" placeholder="00.000.000/0000-00" className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]" />
                   </div>
                   <div className="space-y-2 md:col-span-2">
                     <label htmlFor="endereco_comercial" className="text-xs font-bold uppercase tracking-widest text-gray-500">Endereço físico/comercial</label>
-                    <textarea id="endereco_comercial" name="endereco_comercial" defaultValue={config.endereco_comercial} maxLength={300} rows={2} autoComplete="street-address" placeholder="Rua, número, complemento, bairro, cidade, UF e CEP" className="w-full bg-black border border-gray-800 rounded px-3 py-2 text-sm outline-none focus:border-[#ff4d79] resize-y" />
+                    <textarea id="endereco_comercial" name="endereco_comercial" defaultValue={config.endereco_comercial} maxLength={300} rows={2} autoComplete="street-address" placeholder="Rua, número, complemento, bairro, cidade, UF e CEP" className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79] resize-y" />
                   </div>
                   <div className="space-y-2">
                     <label htmlFor="email_atendimento" className="text-xs font-bold uppercase tracking-widest text-gray-500">E-mail de atendimento</label>
-                    <input id="email_atendimento" name="email_atendimento" type="email" defaultValue={config.email_atendimento} maxLength={160} autoComplete="email" placeholder="atendimento@empresa.com.br" className="w-full bg-black border border-gray-800 rounded px-3 py-2 text-sm outline-none focus:border-[#ff4d79]" />
+                    <input id="email_atendimento" name="email_atendimento" type="email" defaultValue={config.email_atendimento} maxLength={160} autoComplete="email" placeholder="atendimento@empresa.com.br" className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]" />
                   </div>
                   <div className="space-y-2">
                     <label htmlFor="email_privacidade" className="text-xs font-bold uppercase tracking-widest text-gray-500">E-mail de privacidade/LGPD</label>
-                    <input id="email_privacidade" name="email_privacidade" type="email" defaultValue={config.email_privacidade} maxLength={160} autoComplete="email" placeholder="privacidade@empresa.com.br" className="w-full bg-black border border-gray-800 rounded px-3 py-2 text-sm outline-none focus:border-[#ff4d79]" />
+                    <input id="email_privacidade" name="email_privacidade" type="email" defaultValue={config.email_privacidade} maxLength={160} autoComplete="email" placeholder="privacidade@empresa.com.br" className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]" />
                   </div>
                   <div className="space-y-2 md:col-span-2">
                     <label htmlFor="prazo_producao" className="text-xs font-bold uppercase tracking-widest text-gray-500">Prazo padrão de produção</label>
-                    <input id="prazo_producao" name="prazo_producao" defaultValue={config.prazo_producao} maxLength={200} placeholder="Ex.: de 3 a 5 dias úteis após pagamento e aprovação da arte" className="w-full bg-black border border-gray-800 rounded px-3 py-2 text-sm outline-none focus:border-[#ff4d79]" />
+                    <input id="prazo_producao" name="prazo_producao" defaultValue={config.prazo_producao} maxLength={200} placeholder="Ex.: de 3 a 5 dias úteis após pagamento e aprovação da arte" className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]" />
                     <p className="text-[10px] text-gray-600">O prazo de transporte deve ser informado separadamente.</p>
                   </div>
                 </div>
@@ -1798,7 +1798,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
               </>}
 
               <div className="flex justify-end border-t border-gray-800 pt-6">
-                <button type="submit" disabled={isSaving || isUploadingAdminAsset} className="admin-primary-action bg-[#ff4d79] px-12 py-4 rounded-full font-bold hover:bg-[#e6004c] transition-colors shadow-lg shadow-[#ff4d79]/20 disabled:opacity-50 flex items-center justify-center gap-2">
+                <button type="submit" disabled={isSaving || isUploadingAdminAsset} className="admin-primary-action disabled:opacity-50 flex items-center justify-center gap-2">
                   {isSaving ? <><Loader2 size={18} className="animate-spin" /> Salvando...</> : activeTab === 'branding' ? (can('branding.manage') ? 'Salvar identidade visual' : 'Salvar fontes') : 'Salvar Todas as Configurações'}
                 </button>
               </div>
@@ -1825,7 +1825,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                   descontoTipo: 'percentual',
                   descontoPercentual: 10,
                 })}
-                className="admin-primary-action bg-[#ff4d79] px-6 py-2 rounded-full font-bold text-sm flex items-center gap-2 hover:bg-[#e6004c] transition-colors"
+                className="admin-primary-action flex items-center gap-2"
               >
                 <Plus size={18} /> Nova Promoção
               </button>
@@ -1891,9 +1891,9 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
               setConfigDirty(true);
             }} />
             <div className="grid grid-cols-1 gap-4 border-t border-gray-800 pt-5 md:grid-cols-[1fr_1fr_auto]">
-              <input aria-label="Nome da nova fonte do sistema" value={newSystemFont.nome} onChange={event => setNewSystemFont(current => ({ ...current, nome: event.target.value }))} placeholder="Nome exibido, ex.: Montserrat" className="rounded-lg border border-gray-800 bg-black px-4 py-3 text-sm" />
-              <input aria-label="Família CSS da nova fonte" value={newSystemFont.cssFamily} onChange={event => setNewSystemFont(current => ({ ...current, cssFamily: event.target.value }))} placeholder="Família CSS, ex.: Montserrat, sans-serif" className="rounded-lg border border-gray-800 bg-black px-4 py-3 text-sm" />
-              <button type="button" onClick={addSystemFont} className="rounded-lg border border-gray-700 px-5 py-3 text-xs font-bold hover:bg-gray-800">Adicionar fonte do sistema</button>
+              <input aria-label="Nome da nova fonte do sistema" value={newSystemFont.nome} onChange={event => setNewSystemFont(current => ({ ...current, nome: event.target.value }))} placeholder="Nome exibido, ex.: Montserrat" className="ui-field border border-gray-800 bg-black" />
+              <input aria-label="Família CSS da nova fonte" value={newSystemFont.cssFamily} onChange={event => setNewSystemFont(current => ({ ...current, cssFamily: event.target.value }))} placeholder="Família CSS, ex.: Montserrat, sans-serif" className="ui-field border border-gray-800 bg-black" />
+              <button type="button" onClick={addSystemFont} className="ui-button ui-button--secondary hover:bg-gray-800">Adicionar fonte do sistema</button>
             </div>
             <p className="text-[10px] text-gray-600">Remover uma fonte da lista não apaga o arquivo imediatamente, preservando a leitura de pedidos antigos.</p>
 
@@ -1954,10 +1954,10 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                       value={editingProduct.nome}
                       maxLength={199}
                       onChange={e => setEditingProduct({...editingProduct, nome: e.target.value})}
-                      className="w-full bg-black border border-gray-800 rounded-lg px-4 py-3 outline-none focus:border-[#ff4d79]"
+                      className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]"
                     />
                   </div>
-                  <label className="block space-y-2 text-sm">Tags (separadas por vírgula)<input aria-label="Tags do produto" value={(editingProduct.tags || []).join(',')} onChange={e=>setEditingProduct({...editingProduct,tags:e.target.value.split(',')})} className="w-full rounded-lg border border-gray-800 bg-black px-4 py-3" /></label>
+                  <label className="block space-y-2 text-sm">Tags (separadas por vírgula)<input aria-label="Tags do produto" value={(editingProduct.tags || []).join(',')} onChange={e=>setEditingProduct({...editingProduct,tags:e.target.value.split(',')})} className="ui-field w-full border border-gray-800 bg-black" /></label>
                   <label className="flex gap-2 text-sm"><input type="checkbox" checked={editingProduct.lancamento===true} onChange={e=>setEditingProduct({...editingProduct,lancamento:e.target.checked})}/>Marcar como lançamento</label>
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
@@ -1966,7 +1966,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                         id="product-category"
                         value={editingProduct.categoria}
                         onChange={e => setEditingProduct({...editingProduct, categoria: e.target.value})}
-                        className="w-full bg-black border border-gray-800 rounded-lg px-4 py-3 outline-none focus:border-[#ff4d79]"
+                        className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]"
                       >
                         <option value="">Selecionar Categoria</option>
                         {categories.map(c => <option key={c.id} value={c.nome}>{c.nome}</option>)}
@@ -1980,7 +1980,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                         inputMode="decimal"
                         onChange={e => setEditingProduct({...editingProduct, preco_base: e.target.value})}
                         placeholder="Ex.: 50,00"
-                        className="w-full bg-black border border-gray-800 rounded-lg px-4 py-3 outline-none focus:border-[#ff4d79]"
+                        className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]"
                       />
                     </div>
                   </div>
@@ -2024,7 +2024,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                         value={editingProduct.imagem || ''}
                         onChange={e => setEditingProduct(current => current ? { ...current, imagem: e.target.value } : current)}
                         placeholder="Preenchida automaticamente após o upload ou cole uma URL"
-                        className="w-full bg-black border border-gray-800 rounded-lg px-4 py-3 outline-none focus:border-[#ff4d79]"
+                        className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]"
                       />
                     </div>
 
@@ -2110,7 +2110,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                   <label className="block text-sm">SKU principal (opcional)
                     <input aria-label="SKU principal (opcional)" maxLength={MAX_PRODUCT_SKU} value={editingProduct.sku || ''}
                       placeholder={editingProduct.nome || 'Nome do produto'} onChange={e => setEditingProduct({ ...editingProduct, sku: e.target.value })}
-                      className="mt-2 w-full rounded-lg border border-gray-800 bg-black px-4 py-3" />
+                      className="ui-field mt-2 w-full border border-gray-800 bg-black" />
                     <span className="mt-1 block text-xs text-gray-400">Em branco, o SKU usa o nome do produto.</span>
                   </label>
                 </section>
@@ -2152,7 +2152,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                       maxLength={999}
                       onChange={e => setEditingProduct({...editingProduct, desc: e.target.value})}
                       rows={4}
-                      className="w-full bg-black border border-gray-800 rounded-lg px-4 py-3 outline-none focus:border-[#ff4d79] resize-none"
+                      className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79] resize-none"
                     />
                   </div>
                 </section>
@@ -2180,7 +2180,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                         id="product-customization-type"
                         value={editingProduct.tipoInput || 'nenhum'}
                         onChange={e => setEditingProduct({...editingProduct, tipoInput: e.target.value as Anuncio['tipoInput']})}
-                        className="w-full bg-black border border-gray-800 rounded-lg px-4 py-3 outline-none focus:border-[#ff4d79]"
+                        className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]"
                       >
                         <option value="nenhum">Nenhuma</option>
                         <option value="arte">Upload de Arte</option>
@@ -2196,7 +2196,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                           value={editingProduct.labelTexto || ''}
                           onChange={e => setEditingProduct({...editingProduct, labelTexto: e.target.value})}
                           placeholder="Ex: Nome da Criança"
-                          className="w-full bg-black border border-gray-800 rounded-lg px-4 py-3 outline-none focus:border-[#ff4d79]"
+                          className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]"
                         />
                       </div>
                     )}
@@ -2218,7 +2218,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                 </section>
                 <div className="md:col-span-2 pt-8 flex justify-end gap-4">
                   <button type="button" onClick={requestCloseProductEditor} disabled={isSaving || isUploadingCatalogImages} className="px-8 py-3 rounded-full font-bold text-sm text-gray-500 hover:text-white disabled:opacity-50">Cancelar</button>
-                  <button type="submit" disabled={isSaving || isUploadingCatalogImages} className="admin-primary-action bg-[#ff4d79] px-12 py-3 rounded-full font-bold text-sm hover:bg-[#e6004c] flex items-center gap-2 disabled:opacity-50">
+                  <button type="submit" disabled={isSaving || isUploadingCatalogImages} className="admin-primary-action flex items-center gap-2 disabled:opacity-50">
                     {(isSaving || isUploadingCatalogImages) ? <Loader2 size={18} className="animate-spin" /> : <Save size={18} />} {isUploadingCatalogImages ? 'Enviando imagem...' : isSaving ? 'Salvando...' : 'Salvar Produto'}
                   </button>
                 </div>
@@ -2257,7 +2257,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                         onChange={e => setBulkImages(e.target.value)}
                         maxLength={20000}
                         placeholder="https://i.postimg.cc/xxxx/foto.jpg"
-                        className="flex-grow bg-black border border-gray-800 rounded-xl p-4 text-sm outline-none focus:border-[#ff4d79] resize-none"
+                        className="ui-field flex-grow bg-black border border-gray-800 outline-none focus:border-[#ff4d79] resize-none"
                       />
                       {bulkImages && !bulkImages.split('\n').every(u => u.trim() === '' || /\.(jpg|jpeg|png|webp|gif|svg)$/i.test(u.trim())) && (
                         <p className="text-[10px] text-yellow-500 bg-yellow-500/10 p-2 rounded border border-yellow-500/20">
@@ -2286,7 +2286,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                             setBulkImages('');
                             setShowBulkImageForm(false);
                           }}
-                          className="flex-grow bg-[#ff4d79] py-3 rounded-xl font-bold hover:bg-[#e6004c] transition-colors"
+                          className="ui-button ui-button--primary flex-grow"
                         >
                           Adicionar à Galeria
                         </button>
@@ -2333,7 +2333,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                         onChange={e => setCustomAiPrompt(e.target.value)}
                         maxLength={1000}
                         placeholder="Ex: Faça para panfletos de 10x15 falando sobre a qualidade do papel e entrega rápida..."
-                        className="flex-grow bg-black border border-gray-800 rounded-xl p-4 text-sm outline-none focus:border-[#ff4d79] resize-none"
+                        className="ui-field flex-grow bg-black border border-gray-800 outline-none focus:border-[#ff4d79] resize-none"
                       />
                       <div className="flex gap-4 pt-4">
                         <button
@@ -2345,7 +2345,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                               setCustomAiPrompt('');
                             }
                           }}
-                          className="flex-grow bg-[#ff4d79] py-3 rounded-xl font-bold hover:bg-[#e6004c] transition-colors"
+                          className="ui-button ui-button--primary flex-grow"
                         >
                           Gerar Descrição
                         </button>
@@ -2418,7 +2418,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                               }
                               setAiPreview(null);
                             }}
-                            className="flex-grow bg-[#ff4d79] py-3 rounded-xl font-bold hover:bg-[#e6004c] transition-colors"
+                            className="ui-button ui-button--primary flex-grow"
                           >
                             Aprovar e Usar
                           </button>
@@ -2467,7 +2467,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                     value={editingPromotion.titulo || ''}
                     maxLength={199}
                     onChange={e => setEditingPromotion({...editingPromotion, titulo: e.target.value})}
-                    className="w-full bg-black border border-gray-800 rounded-lg px-4 py-3 outline-none focus:border-[#ff4d79]"
+                    className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]"
                   />
                 </div>
                 <PromotionTargets value={editingPromotion} products={products} categories={categories} onChange={setEditingPromotion} />
@@ -2482,7 +2482,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                         setEditingPromotion({ ...editingPromotion, descontoTipo });
                         setPromotionDiscountInput('');
                       }}
-                      className="w-full bg-black border border-gray-800 rounded-lg px-4 py-3 outline-none focus:border-[#ff4d79]"
+                      className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]"
                     >
                       <option value="percentual">Porcentagem</option>
                       <option value="valor_fixo">Valor fixo retirado</option>
@@ -2500,7 +2500,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                         value={promotionDiscountInput}
                         onChange={event => setPromotionDiscountInput(event.target.value)}
                         placeholder="10,00"
-                        className="w-full bg-black border border-gray-800 rounded-lg px-4 py-3 outline-none focus:border-[#ff4d79]"
+                        className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]"
                       />
                     ) : (
                       <input
@@ -2513,7 +2513,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                         value={editingPromotion.descontoPercentual ?? ''}
                         onChange={event => setEditingPromotion({ ...editingPromotion, descontoPercentual: Number(event.target.value) })}
                         placeholder="10"
-                        className="w-full bg-black border border-gray-800 rounded-lg px-4 py-3 outline-none focus:border-[#ff4d79]"
+                        className="ui-field w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]"
                       />
                     )}
                   </div>
@@ -2542,7 +2542,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
                       value={editingPromotion.imagem || ''}
                       onChange={event => setEditingPromotion({ ...editingPromotion, imagem: event.target.value })}
                       placeholder="https://exemplo.com/promocao.jpg"
-                      className="mt-2 w-full bg-black border border-gray-800 rounded-lg px-4 py-3 outline-none focus:border-[#ff4d79]"
+                      className="ui-field mt-2 w-full bg-black border border-gray-800 outline-none focus:border-[#ff4d79]"
                     />
                   </details>
                 </div>
@@ -2558,10 +2558,10 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
 
                 <FlashPromotionEditor value={editingPromotion} onChange={setEditingPromotion} />
                 <div className="pt-4 flex gap-4">
-                  <button type="submit" disabled={isSaving || isUploadingAdminAsset} className="admin-primary-action flex-grow bg-[#ff4d79] py-3 rounded-lg font-bold hover:bg-[#e6004c] transition-colors disabled:opacity-50 flex items-center justify-center gap-2">
+                  <button type="submit" disabled={isSaving || isUploadingAdminAsset} className="admin-primary-action flex-grow disabled:opacity-50 flex items-center justify-center gap-2">
                     {isSaving ? <><Loader2 size={18} className="animate-spin" /> Salvando...</> : 'Salvar Promoção'}
                   </button>
-                  <button type="button" onClick={requestClosePromotionEditor} className="px-6 py-3 border border-gray-800 rounded-lg font-bold hover:bg-gray-800 transition-colors">
+                  <button type="button" onClick={requestClosePromotionEditor} className="ui-button ui-button--secondary hover:bg-gray-800">
                     Cancelar
                   </button>
                 </div>
@@ -2707,7 +2707,7 @@ function OrderCard({
               value={fulfillment}
               onChange={(e) => handleStatusChange(order.id, e.target.value as FulfillmentStatus)}
               disabled={!canFulfill || transitionOptions.length <= 1}
-              className="max-w-full bg-black border border-gray-700 rounded px-3 py-1 text-xs outline-none focus:border-[#ff4d79]"
+              className="ui-field max-w-full bg-black border border-gray-700 outline-none focus:border-[#ff4d79]"
             >
               {transitionOptions.map(status => (
                 <option key={status} value={status}>{fulfillmentStatusLabel(status)}</option>
@@ -2720,10 +2720,10 @@ function OrderCard({
 
       <OrderDocuments order={order} staff canRetry={canRetryEmail} />
       {(canFulfill || canManageShipments) && <OrderActions order={order} api={operations} canFulfill={canFulfill} canManageShipments={canManageShipments} onError={onOperationError} onSuccess={onOperationSuccess} />}
-      {canManageNfe && <button type="button" onClick={() => setNfeOpen(true)} className="rounded-lg border border-pink-400/40 px-4 py-2 text-sm font-bold text-pink-300 hover:bg-pink-400/10">Conferir NF-e</button>}
+      {canManageNfe && <button type="button" onClick={() => setNfeOpen(true)} className="ui-button ui-button--secondary text-pink-300 hover:bg-pink-400/10">Conferir NF-e</button>}
       {canManageNfe && nfeOpen && <NfeDraftEditor orderId={order.id} api={nfeApi} onClose={() => setNfeOpen(false)} />}
       {order.tracking && <p className="break-words text-xs text-cyan-300">{order.tracking.code ? `Rastreio: ${order.tracking.code} · ` : ''}{order.tracking.status}{order.tracking.eventAt ? ` · ${formatAdminDate(order.tracking.eventAt)}` : ''}</p>}
-      <button type="button" onClick={() => setSheetOpen(true)} className="rounded-lg border border-gray-700 px-4 py-2 text-xs font-bold text-pink-400">Ficha de produção</button>
+      <button type="button" onClick={() => setSheetOpen(true)} className="ui-button ui-button--secondary text-pink-400">Ficha de produção</button>
       {sheetOpen && <OrderProductionSheet canOpenFiles={canOpenFiles} order={order} onClose={() => setSheetOpen(false)} onOpenModel={handleOpenModel} />}
       {order.metodoEntrega === 'entrega' && order.enderecoEntrega && (
         <div className="rounded-lg border border-gray-800 bg-black/30 p-4 text-xs text-gray-400">

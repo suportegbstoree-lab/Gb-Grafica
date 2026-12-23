@@ -30,7 +30,7 @@ export default function VariantImagesEditor({
               else delete map[key];
               onChange({ ...product, imagensPorCombinacao: map });
             }}
-            className="mt-1 block w-full rounded border border-gray-700 bg-black p-2"
+            className="ui-field mt-1 block w-full border border-gray-700 bg-black"
           >
             <option value="">Usar principal</option>
             {images.map((url, i) => (

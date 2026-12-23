@@ -61,7 +61,7 @@ export default function BundleManagement({
             setError('');
             setMessage('');
           }}
-          className="admin-primary-action rounded-xl bg-pink-500 px-5 py-3 font-bold text-white"
+          className="admin-primary-action text-white"
         >
           Criar pacote
         </button>
@@ -160,7 +160,7 @@ export default function BundleManagement({
                     maxLength={key === 'nome' ? 199 : key === 'desc' ? 999 : 2048}
                     value={draft[key] || ''}
                     onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
-                    className="mt-2 w-full rounded-lg border border-gray-700 bg-black p-3"
+                    className="ui-field mt-2 w-full border border-gray-700 bg-black"
                   />
                 </label>
               ))}
@@ -171,7 +171,7 @@ export default function BundleManagement({
                   required
                   value={draft.categoria || ''}
                   onChange={(e) => setDraft({ ...draft, categoria: e.target.value })}
-                  className="mt-2 w-full rounded-lg border border-gray-700 bg-black p-3"
+                  className="ui-field mt-2 w-full border border-gray-700 bg-black"
                 >
                   <option value="">Selecionar</option>
                   {categories.map((c) => (
@@ -184,7 +184,7 @@ export default function BundleManagement({
                 <input
                   value={(draft.tags || []).join(',')}
                   onChange={(e) => setDraft({ ...draft, tags: e.target.value.split(',') })}
-                  className="mt-2 w-full rounded-lg border border-gray-700 bg-black p-3"
+                  className="ui-field mt-2 w-full border border-gray-700 bg-black"
                 />
               </label>
             </div>
@@ -217,7 +217,7 @@ export default function BundleManagement({
                   const selected = available.find((p) => p.id === e.target.value);
                   if (selected) setDraft({ ...draft, imagem: selected.imagem });
                 }}
-                className="mt-2 w-full rounded-lg border border-gray-700 bg-black p-3"
+                className="ui-field mt-2 w-full border border-gray-700 bg-black"
               >
                 <option value="">Selecione uma imagem existente</option>
                 {available
@@ -251,7 +251,7 @@ export default function BundleManagement({
                             ),
                           })
                         }
-                        className="ml-2 w-20 rounded border border-gray-700 bg-black p-2"
+                        className="ui-field ml-2 w-20 border border-gray-700 bg-black"
                       />
                     </label>
                     <label className="flex gap-2 text-sm">
@@ -305,7 +305,7 @@ export default function BundleManagement({
                               ),
                             })
                           }
-                          className="ml-3 rounded border border-gray-700 bg-black p-2"
+                          className="ui-field ml-3 border border-gray-700 bg-black"
                         >
                           <option value="">Selecionar opção fixa</option>
                           {a.opcoes.map((o) => (
@@ -338,7 +338,7 @@ export default function BundleManagement({
                       ],
                     });
                 }}
-                className="mt-2 w-full rounded-lg border border-gray-700 bg-black p-3"
+                className="ui-field mt-2 w-full border border-gray-700 bg-black"
               >
                 <option value="">Selecione até 10 produtos</option>
                 {available
@@ -357,7 +357,7 @@ export default function BundleManagement({
                   aria-label="Desconto do pacote"
                   value={bundle.discountType}
                   onChange={(e) => changeBundle({ discountType: e.target.value as any, discountValue: 0 })}
-                  className="mt-2 w-full rounded-lg border border-gray-700 bg-black p-3"
+                  className="ui-field mt-2 w-full border border-gray-700 bg-black"
                 >
                   <option value="none">Sem desconto</option>
                   <option value="percent">Percentual (%)</option>
@@ -377,7 +377,7 @@ export default function BundleManagement({
                         discountValue: Math.round(Number(e.target.value) * (bundle.discountType === 'fixed' ? 100 : 1)),
                       })
                     }
-                    className="mt-2 w-full rounded-lg border border-gray-700 bg-black p-3"
+                    className="ui-field mt-2 w-full border border-gray-700 bg-black"
                   />
                 </label>
               )}
@@ -389,7 +389,7 @@ export default function BundleManagement({
             <p className="text-sm text-gray-400">O preço acompanha os produtos do catálogo. Ao alterar o pacote, o cliente precisará escolher as opções novamente.</p>
             <button
               disabled={busy}
-              className="admin-primary-action w-full rounded-xl bg-pink-500 p-4 font-bold text-white disabled:opacity-50"
+              className="admin-primary-action w-full text-white disabled:opacity-50"
             >
               {busy ? 'Salvando...' : 'Salvar pacote'}
             </button>

@@ -96,7 +96,7 @@ export default function ProductReviews({
             <select
               value={orderId || eligible[0].id}
               onChange={(e) => setOrderId(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-gray-200 bg-white p-3"
+              className="ui-field mt-1 w-full border border-gray-200 bg-white"
             >
               {eligible.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -110,7 +110,7 @@ export default function ProductReviews({
             <select
               value={rating}
               onChange={(e) => setRating(Number(e.target.value))}
-              className="ml-3 rounded-lg border border-gray-200 bg-white p-3"
+              className="ui-field ml-3 border border-gray-200 bg-white"
             >
               {[5, 4, 3, 2, 1].map((n) => (
                 <option key={n} value={n}>
@@ -125,11 +125,11 @@ export default function ProductReviews({
               maxLength={2000}
               value={comment}
               onChange={(e) => setComment(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-gray-200 bg-white p-3"
+              className="ui-field mt-1 w-full border border-gray-200 bg-white"
               rows={3}
             />
           </label>
-          <button disabled={busy} className="rounded-xl bg-pink-500 px-5 py-3 text-sm font-bold text-white">
+          <button disabled={busy} className="ui-button ui-button--primary">
             {busy ? 'Salvando...' : 'Publicar avaliação'}
           </button>
         </form>

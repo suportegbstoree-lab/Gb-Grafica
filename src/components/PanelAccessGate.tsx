@@ -40,8 +40,8 @@ export default function PanelAccessGate({ user, ready, allowed, issue, diagnosti
         </div>}
         {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
         <div className="flex flex-wrap gap-3">
-          <button type="button" disabled={busy} onClick={() => needsSignIn ? void run(onSignIn) : onRetry()} className="flex items-center gap-2 rounded-xl bg-gray-900 px-4 py-3 text-sm font-bold text-white disabled:opacity-50"><LogIn size={16} />{busy ? 'Aguarde...' : needsSignIn ? user ? 'Entrar novamente' : 'Entrar com Google' : 'Verificar acesso novamente'}</button>
-          {user && <button type="button" disabled={busy} onClick={() => void run(onSignOut)} className="flex items-center gap-2 rounded-xl border border-gray-300 px-4 py-3 text-sm font-bold text-gray-700 disabled:opacity-50"><LogOut size={16} />Trocar conta</button>}
+          <button type="button" disabled={busy} onClick={() => needsSignIn ? void run(onSignIn) : onRetry()} className="ui-button ui-button--primary flex items-center gap-2 disabled:opacity-50"><LogIn size={16} />{busy ? 'Aguarde...' : needsSignIn ? user ? 'Entrar novamente' : 'Entrar com Google' : 'Verificar acesso novamente'}</button>
+          {user && <button type="button" disabled={busy} onClick={() => void run(onSignOut)} className="ui-button ui-button--secondary flex items-center gap-2 text-gray-700 disabled:opacity-50"><LogOut size={16} />Trocar conta</button>}
         </div>
       </>}
       <Link to="/" className="inline-block text-sm font-bold text-pink-600">Voltar para a loja</Link>

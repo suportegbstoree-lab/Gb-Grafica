@@ -1,6 +1,6 @@
 import { NFE_PRODUCT_FIELDS, type NfeProductFields } from '../lib/nfe';
 
-export const nfeFieldClass = 'mt-1 block w-full rounded-lg border border-gray-700 bg-black px-3 py-2 text-sm';
+export const nfeFieldClass = 'ui-field mt-1 block w-full border border-gray-700 bg-black';
 
 export function NfeProductInputs({ value, onChange }: {
   value?: NfeProductFields;

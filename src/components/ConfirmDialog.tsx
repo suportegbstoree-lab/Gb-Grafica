@@ -66,7 +66,7 @@ export default function ConfirmDialog({
   }, [busy, onCancel]);
 
   return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center p-4">
+    <div className="admin-controls fixed inset-0 z-[110] flex items-center justify-center p-4">
       <button
         data-admin-backdrop
         type="button"
@@ -97,7 +97,7 @@ export default function ConfirmDialog({
             data-autofocus="true"
             disabled={busy}
             onClick={onCancel}
-            className="rounded-full px-6 py-3 text-sm font-bold text-gray-400 hover:bg-gray-800 hover:text-white disabled:opacity-50"
+            className="ui-button ui-button--secondary text-gray-400 hover:bg-gray-800 hover:text-white disabled:opacity-50"
           >
             Voltar
           </button>
@@ -105,7 +105,7 @@ export default function ConfirmDialog({
             type="button"
             disabled={busy}
             onClick={onConfirm}
-            className={`${danger ? 'bg-red-500 hover:bg-red-600' : 'bg-[#ff4d79] hover:bg-[#e6004c]'} flex items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-bold text-white disabled:opacity-50`}
+            className={`ui-button ${danger ? 'ui-button--danger' : 'ui-button--primary'} flex items-center justify-center gap-2`}
           >
             {busy && <Loader2 size={16} className="animate-spin" />}
             {busy ? 'Aguarde...' : confirmLabel}

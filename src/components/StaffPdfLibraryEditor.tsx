@@ -43,7 +43,7 @@ const searchKey = (value: string) =>
 const iconButton = ADMIN_ICON_ACTION;
 const deleteIconButton = ADMIN_DELETE_ACTION;
 const input =
-  "mt-1 block w-full min-w-0 rounded-lg border border-gray-700 bg-black p-2";
+  "ui-field mt-1 block w-full min-w-0 border border-gray-700 bg-black";
 export default function StaffPdfLibraryEditor({
   data,
   api,
@@ -353,7 +353,7 @@ export default function StaffPdfLibraryEditor({
   ) : null;
   const saveMoldButton = editing && (<button
                 disabled={busy}
-                className="admin-primary-action rounded-xl px-4 py-3 font-bold disabled:opacity-40"
+                className="admin-primary-action disabled:opacity-40"
                 onClick={() =>
                   void run(async () => {
                     const layout = normalizePdfLayout(editing.layout);
@@ -536,7 +536,7 @@ export default function StaffPdfLibraryEditor({
           </label>
           <button
             disabled={busy || !data.layouts.length}
-            className="rounded-lg border border-gray-700 px-4 py-2"
+            className="ui-button ui-button--secondary"
             onClick={() =>
               downloadPersonalization(
                 new Blob(
@@ -619,7 +619,7 @@ export default function StaffPdfLibraryEditor({
         </p>
       )}
       <section className="rounded-xl border border-gray-700 p-4">
-        <button type="button" className="rounded-lg border border-gray-700 px-4 py-2" disabled={busy}
+        <button type="button" className="ui-button ui-button--secondary" disabled={busy}
           onClick={() => setMarkerEditor(true)}>Identificador visual</button>
       </section>
       {markerEditor && <StaffPdfCompoundMarkerEditor value={data.compoundMarker} bases={data.bases} readBase={api.baseFile}
@@ -678,9 +678,9 @@ export default function StaffPdfLibraryEditor({
                 </select>
               </label>
               <div className="flex flex-wrap gap-2">
-                <button type="button" className="rounded-lg border border-gray-700 px-3 py-2 text-sm" disabled={busy} onClick={() => setBasePicker(true)}><Search size={16} className="mr-1 inline" aria-hidden="true" />Buscar base</button>
-                <button ref={baseImportButton} type="button" className="rounded-lg border border-gray-700 px-3 py-2 text-sm" disabled={busy} onClick={() => baseImportInput.current?.click()}>Enviar nova base PDF</button>
-                <button type="button" className="rounded-lg border border-gray-700 px-3 py-2 text-sm" disabled={busy} onClick={() => void run(reload)}>Atualizar bases</button>
+                <button type="button" className="ui-button ui-button--secondary" disabled={busy} onClick={() => setBasePicker(true)}><Search size={16} className="mr-1 inline" aria-hidden="true" />Buscar base</button>
+                <button ref={baseImportButton} type="button" className="ui-button ui-button--secondary" disabled={busy} onClick={() => baseImportInput.current?.click()}>Enviar nova base PDF</button>
+                <button type="button" className="ui-button ui-button--secondary" disabled={busy} onClick={() => void run(reload)}>Atualizar bases</button>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
@@ -767,7 +767,7 @@ export default function StaffPdfLibraryEditor({
                     </button>
                   </div>
                 ))}
-                <button type="button" className="rounded-lg border border-gray-700 px-3 py-2 text-sm"
+                <button type="button" className="ui-button ui-button--secondary"
                   disabled={busy || extraLines.length + 1 >= STAFF_PDF_MAX_LINES}
                   onClick={() => {
                     const { text, kind, ...line } = newPdfLine(editing.layout, fonts, extraLines.length + 1);
@@ -904,7 +904,7 @@ export default function StaffPdfLibraryEditor({
           footerText="O molde e a pasta de letras continuam associados ao PDF."
           footerActions={
             <button type="submit" form="rename-staff-pdf" disabled={busy || !renaming.name.trim()}
-              className="rounded-xl bg-pink-500 px-6 py-3 text-xs font-bold disabled:opacity-40">
+              className="ui-button ui-button--primary disabled:opacity-40">
               Salvar nome
             </button>
           }

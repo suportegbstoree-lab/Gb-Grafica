@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import type { SiteConfig, StoreContact } from '../types';
 import { storeBenefits, storeContacts } from '../lib/storePresentation';
 
-const input = 'w-full min-w-0 rounded-lg border border-gray-800 bg-black px-3 py-2 text-sm outline-none focus:border-[#ff4d79]';
+const input = 'ui-field w-full min-w-0 border border-gray-800 bg-black outline-none focus:border-[#ff4d79]';
 const action = ADMIN_ICON_ACTION;
 function moved<T>(items: T[], index: number, direction: number): T[] {
   const next = [...items]; [next[index], next[index + direction]] = [next[index + direction], next[index]]; return next;

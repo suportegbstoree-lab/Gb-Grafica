@@ -18,7 +18,7 @@ async function openReview(page: Page, width: number, height: number, extra = 0) 
     i === 0 ? 'NOMESEMESPACO'.repeat(8) : 'Ana',
     '2026-12-23 07:16:13',
     '1',
-    'Shopee',
+    i === 0 ? '' : 'Shopee',
     ...extraColumns.map((_, j) => 'Informação da coluna ' + (j + 1)),
   ]);
   await page.getByLabel('Arquivo CSV', { exact: true }).setInputFiles({
@@ -43,7 +43,21 @@ for (const { width, height, extra } of [
     const actions = first.getByRole('group', { name: 'Ações da linha 2' });
     await expect(actions.getByRole('button', { name: 'Editar linha', exact: true })).toBeVisible();
     await expect(actions.getByRole('button', { name: 'Excluir linha', exact: true })).toBeVisible();
-    await expect(actions.getByRole('combobox', { name: 'Origem da linha 2' })).toBeVisible();
+    const platform = actions.getByRole('combobox', { name: 'Origem da linha 2' });
+    await expect(platform).toBeVisible();
+    await expect(platform).toHaveClass('ui-inline-select');
+    await expect(platform).toHaveValue('');
+    await expect(platform.locator('option:checked')).toHaveText('Plataforma');
+    expect(await platform.evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+    expect(await platform.evaluate(el => getComputedStyle(el).borderTopColor)).toBe('rgba(0, 0, 0, 0)');
+    const editSize = (await actions.getByRole('button', { name: 'Editar linha', exact: true }).boundingBox())!;
+    const platformSize = (await platform.boundingBox())!;
+    expect(Math.abs(editSize.height - platformSize.height)).toBeLessThanOrEqual(1);
+    // Still a native select, not a clickable icon that loses platform identification.
+    await platform.focus();
+    await platform.selectOption('shopee');
+    await expect(platform).toHaveValue('shopee');
+    await expect(platform.locator('option:checked')).toHaveText('Shopee');
     await expect(actions.getByRole('button', { name: 'Adicionar observação', exact: true })).toBeVisible();
     for (const label of ['Editar linha', 'Excluir linha', 'Adicionar observação']) {
       const icon = actions.getByRole('button', { name: label, exact: true });

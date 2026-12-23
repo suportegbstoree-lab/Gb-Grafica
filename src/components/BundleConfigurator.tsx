@@ -84,7 +84,7 @@ export default function BundleConfigurator({
                       [component.productId]: Math.max(1, Math.min(20, Number(e.target.value) || 1)),
                     })
                   }
-                  className="w-24 rounded-lg border bg-white p-2"
+                  className="ui-field w-24 border bg-white"
                 />
               </label>
             ) : (
@@ -165,7 +165,7 @@ export default function BundleConfigurator({
             setConfirmed({});
             setDraftVersion((version) => version + 1);
           }}
-          className="w-full rounded-xl bg-gray-900 px-5 py-4 font-bold text-white disabled:opacity-40"
+          className="ui-button ui-button--primary w-full disabled:opacity-40"
         >
           Adicionar pacote ao carrinho
         </button>

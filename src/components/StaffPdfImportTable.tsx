@@ -102,7 +102,7 @@ export default function StaffPdfImportTable({
   const columnPages = Math.max(1, Math.ceil(headers.length / 16));
   const columns = headers.slice(columnPage * 16, (columnPage + 1) * 16);
   const button =
-    "rounded-lg border border-gray-700 px-3 py-2 text-sm disabled:opacity-40";
+    "ui-button border border-gray-700 disabled:opacity-40";
   async function copy(value: string, header: string) {
     try {
       await navigator.clipboard.writeText(value);
@@ -288,7 +288,7 @@ export default function StaffPdfImportTable({
                               rows={2}
                               disabled={applying}
                               aria-label={`${header}, linha ${index + 1}`}
-                              className="w-full rounded-lg border border-gray-700 bg-black p-2"
+                              className="ui-field w-full border border-gray-700 bg-black"
                               value={draft.cells[position] ?? ""}
                               onChange={(e) => {
                                 const next = draft.cells.slice();
@@ -350,7 +350,7 @@ export default function StaffPdfImportTable({
                       {observing?.index === index ? (
                         <div className="grid w-full min-w-0 gap-2">
                           <textarea autoFocus aria-label="Observação do pedido" maxLength={2000} rows={3}
-                            className="w-full min-w-0 rounded-lg border border-gray-700 bg-black p-2"
+                            className="ui-field w-full min-w-0 border border-gray-700 bg-black"
                             value={observing.note} disabled={applying}
                             onChange={event => setObserving({ index, note: event.target.value })} />
                           <div className="flex flex-wrap items-center justify-center gap-2">

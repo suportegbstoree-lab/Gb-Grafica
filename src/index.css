@@ -121,7 +121,7 @@ label:has(input[type="checkbox"]:enabled) { cursor: pointer; }
 }
 @media (hover: hover) {
   .admin-controls :where(button:enabled, a[href], summary, select:enabled, input[type="checkbox"]:enabled, input[type="radio"]:enabled, label:has(input[type="file"]:enabled), label:has(input[type="checkbox"]:enabled), label:has(input[type="radio"]:enabled)):not([data-admin-backdrop]):hover {
-    box-shadow: inset 0 0 0 1px rgb(255 255 255 / .15), inset 0 0 0 999px rgb(255 255 255 / .06);
+    box-shadow: inset 0 0 0 999px rgb(255 255 255 / .04);
   }
 }
 .admin-controls :where(button, a[href], summary, select, input):focus-visible,
@@ -619,7 +619,7 @@ label:has(input[type="checkbox"]:enabled) { cursor: pointer; }
 .admin-icon-action {
   display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
   width: 2rem; height: 2rem; padding: .5rem; border: 0; border-radius: .375rem;
-  background: transparent; color: #6b7280; line-height: 1;
+  background: transparent; color: #a1a1aa; line-height: 1;
 }
 .admin-icon-action svg { width: 1rem; height: 1rem; flex-shrink: 0; }
 .admin-icon-action:enabled:hover, label.admin-icon-action:hover { color: #ff4d79; }
@@ -748,18 +748,7 @@ label:has(input[type="checkbox"]:enabled) { cursor: pointer; }
   align-items: center;
   justify-content: center;
   gap: .5rem;
-  min-height: 44px;
-  border: 1px solid #db2777;
-  border-radius: .625rem;
-  padding: .625rem 1rem;
-  background: #be185d;
-  color: #fff;
-  font-size: .875rem;
-  font-weight: 700;
-  line-height: 1.4;
 }
-.admin-controls .admin-primary-action:disabled { opacity: .45; }
-.admin-controls .admin-primary-action:enabled:hover { background: #9d174d; }
 .admin-controls .admin-help { border-top: 1px solid #27272a; padding-top: .5rem; font-size: .8125rem; color: var(--admin-muted); }
 .admin-controls .admin-help > summary { width: fit-content; max-width: 100%; padding: .5rem .25rem; font-weight: 600; color: #d4d4d8; }
 .admin-controls .admin-help-content { display: grid; gap: .75rem; padding: .5rem 0 .75rem; max-width: 72ch; }
@@ -844,8 +833,7 @@ label:has(input[type="checkbox"]:enabled) { cursor: pointer; }
 .staff-import-review-table [data-import-review-actions],
 .staff-import-review-table [data-import-review-actions] > td { display: block; }
 .staff-import-review-table [data-import-review-actions] > td { padding: .375rem .625rem .625rem; }
-.staff-import-review-actions > :is(button:not(.admin-icon-action), select) { min-height: 2.375rem; max-width: 100%; }
-.staff-import-review-actions > select { min-width: min(8rem, 100%); }
+.staff-import-review-actions > button:not(.admin-icon-action) { max-width: 100%; }
 @container import-review (min-width: 44rem) {
   .staff-import-review-table [data-import-review-values] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
@@ -877,4 +865,148 @@ label:has(input[type="checkbox"]:enabled) { cursor: pointer; }
 }
 @media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .staff-import-review-actions > :is(button, select) { min-height: 2.75rem; }
+}
+
+
+/* Common controls, independent of individual page layouts. Specialized canvas,
+   calendar, and status controls keep their own geometry and state colors. */
+:root, [data-store-theme="light"] {
+  --ui-control-height: 2.5rem;
+  --ui-radius: .5rem;
+  --ui-border: #d1d5db;
+  --ui-fg: #27272a;
+  --ui-muted: #52525b;
+  --ui-hover: #f4f4f5;
+  --ui-primary: #27272a;
+  --ui-primary-hover: #9d174d;
+  --ui-focus: #be185d;
+  --ui-danger: #b91c1c;
+  --ui-danger-border: #fca5a5;
+}
+[data-store-theme="dark"], .admin-controls {
+  --ui-border: #45454b;
+  --ui-fg: #f4f4f5;
+  --ui-muted: #a1a1aa;
+  --ui-hover: #ffffff0b;
+  --ui-primary: #be185d;
+  --ui-primary-hover: #9d174d;
+  --ui-focus: #f472b6;
+  --ui-danger: #fca5a5;
+  --ui-danger-border: #7f1d1d;
+}
+.admin-controls { color-scheme: dark; }
+.ui-button, .admin-controls .admin-primary-action {
+  box-sizing: border-box;
+  min-height: var(--ui-control-height);
+  max-width: 100%;
+  padding: .5rem .875rem;
+  border-radius: var(--ui-radius);
+  font-size: .875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: normal;
+  text-transform: none;
+  box-shadow: none;
+  cursor: pointer;
+  transition: color 150ms, background-color 150ms, border-color 150ms;
+}
+.ui-button--primary, .admin-controls .admin-primary-action {
+  border: 1px solid transparent;
+  background: var(--ui-primary);
+  color: #fff;
+}
+.ui-button--secondary {
+  border: 1px solid var(--ui-border);
+  background: transparent;
+  color: var(--ui-fg);
+}
+.ui-button--danger {
+  border: 1px solid var(--ui-danger-border);
+  background: transparent;
+  color: var(--ui-danger);
+}
+.ui-button:disabled, .ui-button:has(input[type="file"]:disabled), .admin-controls .admin-primary-action:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+@media (hover: hover) {
+  .ui-button--primary:not(:disabled):hover, .admin-controls .admin-primary-action:enabled:hover {
+    background: var(--ui-primary-hover);
+  }
+  .ui-button--secondary:not(:disabled):hover { background: var(--ui-hover); }
+  .ui-button--danger:not(:disabled):hover { background: color-mix(in srgb, var(--ui-danger) 10%, transparent); }
+}
+.ui-button:focus-visible, .ui-button:has(input[type="file"]:focus-visible), .ui-field:focus-visible,
+.admin-controls .admin-primary-action:focus-visible,
+.admin-controls .admin-icon-action:focus-visible,
+.ui-inline-select:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+.ui-field:is(input, select, textarea):not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"]) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--ui-control-height);
+  padding: .5rem .75rem;
+  border-radius: var(--ui-radius);
+  font-size: .875rem;
+  line-height: 1.4;
+}
+.ui-field:is(input, select, textarea):focus-visible { border-color: var(--ui-focus); }
+.ui-field:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Inline row select: same optical height as the neighboring icon actions,
+   with a native arrow and only a subtle border on hover or keyboard focus. */
+.ui-inline-select {
+  max-width: 100%;
+  min-width: 0;
+  height: 2rem;
+  padding: .25rem .5rem;
+  border: 1px solid transparent;
+  border-radius: .375rem;
+  background: transparent;
+  color: var(--ui-fg);
+  font-size: .8125rem;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.ui-inline-select[data-unassigned] { color: var(--ui-muted); }
+.ui-inline-select option { background: #171717; color: #f4f4f5; }
+.ui-inline-select:enabled:hover, .ui-inline-select:focus-visible {
+  border-color: var(--ui-border);
+  background-color: var(--ui-hover);
+  color: var(--ui-fg);
+}
+.ui-inline-select:focus-visible { outline-width: 1px; outline-offset: 1px; }
+.ui-inline-select:disabled { opacity: .45; cursor: not-allowed; }
+.staff-import-review-actions > select.ui-inline-select { flex: 0 1 auto; }
+
+/* Public storefront: quieter surfaces and purchase controls, without removing
+   product photography or changing the configured brand and banner. */
+.store-shell :is(.catalog-product-card, .store-product-detail) {
+  border-radius: .875rem;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.store-shell .catalog-product-card:hover { box-shadow: none; }
+.store-shell .store-catalog-action { min-height: 2.75rem; }
+.store-shell .store-catalog-action.ui-button--primary { color: #fff; }
+.store-shell .store-catalog-action.ui-button--secondary { color: var(--ui-fg); }
+[data-store-theme="dark"] .store-shell .ui-button[aria-pressed="true"] { color: #f9a8d4; }
+.catalog-card-badge { font-weight: 600; }
+.store-shell .store-dialog-close { box-shadow: none; }
+.store-shell .store-sections a { border-radius: .5rem; }
+.store-shell .store-hero-button { min-height: 2.75rem; padding-inline: 1.25rem; }
+@media (max-width: 767px), (pointer: coarse) {
+  :root, [data-store-theme="light"], [data-store-theme="dark"], .admin-controls {
+    --ui-control-height: 2.75rem;
+  }
+  .ui-field:is(input, select, textarea):not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"]),
+  .ui-inline-select { font-size: 1rem; }
+  .ui-inline-select { min-height: 2.75rem; }
+  .ui-button { overflow-wrap: anywhere; }
+  .store-shell .store-hero-button { background: #fff; color: #5d173a; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-button, .ui-field, .ui-inline-select { transition: none; }
 }

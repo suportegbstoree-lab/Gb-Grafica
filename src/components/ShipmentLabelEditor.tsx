@@ -7,8 +7,8 @@ import type { OrderOperationsApi } from '../services/orderService';
 import EditorModal from './EditorModal';
 import ConfirmDialog from './ConfirmDialog';
 
-const field = 'mt-1 block w-full rounded-lg border border-gray-700 bg-black p-2';
-const button = 'rounded-lg bg-pink-500 px-4 py-2 text-sm font-bold disabled:opacity-50';
+const field = 'ui-field mt-1 block w-full border border-gray-700 bg-black';
+const button = 'ui-button ui-button--primary disabled:opacity-50';
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
 export default function ShipmentLabelEditor({ order, api, onClose, onStatus }: {
@@ -153,7 +153,7 @@ export default function ShipmentLabelEditor({ order, api, onClose, onStatus }: {
         })}>Consultar remoção</button>
       </>}
       {label?.phase === 'cart' && <button type="button" disabled={busy} onClick={() => setConfirmDiscard(true)}
-        className="rounded-lg border border-red-500/50 px-4 py-2 text-sm text-red-300">Remover do carrinho</button>}
+        className="ui-button ui-button--danger text-red-300">Remover do carrinho</button>}
       {label?.phase === 'buying' && <>
         <p role="status" className="text-sm">Aguardando a confirmação da compra no Melhor Envio.</p>
         <button type="button" className={button} disabled={busy} onClick={() => void issue()}>Consultar compra</button>
@@ -164,7 +164,7 @@ export default function ShipmentLabelEditor({ order, api, onClose, onStatus }: {
         <button type="button" className={button} disabled={busy} onClick={() => void issue()}>Consultar emissão</button>
       </>}
       {label?.phase === 'issued' && canUseLabel && <div className="space-y-2">
-        <button type="button" disabled={busy} className="mr-2 rounded-lg border border-gray-700 px-4 py-2 text-sm" onClick={() => void run(async () => {
+        <button type="button" disabled={busy} className="ui-button ui-button--secondary mr-2" onClick={() => void run(async () => {
           const { tracking } = await api.refreshMelhorEnvioTracking(order.id);
           setNotice(tracking.status);
           if (tracking.code) setLabel(current => current && { ...current, tracking: tracking.code });
@@ -192,7 +192,7 @@ export default function ShipmentLabelEditor({ order, api, onClose, onStatus }: {
         <label className="block text-sm">Motivo do cancelamento da etiqueta
           <input className={field} maxLength={200} value={cancelReason} onChange={event => setCancelReason(event.target.value)} />
         </label>
-        <button type="button" disabled={busy || !cancelReason.trim()} onClick={() => setConfirmCancel(true)} className="rounded-lg border border-red-500/50 px-4 py-2 text-sm text-red-300 disabled:opacity-50">Cancelar etiqueta</button>
+        <button type="button" disabled={busy || !cancelReason.trim()} onClick={() => setConfirmCancel(true)} className="ui-button ui-button--danger text-red-300 disabled:opacity-50">Cancelar etiqueta</button>
       </div>}
       {label?.phase === 'canceling' && <div className="space-y-2">
         <p className="text-sm text-gray-300">Aguardando confirmação do Melhor Envio. Você também pode consultar o envio em Meus Envios.</p>

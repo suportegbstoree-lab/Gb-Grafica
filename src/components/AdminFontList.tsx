@@ -27,7 +27,7 @@ export default function AdminFontList({
   const pages = Math.max(1, Math.ceil(filtered.length / 25)),
     current = Math.min(page, pages - 1);
   const button =
-    "rounded-lg border border-gray-700 px-3 py-2 text-xs disabled:opacity-40";
+    "ui-button border border-gray-700 disabled:opacity-40";
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -58,7 +58,7 @@ export default function AdminFontList({
       <label className="block text-xs">
         Filtrar fontes
         <input
-          className="mt-1 block w-full rounded-lg border border-gray-800 bg-black p-3 text-sm"
+          className="ui-field mt-1 block w-full border border-gray-800 bg-black"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -78,7 +78,7 @@ export default function AdminFontList({
               maxLength={80}
               value={font.nome}
               onChange={(e) => onChange(index, { nome: e.target.value })}
-              className="rounded border border-gray-800 bg-[#111111] px-3 py-2 text-sm"
+              className="ui-field border border-gray-800 bg-[#111111]"
             />
             <div className="min-w-0">
               <div className="truncate text-lg">

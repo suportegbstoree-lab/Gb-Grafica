@@ -4,7 +4,7 @@ import { DEFAULT_LABEL_RETENTION_DAYS, MAX_LABEL_RETENTION_DAYS, labelExpiry, la
   type LabelRetentionPolicy, type LabelImportHistory } from "../lib/staffLabelRetention";
 import ConfirmDialog from "./ConfirmDialog";
 
-const button="rounded-lg border border-gray-700 px-3 py-2 text-sm hover:border-pink-400 disabled:opacity-50";
+const button="ui-button border border-gray-700 hover:border-pink-400 disabled:opacity-50";
 const date=(value:number)=>new Date(value).toLocaleDateString("pt-BR");
 type Action = {kind:"policy";days:number;version:number;affected:number}
   | {kind:"lifecycle";header:LabelArchiveHeader;change:{closed?:boolean;protected?:boolean};message:string};
@@ -101,7 +101,7 @@ export default function StaffLabelRetentionControls({api,headers,header,busy,onC
           <label className="grid gap-1 text-sm">Retenção das etiquetas (dias)
             <input type="number" min={1} max={MAX_LABEL_RETENTION_DAYS} step={1} required value={days}
               disabled={blocked} onChange={event=>setDays(event.target.value)}
-              className="w-36 rounded-lg border border-gray-700 bg-black p-2"/>
+              className="ui-field w-36 border border-gray-700 bg-black"/>
           </label>
           <button className={button} disabled={blocked||!labelRetentionDays(Number(days))||Number(days)===policy.retentionDays}>Salvar retenção</button>
         </form> : <p className="text-sm text-gray-400">

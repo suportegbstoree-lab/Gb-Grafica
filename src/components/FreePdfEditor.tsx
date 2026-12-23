@@ -24,9 +24,9 @@ import FreePdfContextMenu, { type FreePdfMenuItem } from './FreePdfContextMenu';
 import FreePdfCrop from './FreePdfCrop';
 import ConfirmDialog from './ConfirmDialog';
 import EditorModal from './EditorModal';
-const button = 'inline-flex items-center justify-center gap-2 rounded-lg border border-gray-700 px-3 py-2.5 text-sm font-semibold hover:border-pink-400 disabled:opacity-40';
-const primary = button + ' bg-pink-600 hover:bg-pink-500';
-const field = 'min-w-0 w-full rounded-lg border border-gray-700 bg-black p-2.5 text-sm';
+const button = 'ui-button inline-flex items-center justify-center gap-2 border border-gray-700 hover:border-pink-400 disabled:opacity-40';
+const primary = button + ' ui-button--primary';
+const field = 'ui-field min-w-0 w-full border border-gray-700 bg-black';
 const degrees = (angle: number) => ((angle + 540) % 360) - 180;
 function duplicateLayer(layer: FreePdfLayer, page: FreePdfPage): FreePdfLayer {
   const id = crypto.randomUUID(), copy = layer.type === 'text' ? { ...layer, id, name: layer.name.slice(0, 130) + ' (cópia)', locked: false, line: { ...layer.line, id } } : { ...layer, id, name: layer.name.slice(0, 130) + ' (cópia)', locked: false };

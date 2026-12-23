@@ -26,7 +26,7 @@ export function ShippingProfileFields({ profile, onChange }: {
     {fields.map(field => <label key={field.key} className="text-xs text-gray-400">{field.label}
       <input type="number" required min={field.min} max={field.max} step={field.step}
         value={profile[field.key]} onChange={event => onChange({ ...profile, [field.key]: Number(event.target.value) })}
-        className="mt-2 w-full rounded-lg border border-gray-800 bg-black px-3 py-2 text-white" />
+        className="ui-field mt-2 w-full border border-gray-800 bg-black text-white" />
     </label>)}
   </div>;
 }
@@ -53,7 +53,7 @@ export default function ProductShippingEditor({ product, storeDefault, onChange 
       <AdminHelp title="Como cadastrar a embalagem"><p>Informe as medidas da embalagem pronta e quantas unidades cabem nela. Sem esse cadastro, a entrega precisa ser combinada com a loja.</p></AdminHelp>
       {combinations.length > 0 && <label className="block text-xs text-gray-400">Aplicar a
         <select aria-label="Embalagem da combinação" value={target} onChange={event => setCombination(event.target.value)}
-          className="mt-2 w-full bg-black border border-gray-800 rounded-lg px-3 py-2 text-white">
+          className="ui-field mt-2 w-full bg-black border border-gray-800 text-white">
           <option value="">Padrão do produto</option>
           {combinations.map(combo => <option key={combo} value={combo}>{combo.replace(/\|/g, ' + ')}</option>)}
         </select>

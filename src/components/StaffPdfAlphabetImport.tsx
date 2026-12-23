@@ -150,7 +150,7 @@ export default function StaffPdfAlphabetImport({
               type="button"
               disabled={busy || !pending.length}
               onClick={() => void send()}
-              className="rounded-lg bg-pink-600 px-4 py-2 text-sm font-bold disabled:opacity-40"
+              className="ui-button ui-button--primary disabled:opacity-40"
             >
               Importar {pending.length} pasta(s)
             </button>

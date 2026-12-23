@@ -8,7 +8,7 @@ import { downloadPersonalization } from '../services/personalizationExport';
 import { UNCATEGORIZED_PDFS } from '../lib/staffPdfCategory';
 import { staffPdfOutputName, compareStaffPdfNames } from '../lib/staffPdf';
 
-const button = 'rounded-lg border border-gray-700 px-4 py-2 text-sm disabled:opacity-40';
+const button = 'ui-button border border-gray-700 disabled:opacity-40';
 const dayLabel = (day: string) => day ? day.split('-').reverse().join('/') : 'Sem prazo identificado';
 export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd, onReview, batchName }: {
   api: StaffPdfApi; active: boolean; disabled: boolean; queued: ReadonlySet<string>;

@@ -33,9 +33,9 @@ type ProductionEditorSettings = Omit<
 >;
 
 const field =
-  "min-w-0 w-full rounded-lg border border-gray-700 bg-black px-3 py-2 text-sm";
+  "ui-field min-w-0 w-full border border-gray-700 bg-black";
 const button =
-  "inline-flex items-center gap-2 rounded-lg border border-gray-700 px-3 py-2 text-sm hover:border-pink-500 disabled:opacity-40";
+  "ui-button inline-flex items-center gap-2 border border-gray-700 hover:border-pink-500 disabled:opacity-40";
 
 type Option = NonNullable<ProductAttribute["configuracao"]>[string];
 

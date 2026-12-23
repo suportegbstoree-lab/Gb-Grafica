@@ -56,7 +56,7 @@ export default function OrderDocuments({
         <button
           type="button"
           disabled={busy}
-          className="rounded-lg border border-gray-500 px-4 py-2"
+          className="ui-button ui-button--secondary"
           onClick={() =>
             run(async () => {
               const response = await request(`/api/orders/${order.id}/label`);
@@ -73,7 +73,7 @@ export default function OrderDocuments({
           <button
             type="button"
             disabled={busy}
-            className="rounded-lg border border-gray-500 px-4 py-2"
+            className="ui-button ui-button--secondary"
             onClick={() =>
               run(async () =>
                 setMail(
@@ -95,7 +95,7 @@ export default function OrderDocuments({
           <button
             type="button"
             disabled={busy}
-            className="rounded-lg border border-gray-500 px-4 py-2"
+            className="ui-button ui-button--secondary"
             onClick={() =>
               run(async () => {
                 await request(

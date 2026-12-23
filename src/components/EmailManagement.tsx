@@ -172,21 +172,21 @@ export default function EmailManagement({
               setError("");
               setEditor(null);
             }}
-            className="rounded-lg bg-pink-500 px-5 py-3 text-sm font-bold"
+            className="ui-button ui-button--primary"
           >
             Nova campanha
           </button>
           <button
             type="button"
             onClick={() => void run(reload)}
-            className="rounded-lg border border-gray-700 px-4 py-3"
+            className="ui-button ui-button--secondary"
           >
             Atualizar campanhas
           </button>
           <button
             type="button"
             onClick={() => void run(dispatch)}
-            className="rounded-lg border border-gray-700 px-4 py-3"
+            className="ui-button ui-button--secondary"
           >
             Processar fila agora
           </button>
@@ -246,7 +246,7 @@ export default function EmailManagement({
                       type="button"
                       aria-label={`Editar ${campaign.status === "draft" ? "rascunho" : "campanha"} ${campaign.subject}`}
                       onClick={() => setEditor(campaign)}
-                      className="rounded-lg border border-gray-700 px-4 py-3 text-xs font-bold"
+                      className="ui-button ui-button--secondary"
                     >
                       Editar
                     </button>
@@ -256,7 +256,7 @@ export default function EmailManagement({
                       onClick={() =>
                         setConfirmation({ campaign, action: "delete" })
                       }
-                      className="rounded-lg border border-red-500/50 px-4 py-3 text-xs font-bold text-red-300"
+                      className="ui-button ui-button--danger text-red-300"
                     >
                       Excluir
                     </button>
@@ -266,14 +266,14 @@ export default function EmailManagement({
                       onClick={() =>
                         setConfirmation({ campaign, action: campaign.status === "draft" ? "queue" : "resend" })
                       }
-                      className="rounded-lg bg-purple-500 px-4 py-3 text-xs font-bold disabled:opacity-50"
+                      className="ui-button ui-button--primary disabled:opacity-50"
                     >
                       {campaign.status === "draft" ? "Enviar campanha" : "Reenviar campanha"} {campaign.subject}
                     </button>
                     {campaign.status === "draft" && (
                       <button type="button" disabled={!overview.marketingConfigured}
                         onClick={() => { setError(""); setSchedule({ campaign, time: "" }); }}
-                        className="rounded-lg border border-gray-700 px-4 py-3 text-xs font-bold disabled:opacity-50">
+                        className="ui-button ui-button--secondary disabled:opacity-50">
                         Agendar envio
                       </button>
                     )}
@@ -285,7 +285,7 @@ export default function EmailManagement({
                     onClick={() =>
                       setConfirmation({ campaign, action: "cancel" })
                     }
-                    className="rounded-lg border border-red-500/50 px-4 py-3 text-xs text-red-300"
+                    className="ui-button ui-button--danger text-red-300"
                   >
                     {campaign.status === "scheduled" ? "Cancelar agendamento" : "Cancelar campanha"} {campaign.subject}
                   </button>
@@ -323,14 +323,14 @@ export default function EmailManagement({
               Data e hora do envio
               <input type="datetime-local" required value={schedule.time}
                 onChange={(event) => setSchedule({ ...schedule, time: event.target.value })}
-                className="mt-1 block w-full rounded-lg border border-gray-700 bg-black p-2" />
+                className="ui-field mt-1 block w-full border border-gray-700 bg-black" />
             </label>
             <p className="text-xs text-gray-400">
               Fuso do navegador: {Intl.DateTimeFormat().resolvedOptions().timeZone}.
               A fila começa na primeira execução do servidor após esse horário.
             </p>
             {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
-            <button type="submit" disabled={busy} className="rounded-lg bg-pink-500 px-4 py-2 text-sm font-bold disabled:opacity-50">
+            <button type="submit" disabled={busy} className="ui-button ui-button--primary disabled:opacity-50">
               Confirmar agendamento
             </button>
           </form>

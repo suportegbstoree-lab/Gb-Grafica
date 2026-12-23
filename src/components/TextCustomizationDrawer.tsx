@@ -267,7 +267,7 @@ export default function TextCustomizationDrawer({
             {textRequired && <>
               <div className="space-y-2">
                 <label htmlFor={`${titleId}-text`} className="text-xs font-bold text-gray-700">{fieldLabel}</label>
-                <textarea ref={textInputRef} id={`${titleId}-text`} rows={4} value={draft.texto} onChange={event => { const text = event.target.value; if (text.split('\n').length > MAX_CUSTOM_TEXT_LINES) { setError(`Use até ${MAX_CUSTOM_TEXT_LINES} linhas.`); return; } setError(''); setDraft(current => reconcileTextLines(current, text, dimensionsRef.current.width, dimensionsRef.current.height, undefined, positionTouchedRef.current)); }} maxLength={MAX_CUSTOM_TEXT_LENGTH} placeholder="Digite seu texto. Use Enter para uma nova linha." className="w-full resize-y rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-900 outline-none focus:border-pink-400" />
+                <textarea ref={textInputRef} id={`${titleId}-text`} rows={4} value={draft.texto} onChange={event => { const text = event.target.value; if (text.split('\n').length > MAX_CUSTOM_TEXT_LINES) { setError(`Use até ${MAX_CUSTOM_TEXT_LINES} linhas.`); return; } setError(''); setDraft(current => reconcileTextLines(current, text, dimensionsRef.current.width, dimensionsRef.current.height, undefined, positionTouchedRef.current)); }} maxLength={MAX_CUSTOM_TEXT_LENGTH} placeholder="Digite seu texto. Use Enter para uma nova linha." className="ui-field w-full resize-y border border-gray-200 bg-gray-50 text-gray-900 outline-none focus:border-pink-400" />
                 <p className="flex justify-between gap-2 text-[10px] text-gray-500"><span>Até {MAX_CUSTOM_TEXT_LINES} linhas. Enter cria uma nova linha.</span><span>{draft.texto.length}/{MAX_CUSTOM_TEXT_LENGTH}</span></p>
               </div>
               <TextLineControls draft={draft} fonts={availableFonts} selectedId={activeLine?.id || null} onSelect={setSelectedId} onChange={setDraft} onArrange={() => void arrange()} onPositionTouched={() => { positionTouchedRef.current = true; }} />
@@ -329,8 +329,8 @@ export default function TextCustomizationDrawer({
           </section>
         </fieldset></div>
         <footer className="flex shrink-0 flex-wrap justify-end gap-3 border-t border-gray-100 bg-gray-50 px-5 py-4 sm:px-7">
-          <button type="button" onClick={onClose} disabled={isGenerating || isArranging} className="rounded-xl border border-gray-200 bg-white px-5 py-3 text-xs font-bold text-gray-600 disabled:opacity-40">Cancelar</button>
-          <button type="button" onClick={() => void save()} disabled={(textRequired && availableFonts.length === 0) || isGenerating || isArranging} className="flex items-center justify-center gap-2 rounded-xl bg-gray-900 px-5 py-3 text-xs font-bold text-white hover:bg-pink-500 disabled:opacity-40"><Check size={16} />{isGenerating ? 'Gerando modelo...' : 'Aplicar e gerar modelo'}</button>
+          <button type="button" onClick={onClose} disabled={isGenerating || isArranging} className="ui-button ui-button--secondary bg-white text-gray-600 disabled:opacity-40">Cancelar</button>
+          <button type="button" onClick={() => void save()} disabled={(textRequired && availableFonts.length === 0) || isGenerating || isArranging} className="ui-button ui-button--primary flex items-center justify-center gap-2 disabled:opacity-40"><Check size={16} />{isGenerating ? 'Gerando modelo...' : 'Aplicar e gerar modelo'}</button>
         </footer>
       </motion.aside>
     </div>, document.body,

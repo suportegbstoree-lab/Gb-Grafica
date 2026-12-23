@@ -95,9 +95,9 @@ export default function NfeDraftEditor({ orderId, onClose, api = nfeAdminApi }: 
   return <EditorModal wide title="Rascunho de NF-e" busy={busy} onClose={onClose} closeLabel="Fechar rascunho de NF-e" doneLabel="Fechar" footerText=""
     footerActions={<>
       <button type="submit" form="nfe-draft-form" disabled={busy || !review?.editable || Boolean(review.reviewedAt && !changed)}
-        className="rounded-lg border border-gray-700 px-4 py-2 text-sm hover:bg-gray-800 disabled:opacity-40">Salvar rascunho</button>
+        className="ui-button ui-button--secondary hover:bg-gray-800 disabled:opacity-40">Salvar rascunho</button>
       <button type="button" onClick={() => void save(true)} disabled={busy || !review?.editable || Boolean(review.reviewedAt && !changed) || issues.length > 0}
-        className="rounded-lg bg-pink-600 px-4 py-2 text-sm font-bold hover:bg-pink-700 disabled:opacity-40">Marcar como conferido</button>
+        className="ui-button ui-button--primary disabled:opacity-40">Marcar como conferido</button>
     </>}>
     <p className="text-sm font-semibold">Pedido {orderId} · NF-e modelo 55</p>
     <p className="mt-1 text-sm text-gray-400">Área de conferência. A emissão está pendente da integração com o provedor fiscal.</p>
@@ -138,7 +138,7 @@ export default function NfeDraftEditor({ orderId, onClose, api = nfeAdminApi }: 
           </label>)}
         </div>
         <button type="button" onClick={() => void consultCep()} disabled={!draft.address.cep}
-          className="rounded-lg border border-gray-700 px-3 py-2 text-sm hover:bg-gray-800 disabled:opacity-40">Consultar CEP</button>
+          className="ui-button ui-button--secondary hover:bg-gray-800 disabled:opacity-40">Consultar CEP</button>
         {review.lines.map((line, index) => <fieldset className="space-y-3 rounded-xl border border-gray-800 p-4" key={index}>
           <legend className="px-2 font-semibold">{line.name}</legend>
           <p className="text-sm text-gray-400">{line.sku} · {line.quantity} × {money(line.unitCents)}{line.bundle && ' · Pacote'}</p>

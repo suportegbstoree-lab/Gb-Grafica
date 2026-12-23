@@ -25,7 +25,7 @@ export default function OrderProductionSheet({ order, onClose, onOpenModel, canO
         {item.personalizacaoTexto && <p className="whitespace-pre-wrap break-words text-sm">Texto: {item.personalizacaoTexto.texto}</p>}
         <p className={item.aprovacaoArte ? 'text-xs text-green-400' : 'text-xs text-amber-400'}>{item.aprovacaoArte ? `Arte aprovada pelo cliente em ${new Date(item.aprovacaoArte.acceptedAt).toLocaleString('pt-BR')}` : 'Sem registro de aprovação da arte — conferir antes de produzir.'}</p>
         {item.aprovacaoArte && <p className="break-all text-[10px] text-gray-500">Versão aprovada: {item.aprovacaoArte.designFingerprint}</p>}
-        {canOpenFiles && item.modeloPath && <button type="button" onClick={() => onOpenModel(order.id, item.id)} className="rounded-lg bg-pink-500 px-4 py-2 text-xs font-bold">Conferir arquivos de produção</button>}
+        {canOpenFiles && item.modeloPath && <button type="button" onClick={() => onOpenModel(order.id, item.id)} className="ui-button ui-button--primary">Conferir arquivos de produção</button>}
       </section>)}
     </div>
   </EditorModal>;

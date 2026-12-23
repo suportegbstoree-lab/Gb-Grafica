@@ -13,7 +13,7 @@ import { loadStaffPdfArchive, renderStaffPdfRecipe, restoreStaffPdfBatchFile } f
 import { readStaffPdf } from "../services/staffPdfRequest";
 
 const button =
-  "rounded-lg border border-gray-700 px-3 py-2 text-sm disabled:opacity-40";
+  "ui-button border border-gray-700 disabled:opacity-40";
 const iconButton = ADMIN_ICON_ACTION;
 const searchable = (value: string) =>
   value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -199,7 +199,7 @@ export default function StaffPdfBatches({
               }}>
                 <label className="text-sm">
                   Novo nome do lote
-                  <input className="mt-1 block rounded-lg border border-gray-700 bg-black p-2" maxLength={STAFF_PDF_BATCH_NAME_MAX}
+                  <input className="ui-field mt-1 block border border-gray-700 bg-black" maxLength={STAFF_PDF_BATCH_NAME_MAX}
                     disabled={busy} value={renaming.name}
                     onChange={(event) => setRenaming({ id: batch.id, name: event.target.value })} />
                 </label>
@@ -233,7 +233,7 @@ export default function StaffPdfBatches({
                   onChange={(event) =>
                     setQueries({ ...queries, [batch.id]: event.target.value })
                   }
-                  className="mt-1 block w-full rounded-lg border border-gray-700 bg-black p-2"
+                  className="ui-field mt-1 block w-full border border-gray-700 bg-black"
                   placeholder="Nome do arquivo"
                 />
               </label>

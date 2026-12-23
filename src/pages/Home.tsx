@@ -806,8 +806,8 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
       aria-label={isCheckingOut ? 'Redirecionando' : 'IR PARA O PAGBANK'}
       disabled={isCheckingOut || isCalculating || awaitingCoupon || Boolean(currentCouponQuote?.error)}
       className={cn(
-        'w-full items-center justify-center gap-2 rounded-xl bg-gray-900 px-4 py-4 font-black text-white transition-colors hover:bg-pink-600 disabled:opacity-50',
-        mobile ? 'flex min-h-12 text-sm' : 'hidden uppercase shadow-xl shadow-gray-100 md:flex',
+        'ui-button ui-button--primary w-full items-center justify-center gap-2',
+        mobile ? 'flex min-h-12 text-sm' : 'hidden md:flex',
       )}
     >
       {isCheckingOut ? <><Loader2 className="animate-spin" size={18} /> Redirecionando…</> : 'Ir para o PagBank'}
@@ -822,9 +822,6 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
       >
         Ir para os produtos
       </a>
-      {/* Background Glows (Subtle) */}
-      <div className="fixed top-[-10%] left-[-10%] w-[70%] h-[70%] bg-pink-100/30 blur-[180px] rounded-full pointer-events-none z-0 hidden md:block"></div>
-      <div className="fixed bottom-[-10%] right-[-10%] w-[70%] h-[70%] bg-purple-100/30 blur-[180px] rounded-full pointer-events-none z-0 hidden md:block"></div>
 
       <AnimatePresence>
         {notice && (
@@ -1124,7 +1121,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.6 }}
             >
-              <button type="button" onClick={handleBannerAction} className="store-hero-button bg-gray-900 text-white px-12 py-5 rounded-full font-black text-sm uppercase tracking-widest hover:bg-pink-500 transition-all shadow-2xl hover:scale-105 active:scale-95">
+              <button type="button" onClick={handleBannerAction} className="ui-button ui-button--primary store-hero-button">
                 {activeSlide.productId ? 'Ver produto' : activeSlide.link && isHttpUrl(activeSlide.link) ? 'Ver promoção' : (config.banner_botao || 'Ver Produtos')}
               </button>
             </motion.div>
@@ -1245,7 +1242,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                 </p>}
               </div>
               <button type="button" aria-expanded={mobileFiltersOpen} aria-controls={mobileFiltersId}
-                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 text-sm font-bold text-gray-900 md:hidden"
+                className="ui-button ui-button--secondary inline-flex min-h-11 shrink-0 items-center gap-1.5 bg-white text-gray-900 md:hidden"
                 onClick={() => setMobileFiltersOpen(open => !open)}>
                 <SlidersHorizontal size={17} aria-hidden="true" /> Filtros{filterCount > 0 && ` (${filterCount})`}
                 <ChevronDown size={15} aria-hidden="true" className={mobileFiltersOpen ? 'rotate-180' : ''} />
@@ -1429,7 +1426,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                 <ShoppingCart size={30} className="mx-auto text-pink-600" aria-hidden="true" />
                 <p>Seu carrinho está vazio.</p>
                 <button type="button" onClick={() => setIsCartOpen(false)}
-                  className="inline-flex min-h-11 items-center rounded-xl border border-gray-200 px-4 text-sm font-bold text-gray-900">Continuar comprando</button>
+                  className="ui-button ui-button--secondary inline-flex min-h-11 items-center text-gray-900">Continuar comprando</button>
               </div>
             ) : (
               <div className="space-y-4 md:space-y-6" onChangeCapture={()=>{checkoutDraftEdited.current=true;}}>
@@ -1525,9 +1522,9 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                         aria-pressed={deliveryMethod === 'entrega'}
                         onClick={() => setDeliveryMethod('entrega')}
                         className={cn(
-                          "store-delivery-option flex items-center justify-center gap-2 rounded-lg border px-2 py-3 text-sm font-bold transition-colors md:flex-col md:px-4 md:text-[10px] md:font-black md:uppercase md:tracking-widest",
+                          "store-delivery-option ui-button flex items-center justify-center gap-2 border md:flex-col",
                           deliveryMethod === 'entrega'
-                            ? "bg-white border-pink-400 text-pink-500 shadow-sm"
+                            ? "bg-white border-pink-400 text-pink-600"
                             : "bg-white border-gray-200 text-gray-600"
                         )}
                       >
@@ -1538,9 +1535,9 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                         aria-pressed={deliveryMethod === 'retirada'}
                         onClick={() => setDeliveryMethod('retirada')}
                         className={cn(
-                          "store-delivery-option flex items-center justify-center gap-2 rounded-lg border px-2 py-3 text-sm font-bold transition-colors md:flex-col md:px-4 md:text-[10px] md:font-black md:uppercase md:tracking-widest",
+                          "store-delivery-option ui-button flex items-center justify-center gap-2 border md:flex-col",
                           deliveryMethod === 'retirada'
-                            ? "bg-white border-pink-400 text-pink-500 shadow-sm"
+                            ? "bg-white border-pink-400 text-pink-600"
                             : "bg-white border-gray-200 text-gray-600"
                         )}
                       >
@@ -1584,13 +1581,13 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                             setAddressNumber('');
                             setAddressComplement('');
                           }}
-                          className="flex-grow bg-white border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-pink-400"
+                          className="ui-field flex-grow bg-white border border-gray-200 outline-none focus:border-pink-400"
                         />
                         <button
                           type="button"
                           onClick={calculateShipping}
                           disabled={isCalculating || cep.length !== 8}
-                          className="bg-gray-900 text-white px-4 py-2 rounded-lg text-xs font-bold hover:bg-pink-500 disabled:opacity-50 transition-colors"
+                          className="ui-button ui-button--primary disabled:opacity-50"
                         >
                           {isCalculating ? '…' : <><span className="md:hidden">Calcular</span><span className="hidden md:inline">OK</span></>}
                         </button>
@@ -1630,7 +1627,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                                 onChange={event => setAddressStreet(event.target.value.slice(0, 160))}
                                 autoComplete="address-line1"
                                 placeholder="Rua ou avenida"
-                                className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-pink-400"
+                                className="ui-field w-full bg-white border border-gray-200 outline-none focus:border-pink-400"
                               />
                             </div>
                             <div>
@@ -1642,7 +1639,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                                 onChange={event => setAddressNeighborhood(event.target.value.slice(0, 60))}
                                 autoComplete="address-level3"
                                 placeholder="Bairro"
-                                className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-pink-400"
+                                className="ui-field w-full bg-white border border-gray-200 outline-none focus:border-pink-400"
                               />
                             </div>
                             <div>
@@ -1654,7 +1651,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                                 onChange={event => setAddressNumber(event.target.value.slice(0, 20))}
                                 autoComplete="address-line2"
                                 placeholder="123"
-                                className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-pink-400"
+                                className="ui-field w-full bg-white border border-gray-200 outline-none focus:border-pink-400"
                               />
                             </div>
                             <div>
@@ -1666,7 +1663,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                                 onChange={event => setAddressComplement(event.target.value.slice(0, 40))}
                                 autoComplete="address-line3"
                                 placeholder="Apto, bloco..."
-                                className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-pink-400"
+                                className="ui-field w-full bg-white border border-gray-200 outline-none focus:border-pink-400"
                               />
                             </div>
                           </div>
@@ -1685,7 +1682,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                       value={customerName}
                       onChange={(e) => setCustomerName(e.target.value.slice(0, 100))}
                       autoComplete="name"
-                      className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-pink-400 mb-4"
+                      className="ui-field w-full bg-white border border-gray-200 outline-none focus:border-pink-400 mb-4"
                     />
                     <label htmlFor="checkout-cpf" className="text-[10px] uppercase tracking-widest text-gray-400 block mb-2 font-black">CPF do pagador (obrigatório no PagBank)</label>
                     <input
@@ -1697,7 +1694,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                       onChange={(e) => {
                         setCpf(formatCpf(e.target.value));
                       }}
-                      className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-pink-400"
+                      className="ui-field w-full bg-white border border-gray-200 outline-none focus:border-pink-400"
                     />
                     <label htmlFor="checkout-phone" className="text-[10px] uppercase tracking-widest text-gray-400 block mb-2 mt-4 font-black">Telefone para contato</label>
                     <input
@@ -1708,7 +1705,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                       autoComplete="tel"
                       value={phone}
                       onChange={event => setPhone(formatBrazilianPhone(event.target.value))}
-                      className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-pink-400"
+                      className="ui-field w-full bg-white border border-gray-200 outline-none focus:border-pink-400"
                     />
                   </div>
 
@@ -1722,11 +1719,11 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                         {label}
                         <input id={'fiscal-' + key} maxLength={maxLength} value={fiscalRecipient[key]}
                           onChange={event => setFiscalRecipient(current => ({ ...current, [key]: event.target.value }))}
-                          className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-normal focus:border-pink-400" />
+                          className="ui-field mt-1 w-full border border-gray-200 bg-white font-normal focus:border-pink-400" />
                       </label>)}
                     </div>
                     {NFE_RECIPIENT_FIELDS.some(([key]) => fiscalRecipient[key]) && <button type="button"
-                      className="mt-3 rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold hover:border-pink-500"
+                      className="ui-button ui-button--secondary mt-3 hover:border-pink-500"
                       onClick={() => setFiscalRecipient(EMPTY_NFE_RECIPIENT)}>Usar dados do pagador neste pedido</button>}
                   </details>
 
@@ -1759,7 +1756,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
 
                   {user && <section className="space-y-2 rounded-xl border border-gray-200 p-3" aria-label="Cupom de desconto">
                     <label className="block text-sm font-bold text-gray-700">Cupom de desconto
-                      <input className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm" value={couponInput} maxLength={COUPON_CODE_MAX_LENGTH}
+                      <input className="ui-field mt-1 w-full border border-gray-200" value={couponInput} maxLength={COUPON_CODE_MAX_LENGTH}
                         onChange={event => setCouponInput(event.target.value.toUpperCase())} placeholder="Digite o código"
                         onKeyDown={event => {
                           if (event.key === 'Enter' && couponInput.trim() && !isCheckingOut) {
@@ -1770,7 +1767,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                         }} />
                     </label>
                     <div className="flex flex-wrap gap-2">
-                      <button type="button" disabled={!couponInput.trim() || isCheckingOut} className="rounded-lg border border-pink-200 px-3 py-2 text-sm font-bold text-pink-700 disabled:opacity-40"
+                      <button type="button" disabled={!couponInput.trim() || isCheckingOut} className="ui-button ui-button--secondary text-pink-700 disabled:opacity-40"
                         onClick={() => { setCouponCode(couponInput.trim()); setCouponRefresh(value => value + 1); }}>Aplicar cupom</button>
                       {couponCode && <button type="button" disabled={isCheckingOut} className="px-3 py-2 text-sm text-gray-700"
                         onClick={() => { setCouponInput(''); setCouponCode(''); }}>Remover cupom</button>}
@@ -1813,7 +1810,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                       </span>
                     </div>
                   </div>
-                  <label className="mb-4 block text-sm">Observações do pedido (opcional)<textarea aria-label="Observações do pedido" maxLength={1000} value={orderNotes} onChange={event => setOrderNotes(event.target.value)} className="mt-2 w-full rounded-xl border border-gray-200 p-3" /></label>
+                  <label className="mb-4 block text-sm">Observações do pedido (opcional)<textarea aria-label="Observações do pedido" maxLength={1000} value={orderNotes} onChange={event => setOrderNotes(event.target.value)} className="ui-field mt-2 w-full border border-gray-200" /></label>
                   {checkoutErrors.length > 0 && <div role="alert" className="mb-4 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-600"><p className="font-bold">Preencha os campos para continuar:</p><ul>{checkoutErrors.map(issue => <li key={issue.field}><button type="button" className="underline" onClick={() => document.getElementById(issue.field)?.focus()}>{issue.message}</button></li>)}</ul></div>}
                   {checkoutAction(false)}
                 </div>
@@ -1915,14 +1912,14 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                       <span className="text-sm font-black text-gray-900 uppercase tracking-widest">Total</span>
                       <span className="text-lg font-black text-pink-500">{formatMoney(order.total)}</span>
                     </div>
-                    <button type="button" onClick={() => { setIsOrdersOpen(false); setDetailOrderId(order.id); }} className="w-full rounded-xl border border-purple-200 px-4 py-3 text-xs font-bold text-purple-600">Ver detalhes do pedido {order.id}</button>
+                    <button type="button" onClick={() => { setIsOrdersOpen(false); setDetailOrderId(order.id); }} className="ui-button ui-button--secondary w-full text-purple-600">Ver detalhes do pedido {order.id}</button>
                     {order.paymentStatus !== 'pago' &&
                       trustedStoredPaymentLink(order.pagbankPayUrl) &&
                       (!order.checkoutExpiresAt || Date.parse(order.checkoutExpiresAt) > Date.now()) && (
                         <button
                           type="button"
                           onClick={() => window.location.assign(order.pagbankPayUrl!)}
-                          className="w-full bg-gray-900 text-white py-3 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-pink-500 transition-colors"
+                          className="ui-button ui-button--primary w-full"
                         >
                           Continuar pagamento
                         </button>
@@ -1956,7 +1953,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
               <div className="pt-6 border-t border-gray-100 flex justify-center">
                 <button
                   onClick={() => setIsHowToBuyOpen(false)}
-                  className="bg-gray-900 text-white px-12 py-4 rounded-xl font-black text-xs uppercase tracking-widest hover:bg-pink-500 transition-all shadow-xl shadow-gray-100"
+                  className="ui-button ui-button--primary"
                 >
                   ENTENDI
                 </button>
@@ -2427,9 +2424,9 @@ function ProductCard({
                     onClick={() => handleSelect(attr.nome, option)}
                     aria-pressed={selections[attr.nome] === option}
                     className={cn(
-                      "flex min-h-11 items-center gap-2 rounded-xl border px-4 py-3 text-left text-sm font-bold transition-all md:min-h-0 md:text-xs",
+                      "ui-button flex items-center gap-2 border text-left",
                       selections[attr.nome] === option
-                        ? "bg-gradient-to-r from-pink-400 to-purple-500 border-transparent text-white shadow-lg shadow-pink-100"
+                        ? "bg-pink-50 border-pink-400 text-pink-700"
                         : "bg-gray-50 border-gray-100 text-gray-500 hover:border-pink-200 hover:text-pink-600"
                     )}
                   >
@@ -2487,9 +2484,9 @@ function ProductCard({
               </div>
             )}
 
-            {!binding && !requiresText && (baseImage || template || artworkSourceFile && (artworkSourceFile.type === 'application/pdf' || isComposablePersonalizationImage(artworkSourceFile.type, artworkSourceFile.size))) && <button type="button" onClick={() => void openTextCustomizer()} className="rounded-xl border border-pink-200 bg-pink-50 px-4 py-3 text-xs font-bold text-pink-600">Personalizar capa e contracapa</button>}
-            {binding && <button type="button" onClick={()=>void openTextCustomizer()} className="rounded-xl border border-pink-200 bg-pink-50 px-4 py-3 text-xs font-bold text-pink-600">{uploadedModel?'Editar personalização':'Personalizar e conferir modelo'}</button>}
-            {generatedDocument && <button type="button" onClick={() => onOpenModel(generatedDocument)} className="rounded-xl border border-purple-200 px-4 py-3 text-xs font-bold text-purple-600">Visualizar modelo{uploadedBack ? ' · capa e contracapa' : ''}</button>}
+            {!binding && !requiresText && (baseImage || template || artworkSourceFile && (artworkSourceFile.type === 'application/pdf' || isComposablePersonalizationImage(artworkSourceFile.type, artworkSourceFile.size))) && <button type="button" onClick={() => void openTextCustomizer()} className="ui-button ui-button--secondary bg-pink-50 text-pink-600">Personalizar capa e contracapa</button>}
+            {binding && <button type="button" onClick={()=>void openTextCustomizer()} className="ui-button ui-button--secondary bg-pink-50 text-pink-600">{uploadedModel?'Editar personalização':'Personalizar e conferir modelo'}</button>}
+            {generatedDocument && <button type="button" onClick={() => onOpenModel(generatedDocument)} className="ui-button ui-button--secondary text-purple-600">Visualizar modelo{uploadedBack ? ' · capa e contracapa' : ''}</button>}
             {!binding && requiresText && (
               <div className="flex flex-col">
                 <span className="mb-4 text-[10px] font-black uppercase tracking-[0.2em] text-gray-400">{product.labelTexto || 'Personalização'}</span>
@@ -2562,9 +2559,9 @@ function ProductCard({
             onClick={handleAdd}
             disabled={priceCents === null || priceCents <= 0 || !customizationReady || isUploadingArtwork}
             className={cn(
-              "w-full min-w-0 max-w-full flex items-center justify-center gap-3 px-4 sm:px-6 py-5 rounded-2xl font-black text-xs uppercase tracking-[0.2em] transition-all",
+              "ui-button w-full min-w-0 max-w-full flex items-center justify-center gap-3",
               priceCents !== null && priceCents > 0 && customizationReady && !isUploadingArtwork
-                ? "bg-gray-900 text-white hover:bg-[#d14d8c] shadow-xl hover:shadow-pink-100 active:scale-95 cursor-pointer"
+                ? "ui-button--primary"
                 : "bg-gray-100 text-gray-400 cursor-not-allowed opacity-60"
             )}
           >

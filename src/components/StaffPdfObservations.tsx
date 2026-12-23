@@ -14,7 +14,7 @@ export interface StaffPdfObservedOrderView {
   note: string;
 }
 
-const action = "rounded-lg border border-gray-700 px-3 py-1.5 text-sm disabled:opacity-40";
+const action = "ui-button border border-gray-700 disabled:opacity-40";
 const dueLabel = (days: number | undefined) =>
   days === undefined ? "Prazo ausente ou inválido" : days < 0 ? "Vencido" :
     days === 0 ? "Vence hoje" : days === 1 ? "Vence amanhã" : `${days} dias`;
@@ -81,7 +81,7 @@ export default function StaffPdfObservations({
                     <AdminActionButton icon={Eye} label="Visualizar" disabled={working || disabled} onClick={() => onOpen(order.id, false)} />
                     <AdminActionButton icon={Edit2} label="Editar" disabled={working || disabled} onClick={() => onOpen(order.id, true)} />
                     <AdminActionButton icon={Trash2} danger label="Excluir" disabled={working || disabled} onClick={() => setRemoving(order)} />
-                    <button type="button" className="rounded-lg bg-pink-700 px-3 py-1.5 text-sm disabled:opacity-40"
+                    <button type="button" className="ui-button ui-button--primary disabled:opacity-40"
                       disabled={working || disabled} onClick={() => void run(() => onQueue(order.id))}>Enviar à fila de PDF</button>
                   </div></td>
                 </tr>

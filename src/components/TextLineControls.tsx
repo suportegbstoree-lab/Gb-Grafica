@@ -39,7 +39,7 @@ export default function TextLineControls({ draft, fonts, selectedId, onSelect, o
     </fieldset>
 
     <div className="grid min-w-0 grid-cols-2 gap-4">
-      <div className="min-w-0 space-y-2"><label htmlFor="text-line-size" className="text-xs font-bold text-gray-700">Tamanho da fonte</label><div className="flex items-center gap-2"><input id="text-line-size" type="number" min={MIN_TEXT_SIZE} max={MAX_TEXT_SIZE} step="0.1" value={Number.isFinite(active.tamanhoFonte) ? active.tamanhoFonte : ''} onChange={event => patch({ tamanhoFonte: event.target.value === '' ? NaN : Number(event.target.value) })} className="w-full min-w-0 rounded-xl border border-gray-200 bg-gray-50 px-3 py-3 text-sm text-gray-900" /><span className="text-xs text-gray-500">%</span></div>
+      <div className="min-w-0 space-y-2"><label htmlFor="text-line-size" className="text-xs font-bold text-gray-700">Tamanho da fonte</label><div className="flex items-center gap-2"><input id="text-line-size" type="number" min={MIN_TEXT_SIZE} max={MAX_TEXT_SIZE} step="0.1" value={Number.isFinite(active.tamanhoFonte) ? active.tamanhoFonte : ''} onChange={event => patch({ tamanhoFonte: event.target.value === '' ? NaN : Number(event.target.value) })} className="ui-field w-full min-w-0 border border-gray-200 bg-gray-50 text-gray-900" /><span className="text-xs text-gray-500">%</span></div>
         <input aria-label="Ajustar tamanho da fonte" type="range" min={MIN_TEXT_SIZE} max={MAX_TEXT_SIZE} step="0.1" value={Number.isFinite(active.tamanhoFonte) ? active.tamanhoFonte : 7.2} onChange={event => patch({ tamanhoFonte: Number(event.target.value) })} className="w-full accent-pink-500" />
         <p className="text-[10px] text-gray-500">Só a linha selecionada; percentual da largura da capa.</p>
       </div>
@@ -51,7 +51,7 @@ export default function TextLineControls({ draft, fonts, selectedId, onSelect, o
 
     {line && <div className="space-y-3 rounded-xl border border-gray-200 p-3">
       <p className="text-xs font-bold text-gray-700">Posição da linha {lines.indexOf(line) + 1}</p>
-      <div className="grid grid-cols-2 gap-3">{(['x', 'y'] as const).map(axis => <label key={axis} className="space-y-1 text-[10px] text-gray-600">{axis === 'x' ? 'Horizontal (%)' : 'Vertical (%)'}<input aria-label={axis === 'x' ? 'Posição horizontal da linha' : 'Posição vertical da linha'} type="number" min="0" max="100" step="0.1" value={line.posicao[axis]} onChange={event => { onPositionTouched(); patch({ posicao: { ...line.posicao, [axis]: Number(event.target.value) } }); }} className="block w-full min-w-0 rounded-lg border border-gray-200 bg-gray-50 p-2 text-xs text-gray-900" /></label>)}</div>
+      <div className="grid grid-cols-2 gap-3">{(['x', 'y'] as const).map(axis => <label key={axis} className="space-y-1 text-[10px] text-gray-600">{axis === 'x' ? 'Horizontal (%)' : 'Vertical (%)'}<input aria-label={axis === 'x' ? 'Posição horizontal da linha' : 'Posição vertical da linha'} type="number" min="0" max="100" step="0.1" value={line.posicao[axis]} onChange={event => { onPositionTouched(); patch({ posicao: { ...line.posicao, [axis]: Number(event.target.value) } }); }} className="ui-field block w-full min-w-0 border border-gray-200 bg-gray-50 text-gray-900" /></label>)}</div>
       <button type="button" onClick={onArrange} className="text-xs font-bold text-pink-600 hover:underline">Centralizar e distribuir linhas</button>
     </div>}
   </>;

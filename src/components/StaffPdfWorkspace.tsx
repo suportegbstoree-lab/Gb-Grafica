@@ -96,7 +96,7 @@ function barcodeOverrideOf(item: QueueItem) {
   return inherits ? undefined : size;
 }
 const input =
-  "mt-1 block w-full min-w-0 rounded-lg border border-gray-700 bg-black p-3";
+  "ui-field mt-1 block w-full min-w-0 border border-gray-700 bg-black";
 const csvRowKey = ({ sourceId, index, sharedWorksheet, production }: StaffPdfCsvOrder["csvRow"]) =>
   sharedWorksheet && production ? worksheetUnitIdentity(production.barcode, production.unitKey) : `${sourceId}:${index}`;
 const wasDisconnected = (error: unknown) =>
@@ -1334,7 +1334,7 @@ export default function StaffPdfWorkspace({
         <h3 className="text-xl font-bold">Oficina de PDFs</h3>
 
       </div>
-      {compact && <label className="grid gap-1 text-xs text-gray-400">Área de PDFs<select aria-label="Área de PDFs" className="w-full rounded-lg border border-gray-700 bg-black p-3 text-white" value={tab} disabled={busy} onChange={event => { const value = event.target.value as typeof tab; if (value === 'manual') setManualOpened(true); if (value === 'free') setFreeOpened(true); setTab(value); }}>
+      {compact && <label className="grid gap-1 text-xs text-gray-400">Área de PDFs<select aria-label="Área de PDFs" className="ui-field w-full border border-gray-700 bg-black text-white" value={tab} disabled={busy} onChange={event => { const value = event.target.value as typeof tab; if (value === 'manual') setManualOpened(true); if (value === 'free') setFreeOpened(true); setTab(value); }}>
         {canGenerate && <option value="edit">Edição e fila</option>}{canManage && <option value="library">Bases e moldes</option>}{canGenerate && <><option value="csv">{hasSharedWorksheet ? "Fazer planilha" : "Planilha e CSV"}</option><option value="observations">Pedidos em Observação</option><option value="manual">Pedidos manuais</option><option value="free">Editor livre</option></>}
       </select></label>}
       <nav
@@ -1346,7 +1346,7 @@ export default function StaffPdfWorkspace({
             disabled={busy}
             onClick={() => setTab("edit")}
             aria-pressed={tab === "edit"}
-            className="rounded-lg border border-gray-700 px-4 py-2"
+            className="ui-button ui-button--secondary"
           >
             Edição e fila
           </button>
@@ -1356,7 +1356,7 @@ export default function StaffPdfWorkspace({
             disabled={busy}
             onClick={() => setTab("library")}
             aria-pressed={tab === "library"}
-            className="rounded-lg border border-gray-700 px-4 py-2"
+            className="ui-button ui-button--secondary"
           >
             Bases e moldes
           </button>
@@ -1366,25 +1366,25 @@ export default function StaffPdfWorkspace({
             disabled={busy}
             onClick={() => setTab("csv")}
             aria-pressed={tab === "csv"}
-            className="rounded-lg border border-gray-700 px-4 py-2"
+            className="ui-button ui-button--secondary"
           >
             {hasSharedWorksheet ? "Fazer planilha" : "Planilha e CSV"}
           </button>
         )}
         {canGenerate && <button type="button" disabled={busy} onClick={() => setTab("observations")}
-          aria-pressed={tab === "observations"} className="rounded-lg border border-gray-700 px-4 py-2">
+          aria-pressed={tab === "observations"} className="ui-button ui-button--secondary">
           Pedidos em Observação
         </button>}
         {canGenerate && <button type="button" disabled={busy} onClick={() => { setManualOpened(true); setTab("manual"); }}
-          aria-pressed={tab === "manual"} className="rounded-lg border border-gray-700 px-4 py-2">Pedidos manuais</button>}
+          aria-pressed={tab === "manual"} className="ui-button ui-button--secondary">Pedidos manuais</button>}
         {canGenerate && <button type="button" disabled={busy} onClick={() => { setFreeOpened(true); setTab("free"); }}
-          aria-pressed={tab === "free"} className="ml-auto rounded-lg border border-gray-700 px-4 py-2">
+          aria-pressed={tab === "free"} className="ui-button ui-button--secondary ml-auto">
           Editor livre
         </button>}
         <button
           disabled={busy}
           onClick={() => void reload().catch((e) => setError(e.message))}
-          className="rounded-lg border border-gray-700 px-4 py-2"
+          className="ui-button ui-button--secondary"
         >
           Atualizar biblioteca
         </button>
@@ -1409,7 +1409,7 @@ export default function StaffPdfWorkspace({
       {manualPreview && <EditorModal wide title="Arte do pedido manual" closeLabel="Fechar arte do pedido" doneLabel="Voltar à fila" footerText={manualPreview.job.outputName} onClose={() => setManualPreview(undefined)}><StaffPdfPreview original={manualPreview.manual.pdf} pageCount={manualPreview.manual.manifest.pages.length} lines={[]} fonts={fonts} fitMargin={0} /></EditorModal>}
       {manualCompleted > 0 && <EditorModal title="Pedido Feito" closeLabel="Fechar confirmação do pedido" doneLabel="Voltar à fila" footerText="Os pedidos concluídos ficam em Pedidos manuais → Feitos." onClose={() => setManualCompleted(0)}><p>{manualCompleted} pedido(s) manual(is) com lote de fabricação concluído.</p></EditorModal>}
       {manualOpened && canGenerate && <div hidden={!visible || tab !== "manual"}>
-        <React.Suspense fallback={<p role="status">Abrindo pedidos manuais…</p>}>{manualEditing ? <div className="space-y-4"><button className="rounded-lg border border-gray-700 px-3 py-2" onClick={() => setManualEditingId(undefined)}>Voltar aos pedidos manuais</button><FreePdfEditor key={manualEditing.requestId} owner={storageOwner} fonts={fonts} api={api} draftKey={"queue-edit:" + manualEditing.requestId} initialProject={manualEditing.manual.project} manualLabel={manualEditing.manual.manifest.manualLabel} onQueue={manual => enqueueManual(manual, manualEditing.job.marketplace)} /></div> : <WorkshopManualOrders active={visible && tab === "manual" && !manualEditing} api={api} fonts={fonts} owner={storageOwner} onQueue={enqueueManual} queuedBarcodes={queue.map(item => labelBarcode(item.job.barcode ?? "")).filter(Boolean)} />}</React.Suspense>
+        <React.Suspense fallback={<p role="status">Abrindo pedidos manuais…</p>}>{manualEditing ? <div className="space-y-4"><button className="ui-button ui-button--secondary" onClick={() => setManualEditingId(undefined)}>Voltar aos pedidos manuais</button><FreePdfEditor key={manualEditing.requestId} owner={storageOwner} fonts={fonts} api={api} draftKey={"queue-edit:" + manualEditing.requestId} initialProject={manualEditing.manual.project} manualLabel={manualEditing.manual.manifest.manualLabel} onQueue={manual => enqueueManual(manual, manualEditing.job.marketplace)} /></div> : <WorkshopManualOrders active={visible && tab === "manual" && !manualEditing} api={api} fonts={fonts} owner={storageOwner} onQueue={enqueueManual} queuedBarcodes={queue.map(item => labelBarcode(item.job.barcode ?? "")).filter(Boolean)} />}</React.Suspense>
       </div>}
       {freeOpened && canGenerate && (
         <div hidden={!visible || tab !== "free"}><React.Suspense fallback={<p role="status">Abrindo editor livre…</p>}>
@@ -1428,7 +1428,7 @@ export default function StaffPdfWorkspace({
         <WorkshopWorksheet api={api} active={visible} disabled={busy || !queueReady}
           queued={new Set(queue.flatMap(item => item.csvRow?.production ? [worksheetUnitIdentity(item.csvRow.production.barcode, item.csvRow.production.unitKey)] : []))}
           onAdd={importOrders} onReview={() => { setTab("edit"); setMobileSection("queue"); }} batchName={batchName} />
-        <button type="button" className="rounded-lg border border-gray-700 px-4 py-2 text-sm" aria-expanded={legacyCsv} onClick={() => setLegacyCsv(value => !value)}>{legacyCsv ? "Fechar revisão CSV" : "Revisão CSV"}</button>
+        <button type="button" className="ui-button ui-button--secondary" aria-expanded={legacyCsv} onClick={() => setLegacyCsv(value => !value)}>{legacyCsv ? "Fechar revisão CSV" : "Revisão CSV"}</button>
       </>}
       {canGenerate && (
         <div hidden={(tab !== "csv" && tab !== "observations") || (tab === "csv" && hasSharedWorksheet && !legacyCsv)}>
@@ -1521,7 +1521,7 @@ export default function StaffPdfWorkspace({
                     aria-label="Buscar base PDF"
                     title="Buscar base PDF"
                     disabled={busy}
-                    className="rounded-lg border border-gray-700 p-3 disabled:opacity-40"
+                    className="ui-button ui-button--secondary disabled:opacity-40"
                     onClick={() => setPicker("base")}
                   >
                     <Search aria-hidden="true" size={20} />
@@ -1559,7 +1559,7 @@ export default function StaffPdfWorkspace({
                     aria-label="Buscar molde PDF"
                     title="Buscar molde PDF"
                     disabled={busy || !loaded}
-                    className="rounded-lg border border-gray-700 p-3 disabled:opacity-40"
+                    className="ui-button ui-button--secondary disabled:opacity-40"
                     onClick={() => setPicker("layout")}
                   >
                     <Search aria-hidden="true" size={20} />
@@ -1603,7 +1603,7 @@ export default function StaffPdfWorkspace({
                   <button
                     disabled={busy || lines.length >= STAFF_PDF_MAX_LINES}
                     type="button"
-                    className="admin-primary-action rounded-lg bg-purple-600 px-3 py-2 disabled:opacity-40"
+                    className="admin-primary-action disabled:opacity-40"
                     onClick={addLine}
                   >
                     Adicionar linha de texto
@@ -1645,7 +1645,7 @@ export default function StaffPdfWorkspace({
               <button
                 type="button"
                 disabled={busy || !loaded}
-                className="rounded-lg border border-gray-700 px-3 py-2 text-sm"
+                className="ui-button ui-button--secondary"
                 onClick={() => openBarcodeEditor("draft")}
               >
                 Editar código de barras
@@ -1653,7 +1653,7 @@ export default function StaffPdfWorkspace({
               <button
                 type="button"
                 disabled={busy}
-                className="rounded-lg border border-gray-700 px-3 py-2 text-sm"
+                className="ui-button ui-button--secondary"
                 onClick={() => openBarcodeEditor("default")}
               >
                 Editar código de barras padrão
@@ -1664,7 +1664,7 @@ export default function StaffPdfWorkspace({
               <button
                 type="button"
                 disabled={busy}
-                className="rounded-lg border border-gray-700 px-3 py-2 text-sm"
+                className="ui-button ui-button--secondary"
                 onClick={() => setTab("csv")}
               >
                 {hasSharedWorksheet ? "Adicionar pedidos da planilha" : "Importar CSV ou XLSX"}
@@ -1791,7 +1791,7 @@ export default function StaffPdfWorkspace({
                       )}
                       {isManualQueueItem(item) && <p className="text-xs text-gray-300">Pedido manual · Arte pronta · Rastreio {item.job.barcode}</p>}
                       <div className="flex flex-wrap gap-1">
-                        {isManualQueueItem(item) && <button className="rounded-lg border border-gray-700 px-3 py-2 text-sm" onClick={() => setManualPreview(item)}>Visualizar arte</button>}
+                        {isManualQueueItem(item) && <button className="ui-button ui-button--secondary" onClick={() => setManualPreview(item)}>Visualizar arte</button>}
                         {isTemplateQueueItem(item) && <button
                           type="button"
                           aria-label="Editar código de barras"
@@ -1836,7 +1836,7 @@ export default function StaffPdfWorkspace({
                     disabled={busy}
                     aria-expanded={mainFormatting}
                     onClick={() => setMainFormatting(!mainFormatting)}
-                    className="rounded-lg border border-gray-700 px-3 py-2 text-sm"
+                    className="ui-button ui-button--secondary"
                   >
                     Fonte e tamanho
                   </button>
@@ -1891,7 +1891,7 @@ export default function StaffPdfWorkspace({
             <button
               type="button"
               disabled={busy || !queue.some((item) => item.status !== "ready")}
-              className="rounded-xl border border-gray-700 px-4 py-2 disabled:opacity-40"
+              className="ui-button ui-button--secondary disabled:opacity-40"
               onClick={() => void saveQueue()}
             >
               Salvar fila em JSON
@@ -1921,7 +1921,7 @@ export default function StaffPdfWorkspace({
                   !editingItem?.job.allowEmptyText &&
                   !lines.some((line) => line.text.trim()))
               }
-              className="admin-primary-action rounded-xl bg-pink-600 px-4 py-2 font-bold disabled:opacity-40"
+              className="admin-primary-action disabled:opacity-40"
               onClick={() => void add()}
             >
               {editingId ? "Atualizar item da fila" : "Adicionar à fila"}
@@ -1930,7 +1930,7 @@ export default function StaffPdfWorkspace({
               <button
                 type="button"
                 disabled={busy || !batchDraft.ready}
-                className="rounded-xl border border-gray-700 px-4 py-2"
+                className="ui-button ui-button--secondary"
                 onClick={() => {
                   setEditingId(null);
                   setOutputName("");
@@ -1940,7 +1940,7 @@ export default function StaffPdfWorkspace({
                 Cancelar revisão
               </button>
             )}
-            {compact && <button type="button" className="rounded-lg border border-gray-700 px-4 py-3" onClick={() => setMobileSection(mobileSection === 'preview' ? 'order' : 'preview')}>{mobileSection === 'preview' ? 'Editar pedido' : 'Ver prévia'}</button>}
+            {compact && <button type="button" className="ui-button ui-button--secondary" onClick={() => setMobileSection(mobileSection === 'preview' ? 'order' : 'preview')}>{mobileSection === 'preview' ? 'Editar pedido' : 'Ver prévia'}</button>}
             </div>
             <div className={compact && mobileSection !== "queue" ? "hidden" : "contents"}>
             {api.batches && (
@@ -1948,7 +1948,7 @@ export default function StaffPdfWorkspace({
                 type="text"
                 aria-label="Nome do lote (opcional)"
                 placeholder="Nome do lote (opcional)"
-                className="h-[42px] w-full min-w-0 rounded-lg border border-gray-700 bg-black px-3 text-sm placeholder:text-gray-400 disabled:opacity-40 sm:w-52"
+                className="ui-field h-[42px] w-full min-w-0 border border-gray-700 bg-black placeholder:text-gray-400 disabled:opacity-40 sm:w-52"
                 value={batchName}
                 disabled={busy}
                 maxLength={STAFF_PDF_BATCH_NAME_MAX}
@@ -1966,7 +1966,7 @@ export default function StaffPdfWorkspace({
                   (item) => item.status === "queued" || item.status === "error",
                 )
               }
-              className="admin-primary-action rounded-xl bg-purple-600 px-4 py-2 font-bold disabled:opacity-40"
+              className="admin-primary-action disabled:opacity-40"
               onClick={() => {
                 if (pendingBlanks) setConfirmBlanks(true);
                 else void process();
@@ -1978,7 +1978,7 @@ export default function StaffPdfWorkspace({
               <button
                 type="button"
                 disabled={stopRequested}
-                className="rounded-xl border border-gray-700 px-4 py-2"
+                className="ui-button ui-button--secondary"
                 onClick={() => {
                   stop.current = true;
                   wakeProcessing.current?.();
@@ -2059,11 +2059,11 @@ export default function StaffPdfWorkspace({
               : barcodeInherits ? "Este pedido usa as dimensões do padrão." : "As dimensões personalizadas valem para este pedido."}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" disabled={busy} className="admin-primary-action rounded-lg bg-pink-600 px-4 py-2"
+            <button type="button" disabled={busy} className="admin-primary-action"
               onClick={() => void applyBarcode()}>
               {barcodeEditor === "default" ? "Salvar padrão" : "Aplicar código"}
             </button>
-            <button type="button" disabled={busy} className="rounded-lg border border-gray-700 px-4 py-2"
+            <button type="button" disabled={busy} className="ui-button ui-button--secondary"
               onClick={() => {
                 if (barcodeEditor === "default") void applyBarcode(true);
                 else {

@@ -8,8 +8,8 @@ import type { OrderOperationsApi } from '../services/orderService';
 import ShipmentLabelEditor from './ShipmentLabelEditor';
 
 const pageSize = 25;
-const button = 'rounded-lg border border-gray-700 px-3 py-2 text-sm disabled:opacity-40';
-const field = 'mt-1 w-full rounded-lg border border-gray-700 bg-black px-3 py-2 text-sm';
+const button = 'ui-button border border-gray-700 disabled:opacity-40';
+const field = 'ui-field mt-1 w-full border border-gray-700 bg-black';
 
 export default function ShipmentLabelsPanel({ orders, ready, ordersError, canManage, api }: {
   orders: Order[]; ready: boolean; ordersError: string | null; canManage: boolean; api: OrderOperationsApi;

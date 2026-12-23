@@ -35,14 +35,14 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="rounded-full bg-gray-900 px-6 py-3 text-xs font-black uppercase tracking-widest text-white hover:bg-pink-500"
+              className="ui-button ui-button--primary"
             >
               Atualizar página
             </button>
             <button
               type="button"
               onClick={() => window.location.assign('/')}
-              className="rounded-full border border-gray-200 px-6 py-3 text-xs font-black uppercase tracking-widest text-gray-700 hover:border-pink-300"
+              className="ui-button ui-button--secondary text-gray-700 hover:border-pink-300"
             >
               Voltar à loja
             </button>

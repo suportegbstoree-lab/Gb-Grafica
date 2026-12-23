@@ -13,8 +13,8 @@ const phases: Record<NfeSimulationPhase, string> = {
   uncertain: 'Resposta pendente após timeout', authorized: 'Autorização simulada',
   rejected: 'Rejeição simulada', canceled: 'Cancelamento simulado',
 };
-const button = 'rounded-lg border border-gray-700 px-3 py-2 text-sm hover:bg-gray-800 disabled:opacity-40';
-const primary = 'rounded-lg bg-pink-600 px-4 py-2 text-sm font-bold hover:bg-pink-700 disabled:opacity-40';
+const button = 'ui-button border border-gray-700 hover:bg-gray-800 disabled:opacity-40';
+const primary = 'ui-button ui-button--primary disabled:opacity-40';
 
 export default function NfeSimulationEditor({ api, onClose }: { api: NfeAdminApi; onClose: () => void }) {
   const [view, setView] = useState<NfeSimulationView>();

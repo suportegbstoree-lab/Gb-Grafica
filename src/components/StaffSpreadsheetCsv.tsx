@@ -19,7 +19,7 @@ import type { StaffPdfLibrary } from "../services/staffPdfService";
 import { downloadPersonalization } from "../services/personalizationExport";
 
 const field =
-  "mt-1 block w-full rounded-lg border border-gray-700 bg-black p-2";
+  "ui-field mt-1 block w-full border border-gray-700 bg-black";
 type Mapping = Record<StaffSheetField, string>;
 export interface StaffWorkbookDraft {
   id: string;
@@ -232,7 +232,7 @@ export default function StaffSpreadsheetCsv({
               {shared ? "Importar pedidos da planilha" : "Converter e revisar pedidos"}
             </button>
             <button
-              className="rounded-xl border border-gray-700 px-5 py-3"
+              className="ui-button ui-button--secondary"
               onClick={() => void convert(false)}
             >
               Baixar CSV selecionado

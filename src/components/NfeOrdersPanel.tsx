@@ -10,7 +10,7 @@ const statusLabels: Record<NfeOrderSummary['status'], string> = {
   reviewed: 'Conferido',
   unavailable: 'Indisponível',
 };
-const button = 'rounded-lg border border-gray-700 px-3 py-2 text-sm hover:bg-gray-800 disabled:opacity-40';
+const button = 'ui-button border border-gray-700 hover:bg-gray-800 disabled:opacity-40';
 
 export default function NfeOrdersPanel({ orders, api }: { orders: Order[]; api: NfeAdminApi }) {
   const [query, setQuery] = useState('');
@@ -44,7 +44,7 @@ export default function NfeOrdersPanel({ orders, api }: { orders: Order[]; api: 
     <div className="flex flex-wrap items-end justify-between gap-3">
       <label className="text-sm">Buscar pedido ou cliente
         <input value={query} onChange={event => { setQuery(event.target.value); setPage(0); }}
-          className="mt-1 block w-full rounded-lg border border-gray-700 bg-black px-3 py-2" />
+          className="ui-field mt-1 block w-full border border-gray-700 bg-black" />
       </label>
       <button type="button" className={button} disabled={!ids || !current} onClick={() => setRefresh(value => value + 1)}>Atualizar pendências</button>
     </div>

@@ -19,12 +19,12 @@ export default function StaffPdfMarketplaceSelect({
 }) {
   return (
     <select aria-label={label} value={value ?? ""} disabled={disabled}
-      className="max-w-full rounded-lg border border-gray-700 bg-black p-2 text-sm disabled:opacity-50"
+      className="ui-inline-select" data-unassigned={!value || undefined} title={value ? STAFF_PDF_MARKETPLACE_LABELS[value] : pending ? "Origem a revisar" : "Plataforma"}
       onChange={event => {
         const channel = event.target.value;
         if (isStaffPdfMarketplace(channel)) onChange(channel);
       }}>
-      <option value="" disabled>{pending ? "Origem a revisar" : "Sem origem"}</option>
+      <option value="" disabled>{pending ? "Origem a revisar" : "Plataforma"}</option>
       {Object.entries(STAFF_PDF_MARKETPLACE_LABELS).map(([channel, name]) =>
         <option value={channel} key={channel}>{name}</option>)}
     </select>

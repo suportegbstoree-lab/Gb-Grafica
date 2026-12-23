@@ -1,7 +1,7 @@
 import React from 'react';
 import EditorModal from './EditorModal';
 import { FULL_IMAGE_CROP, validImageCrop, type FreePdfAsset, type ImageCrop } from '../lib/freePdf';
-const button = 'rounded-lg border border-gray-700 px-4 py-2.5 text-sm hover:border-pink-400 disabled:opacity-40';
+const button = 'ui-button border border-gray-700 hover:border-pink-400 disabled:opacity-40';
 export default function FreePdfCrop({ asset, initial, onSave, onClose }: { asset: FreePdfAsset; initial: ImageCrop; onSave(crop: ImageCrop): void; onClose(): void }) {
   const [crop, setCrop] = React.useState(initial), [image, setImage] = React.useState<ImageBitmap>(), [error, setError] = React.useState('');
   const canvas = React.useRef<HTMLCanvasElement>(null), start = React.useRef<{ x: number; y: number; crop: ImageCrop; mode: 'move' | 'select' | 'resize' }>();
@@ -26,7 +26,7 @@ export default function FreePdfCrop({ asset, initial, onSave, onClose }: { asset
         else next = { x: Math.min(p.x, previous.x), y: Math.min(p.y, previous.y), width: Math.max(.001, Math.abs(p.x - previous.x)), height: Math.max(.001, Math.abs(p.y - previous.y)) };
         if (validImageCrop(next)) setCrop(next);
       }} onPointerUp={() => { start.current = undefined; }} onPointerCancel={() => { start.current = undefined; }} />
-    <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">{([['x', 'Esquerda (%)'], ['y', 'Topo (%)'], ['width', 'Largura do recorte (%)'], ['height', 'Altura do recorte (%)']] as const).map(([key, label]) => <label key={key} className="grid gap-1 text-xs">{label}<input aria-label={label} type="number" min={key === 'x' || key === 'y' ? 0 : .1} max={100} step={.1} value={Math.round(crop[key] * 1000) / 10} onChange={event => percent(key, event.target.valueAsNumber)} className="rounded-lg border border-gray-700 bg-black p-2" /></label>)}</div>
+    <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">{([['x', 'Esquerda (%)'], ['y', 'Topo (%)'], ['width', 'Largura do recorte (%)'], ['height', 'Altura do recorte (%)']] as const).map(([key, label]) => <label key={key} className="grid gap-1 text-xs">{label}<input aria-label={label} type="number" min={key === 'x' || key === 'y' ? 0 : .1} max={100} step={.1} value={Math.round(crop[key] * 1000) / 10} onChange={event => percent(key, event.target.valueAsNumber)} className="ui-field border border-gray-700 bg-black" /></label>)}</div>
     <button className={button + ' mt-4'} onClick={() => setCrop({ ...FULL_IMAGE_CROP })}>Restaurar imagem inteira</button>
   </EditorModal>;
 }

@@ -156,12 +156,12 @@ export default function StaffDocuments({
         <button
           disabled={busy}
           onClick={() => void run(load)}
-          className="rounded-lg border border-gray-700 px-4 py-2 text-sm"
+          className="ui-button ui-button--secondary"
         >
           Atualizar documentos
         </button>
       </div>
-      {next && <button type="button" disabled={busy} className="rounded-lg border border-gray-700 px-4 py-2 text-sm"
+      {next && <button type="button" disabled={busy} className="ui-button ui-button--secondary"
         onClick={() => void run(() => load(next))}>Carregar documentos anteriores</button>}
       <div className="space-y-4">
         {rows.map((doc) => (
@@ -302,7 +302,7 @@ export default function StaffDocuments({
                   .then(() => setMessage("Link do documento copiado."))
                   .catch(() => setError("Não foi possível copiar o link."))
               }
-              className="ml-3 rounded-xl border border-gray-700 px-5 py-3 font-bold"
+              className="ui-button ui-button--secondary ml-3"
             >
               Copiar link do PDF
             </button>
@@ -360,7 +360,7 @@ export default function StaffDocuments({
                     status: undefined,
                   })
                 }
-                className="mt-2 w-full rounded-xl border border-gray-700 bg-black p-3"
+                className="ui-field mt-2 w-full border border-gray-700 bg-black"
               />
             </label>
             <button
@@ -369,7 +369,7 @@ export default function StaffDocuments({
                 email.status === "accepted" ||
                 email.status === "needs_review"
               }
-              className="rounded-xl bg-pink-500 px-5 py-3 font-bold text-white disabled:opacity-50"
+              className="ui-button ui-button--primary disabled:opacity-50"
             >
               {busy
                 ? "Enviando..."
