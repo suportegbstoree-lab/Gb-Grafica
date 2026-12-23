@@ -792,3 +792,88 @@ label:has(input[type="checkbox"]:enabled) { cursor: pointer; }
   .admin-controls .admin-primary-action { width: 100%; }
   .admin-controls .admin-task-highlight { padding: .875rem; }
 }
+
+/* Imported spreadsheet review: one scrollable area, with actions below each record. */
+.staff-import-review { container: import-review / inline-size; }
+.staff-import-review-table {
+  display: block;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow-wrap: anywhere;
+}
+.staff-import-review-table colgroup { display: none; }
+.staff-import-review-table thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.staff-import-review-table tbody { display: block; }
+.staff-import-review-table tbody + tbody { border-top: 1px solid #374151; }
+.staff-import-review-table [data-import-review-values] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.staff-import-review-table [data-import-review-values] > * {
+  display: block;
+  min-width: 0;
+  padding: .5rem .625rem .25rem;
+  vertical-align: top;
+}
+.staff-import-review-table [data-review-label]::before {
+  content: attr(data-review-label);
+  display: block;
+  margin-bottom: .125rem;
+  font-size: .75rem;
+  font-weight: 600;
+  color: #a1a1aa;
+}
+.staff-import-review-table [data-import-review-values] button {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.staff-import-review-table [data-import-review-values] textarea {
+  min-width: 0;
+  resize: vertical;
+}
+.staff-import-review-table [data-import-review-actions],
+.staff-import-review-table [data-import-review-actions] > td { display: block; }
+.staff-import-review-table [data-import-review-actions] > td { padding: .375rem .625rem .625rem; }
+.staff-import-review-actions > :is(button, select) { min-height: 2.375rem; max-width: 100%; }
+.staff-import-review-actions > select { min-width: min(8rem, 100%); }
+@container import-review (min-width: 44rem) {
+  .staff-import-review-table [data-import-review-values] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container import-review (min-width: 64rem) {
+  /* For wide workbooks with many columns, retain the labeled grid rather than squashing text. */
+  .staff-import-review-table:not([data-many-columns]) { display: table; }
+  .staff-import-review-table:not([data-many-columns]) colgroup { display: table-column-group; }
+  .staff-import-review-line-col { width: 3.25rem; }
+  .staff-import-review-quantity-col { width: 8rem; }
+  .staff-import-review-barcode-col { width: 10.5rem; }
+  .staff-import-review-delivery-col { width: 7rem; }
+  .staff-import-review-label-col { width: 12rem; }
+  .staff-import-review-table:not([data-many-columns]) thead {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    display: table-header-group;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+  .staff-import-review-table:not([data-many-columns]) tbody { display: table-row-group; border: 0; }
+  .staff-import-review-table:not([data-many-columns]) :is([data-import-review-values], [data-import-review-actions]) { display: table-row; }
+  .staff-import-review-table:not([data-many-columns]) :is([data-import-review-values] > *, [data-import-review-actions] > td) { display: table-cell; }
+  .staff-import-review-table:not([data-many-columns]) tbody + tbody [data-import-review-values] > * { border-top: 1px solid #374151; }
+  .staff-import-review-table:not([data-many-columns]) [data-review-label]::before { display: none; }
+}
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .staff-import-review-actions > :is(button, select) { min-height: 2.75rem; }
+}

@@ -51,6 +51,7 @@ export default function StaffPdfImportTable({
   const [notice, setNotice] = React.useState("");
   const [applying, setApplying] = React.useState(false);
   const applyingRef = React.useRef(false);
+  const scrollArea = React.useRef<HTMLDivElement>(null);
   const counts = React.useMemo(() => {
     const map = new Map<string, number>();
     for (const { cells } of rows) {
@@ -64,6 +65,7 @@ export default function StaffPdfImportTable({
   ).length;
   const pages = Math.max(1, Math.ceil(rows.length / 50));
   const currentPage = Math.min(page, pages - 1);
+  React.useEffect(() => { if (scrollArea.current) scrollArea.current.scrollTop = 0; }, [currentPage]);
   const columnPages = Math.max(1, Math.ceil(headers.length / 16));
   const columns = headers.slice(columnPage * 16, (columnPage + 1) * 16);
   const button =
@@ -146,7 +148,7 @@ export default function StaffPdfImportTable({
   }
   return (
     <EditorModal
-      wide
+      workspace
       title={title}
       busy={applying}
       onClose={onClose}
@@ -170,57 +172,68 @@ export default function StaffPdfImportTable({
         </button>
       }
     >
-      <p className="break-words text-sm">{name}</p>
-      <p className="my-3 text-sm text-gray-300">
-        {rows.length} registro(s) · {repeated} com código repetido.
-        {repeated > 0 &&
-          " Os destaques identificam entregas com mais de um item."}
-      </p>
-      <p role="status" className="mb-3 text-sm text-gray-300">
+      <div className="staff-import-review flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+      <div className="flex shrink-0 flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
+        <p className="min-w-0 break-all font-medium">{name}</p>
+        <p className="text-gray-300">
+          {rows.length} registro(s) · {repeated} com código repetido.
+          {repeated > 0 &&
+            " Os destaques identificam entregas com mais de um item."}
+        </p>
+      </div>
+      <p role="status" className={notice ? "shrink-0 break-words text-sm text-gray-300" : "sr-only"}>
         {notice}
       </p>
-      <div className="max-h-[55vh] overflow-auto rounded-lg border border-gray-700">
-        <table className="w-full text-left text-sm">
-          <thead className="sticky top-0 bg-[#17191f]">
-            <tr>
-              <th scope="col" className="p-2">
+      <div ref={scrollArea} data-import-review-scroll className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain rounded-lg border border-gray-700">
+        <table role="table" className="staff-import-review-table w-full text-left text-sm" data-many-columns={columns.length > 10 || undefined}>
+          <colgroup>
+            <col className="staff-import-review-line-col" />
+            {columns.map((_, index) => (
+              <col key={index} className={columnPage * 16 + index === quantityColumn ? "staff-import-review-quantity-col" : columnPage * 16 + index === barcodeColumn ? "staff-import-review-barcode-col" : undefined} />
+            ))}
+            <col className="staff-import-review-delivery-col" />
+            {showLabelMatches && <col className="staff-import-review-label-col" />}
+          </colgroup>
+          <thead role="rowgroup" className="bg-[#17191f]">
+            <tr role="row">
+              <th role="columnheader" scope="col" className="p-2">
                 Linha
               </th>
               {columns.map((header, index) => (
-                <th scope="col" key={index} className="min-w-36 p-2">
+                <th role="columnheader" scope="col" key={index} className="p-2">
                   {header}
                 </th>
               ))}
-              <th scope="col" className="p-2">
+              <th role="columnheader" scope="col" className="p-2">
                 Entrega
               </th>
-              {showLabelMatches && <th scope="col" className="p-2">Etiqueta</th>}
-              <th scope="col" className="p-2">
-                Ações
-              </th>
+              {showLabelMatches && <th role="columnheader" scope="col" className="p-2">Etiqueta</th>}
             </tr>
           </thead>
-          <tbody>
             {rows
               .slice(currentPage * 50, (currentPage + 1) * 50)
               .map(({ index, cells, marketplace, marketplaceLocked, labelMatch }) => {
                 const count = counts.get(cells[barcodeColumn]?.trim()) || 0;
                 const draft = editing?.index === index ? editing : undefined;
                 return (
-                  <tr
+                  <tbody
+                    role="rowgroup"
+                    data-testid="import-review-order"
                     key={index}
-                    className={`border-t border-gray-800 ${count > 1 ? "bg-pink-500/15" : ""}`}
+                    className={count > 1 ? "bg-pink-500/15" : ""}
                   >
-                    <th scope="row" className="p-2 font-normal">
+                  <tr role="row" data-import-review-values>
+                    <th role="rowheader" scope="row" data-review-label="Linha" className="font-normal">
                       {index + 1}
                     </th>
                     {columns.map((header, column) => {
                       const position = columnPage * 16 + column;
                       const value = cells[position] ?? "";
                       return (
-                        <td
+                        <td role="cell"
                           key={column}
-                          className="max-w-sm whitespace-pre-wrap break-words p-2"
+                          data-review-label={header}
+                          className="whitespace-pre-wrap"
                         >
                           {draft && position !== quantityColumn ? (
                             <textarea
@@ -270,7 +283,7 @@ export default function StaffPdfImportTable({
                         </td>
                       );
                     })}
-                    <td className="p-2">
+                    <td role="cell" data-review-label="Entrega">
                       {count > 1 ? (
                         <span className="font-semibold text-pink-300">
                           Código repetido · {count} itens
@@ -279,18 +292,23 @@ export default function StaffPdfImportTable({
                         ""
                       )}
                     </td>
-                    {showLabelMatches && <td className="min-w-40 p-2">
+                    {showLabelMatches && <td role="cell" data-review-label="Etiqueta">
                       <StaffLabelMatchStatus barcode={cells[barcodeColumn]??""} match={labelMatch}/>
                     </td>}
-                    <td className="min-w-32 space-y-2 p-2">
+                  </tr>
+                  <tr role="row" data-import-review-actions>
+                    <td role="cell" colSpan={columns.length + 2 + Number(showLabelMatches)}>
+                      <div role="group" aria-label={`Ações da linha ${index + 1}`} className="staff-import-review-actions flex flex-wrap items-center gap-2">
                       {observing?.index === index ? (
-                        <div className="space-y-2">
+                        <div className="grid w-full min-w-0 gap-2">
                           <textarea autoFocus aria-label="Observação do pedido" maxLength={2000} rows={3}
-                            className="w-full min-w-40 rounded-lg border border-gray-700 bg-black p-2"
+                            className="w-full min-w-0 rounded-lg border border-gray-700 bg-black p-2"
                             value={observing.note} disabled={applying}
                             onChange={event => setObserving({ index, note: event.target.value })} />
-                          <button type="button" className={button} disabled={applying || !observing.note.trim()} onClick={() => void saveObservation()}>Salvar observação</button>
-                          <button type="button" className={button} disabled={applying} onClick={() => setObserving(undefined)}>Cancelar</button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button type="button" className={button} disabled={applying || !observing.note.trim()} onClick={() => void saveObservation()}>Salvar observação</button>
+                            <button type="button" className={button} disabled={applying} onClick={() => setObserving(undefined)}>Cancelar</button>
+                          </div>
                         </div>
                       ) : draft ? (
                         <>
@@ -368,23 +386,25 @@ export default function StaffPdfImportTable({
                             onClick={() => { setNotice(""); setObserving({ index, note: "" }); }}>Adicionar observação</button>}
                         </>
                       )}
+                      </div>
                     </td>
                   </tr>
+                  </tbody>
                 );
               })}
-          </tbody>
         </table>
       </div>
-      <div className="mt-3 flex flex-wrap items-center gap-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         <button
           type="button"
           className={button}
           disabled={
-            applying || !currentPage || !!editing || removing !== undefined
+            applying || !currentPage || !!editing || !!observing || removing !== undefined
           }
+          aria-label="Linhas anteriores"
           onClick={() => setPage(currentPage - 1)}
         >
-          Linhas anteriores
+          <span className="hidden sm:inline">Linhas anteriores</span><span className="sm:hidden">Anterior</span>
         </button>
         <span className="text-sm">
           Página {currentPage + 1} de {pages}
@@ -395,19 +415,20 @@ export default function StaffPdfImportTable({
           disabled={
             applying ||
             currentPage + 1 >= pages ||
-            !!editing ||
+            !!editing || !!observing ||
             removing !== undefined
           }
+          aria-label="Próximas linhas"
           onClick={() => setPage(currentPage + 1)}
         >
-          Próximas linhas
+          <span className="hidden sm:inline">Próximas linhas</span><span className="sm:hidden">Próxima</span>
         </button>
         {columnPages > 1 && (
           <>
             <button
               type="button"
               className={button}
-              disabled={applying || !columnPage}
+              disabled={applying || !!observing || !columnPage}
               onClick={() => setColumnPage(columnPage - 1)}
             >
               Colunas anteriores
@@ -419,13 +440,14 @@ export default function StaffPdfImportTable({
             <button
               type="button"
               className={button}
-              disabled={applying || columnPage + 1 >= columnPages}
+              disabled={applying || !!observing || columnPage + 1 >= columnPages}
               onClick={() => setColumnPage(columnPage + 1)}
             >
               Próximas colunas
             </button>
           </>
         )}
+      </div>
       </div>
     </EditorModal>
   );

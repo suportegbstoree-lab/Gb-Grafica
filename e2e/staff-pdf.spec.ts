@@ -596,9 +596,8 @@ test("XLSX field mapping keeps exact base SKU and preserves literal codes", asyn
     "origem",
     "Entrega",
     "Etiqueta",
-    "Ações",
   ]);
-  const copies = review.getByRole("row").filter({ hasText: "00123" });
+  const copies = review.getByTestId("import-review-order").filter({ hasText: "00123" });
   await expect(copies).toHaveCount(2);
   await copies.nth(1).getByRole("button", { name: "Excluir linha" }).click();
   await copies.nth(1).getByRole("button", { name: "Confirmar exclusão" }).click();
@@ -754,7 +753,7 @@ test("CSV matches model prefixes from af_clean, preserves personal names, and fl
   await page.getByRole("button", { name: "Visualizar planilha importada" }).click();
   const review = page.getByRole("dialog", { name: "Planilha dos pedidos importados" });
   await expect(review.getByRole("columnheader", { name: "af_clean" })).toBeVisible();
-  const row = review.getByRole("row").filter({ hasText: "00123" });
+  const row = review.getByTestId("import-review-order").filter({ hasText: "00123" });
   await row.getByRole("button", { name: "Editar linha" }).click();
   await expect(row.getByRole("textbox", { name: /af_clean/ })).toHaveValue("Kit de teste COM NOME");
   await expect(row.getByRole("textbox", { name: "nome, linha 2" })).toHaveValue("Ana");
@@ -1183,7 +1182,7 @@ test("CSV review corrects and deletes queued rows and confirms remaining blanks 
   const table = page.getByRole("dialog", {
     name: "Planilha dos pedidos importados",
   });
-  const first = table.getByRole("row").filter({ hasText: "001" });
+  const first = table.getByTestId("import-review-order").filter({ hasText: "001" });
   await first.getByRole("button", { name: "001", exact: true }).click();
   await expect(table.getByRole("status")).toContainText("copiado");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("001");
@@ -1193,7 +1192,7 @@ test("CSV review corrects and deletes queued rows and confirms remaining blanks 
     .fill("REVISTO");
   await first.getByRole("textbox", { name: "nome, linha 2" }).fill("ANA");
   await first.getByRole("button", { name: "Salvar linha" }).click();
-  const removed = table.getByRole("row").filter({ hasText: "002" });
+  const removed = table.getByTestId("import-review-order").filter({ hasText: "002" });
   await removed.getByRole("button", { name: "Excluir linha" }).click();
   await removed.getByRole("button", { name: "Confirmar exclusão" }).click();
   await expect(removed).toHaveCount(0);
@@ -1403,7 +1402,7 @@ test("observations remove CSV rows from production, persist, sort by deadline an
   await page.getByRole("button", { name: "Visualizar planilha importada" }).click();
   const table = page.getByRole("dialog", { name: "Planilha dos pedidos importados" });
   for (const [reference, note] of [["FUTURO", "Conferir tamanho"], ["HOJE", "Aguardar aprovação"], ["AMANHA", "Confirmar o papel"]]) {
-    await table.getByRole("row").filter({ hasText: reference }).getByRole("button", { name: "Adicionar observação" }).click();
+    await table.getByTestId("import-review-order").filter({ hasText: reference }).getByRole("button", { name: "Adicionar observação" }).click();
     await table.getByLabel("Observação do pedido").fill(note);
     await table.getByRole("button", { name: "Salvar observação" }).click();
     await expect(table.getByRole("row").filter({ hasText: reference })).toHaveCount(0);
@@ -1520,7 +1519,7 @@ test("marketplace batches consolidate only their own orders and print the origin
   await expect(page.getByText("Planilha enviada à fila para revisão.")).toBeVisible();
   await page.getByRole("button", { name: "Visualizar planilha importada" }).click();
   const table = page.getByRole("dialog", { name: "Planilha dos pedidos importados" });
-  const unknown = table.getByRole("row").filter({ hasText: "SHP-002" });
+  const unknown = table.getByTestId("import-review-order").filter({ hasText: "SHP-002" });
   await unknown.getByRole("button", { name: "Editar linha", exact: true }).click();
   await unknown.getByRole("textbox", { name: /^nome, linha/ }).fill("CLARA REVISADA");
   await unknown.getByRole("button", { name: "Salvar linha", exact: true }).click();
