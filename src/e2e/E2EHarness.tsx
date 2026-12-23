@@ -1,3 +1,4 @@
+import AccountNameSetup from '../components/AccountNameSetup';
 import ManualOrdersFixture from './ManualOrdersFixture';
 import { fixtureNfeAdminApi } from './nfeFixture';
 import { createSalesAdminApi } from '../services/salesService';
@@ -30,7 +31,7 @@ import { adminFontFormat } from '../lib/adminAsset';
 import type { PersonalizationDocument } from '../services/personalizationExport';
 import {defaultPdfLayout} from '../lib/staffPdf';
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { User as FirebaseUser } from 'firebase/auth';
 import type { Anuncio, CartItem, Category, Order, Promocao, SiteConfig } from '../types';
 import Home, { type PersonalizationModelStorage } from '../pages/Home';
@@ -246,6 +247,8 @@ const FIXTURE_USER = {
   uid: 'e2e-user',
   displayName: 'Cliente Teste',
   email: 'cliente@example.com',
+  emailVerified: true,
+  providerData: [{ providerId: 'password' }],
   getIdToken: async () => 'e2e-id-token',
   getIdTokenResult: async () => ({ claims: { admin: true } }),
 } as unknown as FirebaseUser;
@@ -269,6 +272,10 @@ function StoreFixture({ panelAccess, panelAccessNeedsCheck = false }: { panelAcc
   const [fixtureUser, setFixtureUser] = React.useState<FirebaseUser | null>(() => new URLSearchParams(location.search).has('guest') ? null : FIXTURE_USER);
   const [signInAttempts, setSignInAttempts] = React.useState(0), [signInActivated, setSignInActivated] = React.useState(false);
   const [emailAction, setEmailAction] = React.useState('');
+  const [completeName, setCompleteName] = React.useState(() => new URLSearchParams(location.search).has('complete-name'));
+  const [accountAction, setAccountAction] = React.useState('');
+  const settingsFixture = new URLSearchParams(location.search).has('account-settings');
+  const navigate = useNavigate();
   const modelBlobs = React.useRef(new Map<string, Blob>());
   const personalizationModelStorage = React.useMemo<PersonalizationModelStorage>(() => ({
     async uploadModel(model, name) {
@@ -282,13 +289,33 @@ function StoreFixture({ panelAccess, panelAccessNeedsCheck = false }: { panelAcc
     async uploadArtwork(file) { const path = `artworks/e2e-user/pending/${crypto.randomUUID().replace(/-/g, '')}.${file.type === 'application/pdf' ? 'pdf' : 'png'}`; modelBlobs.current.set(path, file); return { path, name: file.name }; },
   }), []);
 
+  if (completeName) return <AccountNameSetup user={FIXTURE_USER} api={fixtureCustomerApi}
+    saveDisplayName={async (_user, name) => { setFixtureUser({ ...FIXTURE_USER, displayName: name } as FirebaseUser); }}
+    onComplete={() => { setCompleteName(false); navigate('/minha-conta'); }} />;
+
   return (
     <div data-testid="e2e-store">
       <output hidden data-testid="e2e-cart">{JSON.stringify(cart)}</output>
       <output hidden data-testid="e2e-signin-attempts">{signInAttempts}</output>
       <output hidden data-testid="e2e-signin-activated">{String(signInActivated)}</output>
       <output hidden data-testid="e2e-email-action">{emailAction}</output>
+      <output hidden data-testid="e2e-account-action">{accountAction}</output>
       <Home
+        accountMayBeStaff={settingsFixture ? false : undefined}
+        accountManagementApi={{
+          async changeEmail(_user, credentials, email) {
+            if (credentials.method !== 'password' || credentials.password !== 'SenhaTeste123') throw Object.assign(new Error('invalid'), { code: 'auth/invalid-credential' });
+            setAccountAction('email:' + email);
+          },
+          async changePassword(_user, credentials, _password) {
+            if (credentials.method !== 'password' || credentials.password !== 'SenhaTeste123') throw Object.assign(new Error('invalid'), { code: 'auth/invalid-credential' });
+            setAccountAction('password:changed');
+          },
+          async deleteAccount(_user, credentials) {
+            if (credentials.method !== 'password' || credentials.password !== 'SenhaTeste123') throw Object.assign(new Error('invalid'), { code: 'auth/invalid-credential' });
+            setAccountAction('deleted'); setFixtureUser(null);
+          },
+        }}
         emailAuthenticationApi={{
           async signIn(email, password) {
             if (password !== 'SenhaTeste123') throw Object.assign(new Error('invalid'), { code: 'auth/invalid-credential' });

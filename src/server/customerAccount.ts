@@ -4,6 +4,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { EMPTY_PROFILE, parseCustomerProfile } from '../lib/customerProfile.js';
 import { orderItems } from '../lib/bundles.js';
 import { OperationsError } from '../lib/operations.js';
+import { CLOSED_CUSTOMER_ACCOUNTS } from './customerAccountDeletion.js';
 import { lookupPostalAddress } from './postalAddress.js';
 type Deps = {
   db: () => Firestore;
@@ -47,7 +48,9 @@ export function createCustomerAccountRouters(deps: Deps) {
       const db = deps.db(),
         ref = db.collection('_customerProfiles').doc(res.locals.customer.uid);
       await db.runTransaction(async (tx) => {
-        const old = (await tx.get(ref)).data();
+        const [previous, closed] = await Promise.all([tx.get(ref), tx.get(db.collection(CLOSED_CUSTOMER_ACCOUNTS).doc(res.locals.customer.uid))]);
+        if (closed.exists) throw new OperationsError('Esta conta está em processo de exclusão.', 403);
+        const old = previous.data();
         if ((old?.revision || null) !== req.body.expectedRevision)
           throw new OperationsError('O perfil mudou. Atualize a página antes de salvar.', 409);
         const fiscalRecipient = Object.hasOwn(req.body, 'fiscalRecipient') ? value.fiscalRecipient : old?.fiscalRecipient ?? null;

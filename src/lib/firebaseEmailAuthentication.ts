@@ -1,7 +1,9 @@
+import { assertAccountPassword } from './passwordPolicy';
+import { validFullName } from './customerProfile';
 import {
   createUserWithEmailAndPassword, signInWithEmailAndPassword,
   sendEmailVerification, sendPasswordResetEmail, updatePassword,
-  reload, type User, type Auth,
+  reload, updateProfile, verifyBeforeUpdateEmail, reauthenticateWithCredential, reauthenticateWithPopup, EmailAuthProvider, GoogleAuthProvider, type User, type Auth,
 } from 'firebase/auth';
 
 export interface EmailAuthentication {
@@ -18,6 +20,7 @@ export function createEmailAuthentication(auth: Auth): EmailAuthentication {
       return user.emailVerified;
     },
     async signUp(email, password) {
+      assertAccountPassword(password);
       const { user } = await createUserWithEmailAndPassword(auth, email, password);
       // The verification screen remains available even if delivery is throttled or fails.
       // Never retry account creation after the account has already been created.
@@ -44,6 +47,43 @@ export async function refreshAccountVerification(user: User) {
 /** Add a password to the authenticated account without changing UID or merging accounts. */
 export async function defineAccountPassword(auth: Auth, user: User, password: string) {
   if (auth.currentUser?.uid !== user.uid || !user.emailVerified || !user.email) throw new Error('Invalid session');
+  assertAccountPassword(password);
   await updatePassword(user, password);
   await reload(user);
+}
+
+export type Reauthentication = { method: 'password'; password: string } | { method: 'google' };
+export const hasPasswordProvider = (user: Pick<User, 'providerData'>) => user.providerData?.some(provider => provider.providerId === 'password') ?? false;
+export const hasGoogleProvider = (user: Pick<User, 'providerData'>) => user.providerData?.some(provider => provider.providerId === 'google.com') ?? false;
+export const needsAccountName = (user: Pick<User, 'emailVerified' | 'providerData' | 'displayName'>) =>
+  user.emailVerified && hasPasswordProvider(user) && !hasGoogleProvider(user) && !validFullName(user.displayName);
+
+function assertCurrentUser(auth: Auth, user: User) {
+  if (auth.currentUser?.uid !== user.uid || !user.emailVerified || !user.email) throw Object.assign(new Error('Invalid session'), { code: 'auth/requires-recent-login' });
+}
+
+export async function reauthenticateAccount(auth: Auth, user: User, credentials: Reauthentication) {
+  assertCurrentUser(auth, user);
+  if (credentials.method === 'google' && hasGoogleProvider(user)) {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    await reauthenticateWithPopup(user, provider);
+  } else if (credentials.method === 'password' && hasPasswordProvider(user)) {
+    await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email!, credentials.password));
+  } else throw Object.assign(new Error('Unavailable provider'), { code: 'auth/invalid-credential' });
+  assertCurrentUser(auth, user);
+  await user.getIdToken(true);
+}
+
+export async function requestAccountEmailChange(auth: Auth, user: User, newEmail: string) {
+  assertCurrentUser(auth, user);
+  if (newEmail.trim().toLowerCase() === user.email!.toLowerCase()) throw Object.assign(new Error('Same email'), { code: 'auth/same-email' });
+  await verifyBeforeUpdateEmail(user, newEmail.trim());
+}
+
+export async function updateAccountDisplayName(auth: Auth, user: User, fullName: string) {
+  assertCurrentUser(auth, user);
+  if (!validFullName(fullName)) throw Object.assign(new Error('Invalid name'), { code: 'auth/invalid-full-name' });
+  await updateProfile(user, { displayName: fullName.trim().replace(/\s+/g, ' ') });
+  await user.getIdToken(true);
 }

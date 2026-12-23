@@ -18,11 +18,13 @@ export default function CustomerProfile({
   email,
   api = customerApi,
   onSaved,
+  security,
 }: {
   uid?: string;
   email?: string | null;
   api?: CustomerApi;
   onSaved?: (profile: Profile) => void;
+  security?: React.ReactNode;
 }) {
   const [profile, setProfile] = React.useState<Profile>(EMPTY_PROFILE),
     [orders, setOrders] = React.useState<Order[]>([]),
@@ -116,8 +118,9 @@ export default function CustomerProfile({
     <section className="mx-auto max-w-6xl space-y-8">
       <header>
         <h1 className="text-3xl font-black text-gray-900">Minha conta</h1>
-        <p className="mt-2 break-all text-sm text-gray-500">{email}</p>
+        {!security && <p className="mt-2 break-all text-sm text-gray-500">{email}</p>}
       </header>
+      {security}
       {error && (
         <p role="alert" className="text-red-600">
           {error}

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase/app';
-import { getAuth, connectAuthEmulator, applyActionCode, confirmPasswordReset, signOut, signInWithCredential, GoogleAuthProvider } from 'firebase/auth';
-import { createEmailAuthentication, refreshAccountVerification, defineAccountPassword } from '../../src/lib/firebaseEmailAuthentication';
+import { getAuth, connectAuthEmulator, applyActionCode, confirmPasswordReset, signOut, signInWithCredential, GoogleAuthProvider, reload } from 'firebase/auth';
+import { createEmailAuthentication, refreshAccountVerification, defineAccountPassword, needsAccountName, updateAccountDisplayName, reauthenticateAccount, requestAccountEmailChange } from '../../src/lib/firebaseEmailAuthentication';
 import { requiresVerifiedEmail } from '../../src/lib/accountAuthentication';
 
 test('Auth emulator: registration, email confirmation, reset and password login preserve account UID', async () => {
@@ -33,6 +33,11 @@ test('Auth emulator: registration, email confirmation, reset and password login 
     await applyActionCode(auth, await codeFor('VERIFY_EMAIL'));
     assert.equal(await refreshAccountVerification(user), true);
     assert.equal(requiresVerifiedEmail((await user.getIdTokenResult()).claims), false);
+    assert.equal(needsAccountName(user), true);
+    await updateAccountDisplayName(auth, user, 'Ana Cliente');
+    assert.equal(needsAccountName(user), false);
+    await assert.rejects(reauthenticateAccount(auth, user, { method: 'password', password: 'Wrong-password-123' }));
+    await reauthenticateAccount(auth, user, { method: 'password', password: initial });
     await defineAccountPassword(auth, user, changed);
     await signOut(auth);
     await assert.rejects(api.signIn(email, initial));
@@ -42,6 +47,24 @@ test('Auth emulator: registration, email confirmation, reset and password login 
     await api.reset(email);
     await confirmPasswordReset(auth, await codeFor('PASSWORD_RESET'), initial);
     assert.equal(await api.signIn(email, initial), true);
+    assert.equal(auth.currentUser?.uid, uid);
+    assert.equal(auth.currentUser?.displayName, 'Ana Cliente');
+    const current = auth.currentUser!;
+    await reauthenticateAccount(auth, current, { method: 'password', password: initial });
+    assert.ok((await current.getIdTokenResult()).claims.auth_time);
+    const nextEmail = randomUUID() + '@example.test';
+    await requestAccountEmailChange(auth, current, nextEmail);
+    assert.equal(current.email, email, 'old email remains until verification');
+    const response = await fetch(`http://${host}/emulator/v1/projects/${projectId}/oobCodes`);
+    const oob = await response.json() as { oobCodes: { requestType: string; email: string; newEmail?: string; oobCode: string }[] };
+    const changeCode = oob.oobCodes.find(item => item.requestType === 'VERIFY_AND_CHANGE_EMAIL' && (item.email === nextEmail || item.newEmail === nextEmail || item.email === email));
+    assert.ok(changeCode, JSON.stringify(oob.oobCodes.map(item => ({ requestType: item.requestType }))));
+    await applyActionCode(auth, changeCode.oobCode);
+    await reload(current);
+    assert.equal(current.email, nextEmail);
+    assert.equal(current.uid, uid);
+    await signOut(auth);
+    assert.equal(await api.signIn(nextEmail, initial), true);
     assert.equal(auth.currentUser?.uid, uid);
   } finally { await signOut(auth); await deleteApp(app); }
 });

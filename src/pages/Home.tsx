@@ -1,6 +1,7 @@
 import { AccountLoginDialog } from '../components/AccountLogin';
 import type { EmailAuthentication } from '../services/accountAuthentication';
-import AccountPassword from '../components/AccountPassword';
+import AccountSecurity from '../components/AccountSecurity';
+import type { AccountManagementApi } from '../services/accountAuthentication';
 import { optionReferenceImage } from '../lib/productSales';
 import { quoteCoupon } from '../services/salesService';
 import { COUPON_CODE_MAX_LENGTH, type AppliedCoupon } from '../lib/salesCoupons';
@@ -153,6 +154,8 @@ const FIREBASE_PERSONALIZATION_MODEL_STORAGE: PersonalizationModelStorage = {
 interface HomeProps {
   onSignIn?: () => Promise<unknown>;
   emailAuthenticationApi?: EmailAuthentication;
+  accountManagementApi?: AccountManagementApi;
+  accountMayBeStaff?: boolean;
   emailApi?: EmailApi;
   customerApi?: CustomerApi;
   products: Anuncio[];
@@ -174,7 +177,7 @@ interface HomeProps {
   orderModelLoader?: typeof loadOrderPersonalizationDocument;
 }
 
-export default function Home({ emailApi, customerApi = defaultCustomerApi, onSignIn = loginWithGoogle, emailAuthenticationApi,
+export default function Home({ emailApi, customerApi = defaultCustomerApi, onSignIn = loginWithGoogle, emailAuthenticationApi, accountManagementApi, accountMayBeStaff,
   products,
   config,
   categories,
@@ -1159,9 +1162,9 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
       <main id="produtos" className="mx-auto max-w-[1920px] px-4 py-6 md:px-8 md:py-12 xl:px-12">
         {isProfile ? (
           <>
-            <CustomerProfile uid={user?.uid} email={user?.email} api={customerApi} onSaved={fillProfile} />
+            <CustomerProfile uid={user?.uid} email={user?.email} api={customerApi} onSaved={fillProfile}
+              security={user && <React.Fragment key={user.uid}><AccountSecurity user={user} canDelete={!(accountMayBeStaff ?? (canAccessPanel || panelAccessNeedsCheck))} api={accountManagementApi} onPreferences={() => setIsEmailPreferencesOpen(true)} onLogout={handleLogout} /></React.Fragment>} />
             {!user && <button type="button" className="ui-button ui-button--primary mt-4" onClick={handleLogin}>Entrar na minha conta</button>}
-            {user?.emailVerified && user.providerData?.some(provider => provider.providerId === 'google.com') && <AccountPassword key={user.uid} user={user} />}
           </>
         ) : productId ? (
           <div className="mx-auto max-w-6xl space-y-4 md:space-y-8">

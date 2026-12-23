@@ -1,3 +1,6 @@
+import PasswordRequirements from './PasswordRequirements';
+import PasswordInput from './PasswordInput';
+import { isValidAccountPassword, MIN_PASSWORD_LENGTH } from '../lib/passwordPolicy';
 import React from 'react';
 import { X } from 'lucide-react';
 import { authenticationError } from '../lib/accountAuthentication';
@@ -34,6 +37,7 @@ export function AccountLogin({ onGoogle, onSuccess, emailApi = emailAuthenticati
   function submit(event: React.FormEvent) {
     event.preventDefault();
     const address = email.trim();
+    if (mode === 'register' && !isValidAccountPassword(password)) { setError('Atenda a todos os requisitos da senha.'); return; }
     if (mode === 'register' && password !== confirm) { setError('As senhas não coincidem.'); return; }
     if (mode === 'reset') {
       void run(() => emailApi.reset(address), () => setMessage('Se houver uma conta apta a recuperar a senha, você receberá as instruções por e-mail. Confira também o spam.'));
@@ -55,16 +59,17 @@ export function AccountLogin({ onGoogle, onSuccess, emailApi = emailAuthenticati
       <input id={id + '-email'} className="ui-field w-full" type="email" autoComplete="email" autoCapitalize="none" spellCheck={false} maxLength={254} required value={email} onChange={e => setEmail(e.target.value)} disabled={busy} />
       {mode !== 'reset' && <>
         <label htmlFor={id + '-password'} className="block font-medium">Senha</label>
-        <input id={id + '-password'} className="ui-field w-full" type="password" autoComplete={mode === 'register' ? 'new-password' : 'current-password'} required minLength={mode === 'register' ? 8 : undefined} value={password} onChange={e => setPassword(e.target.value)} disabled={busy} />
+        <PasswordInput id={id + '-password'} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} minLength={mode === 'register' ? MIN_PASSWORD_LENGTH : undefined} describedBy={mode === 'register' ? id + '-requirements' : undefined} value={password} onChange={setPassword} disabled={busy} />
       </>}
       {mode === 'register' && <>
-        <p className="text-xs text-gray-500">Use pelo menos 8 caracteres.</p>
+        <PasswordRequirements password={password} id={id + '-requirements'} />
         <label htmlFor={id + '-confirm'} className="block font-medium">Confirmar senha</label>
-        <input id={id + '-confirm'} className="ui-field w-full" type="password" autoComplete="new-password" required minLength={8} value={confirm} onChange={e => setConfirm(e.target.value)} disabled={busy} />
+        <PasswordInput id={id + '-confirm'} autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} value={confirm} onChange={setConfirm} disabled={busy} />
+        {confirm && <p className={password === confirm ? 'text-green-700 text-xs' : 'text-red-600 text-xs'}>{password === confirm ? 'As senhas coincidem.' : 'As senhas não coincidem.'}</p>}
       </>}
       {error && <p role="alert" className="text-red-600">{error}</p>}
       {message && <p role="status" className="text-green-700">{message}</p>}
-      <button type="submit" disabled={busy} className="ui-button ui-button--primary w-full">{busy ? 'Aguarde...' : mode === 'login' ? 'Entrar' : mode === 'register' ? 'Cadastrar' : 'Enviar link de recuperação'}</button>
+      <button type="submit" disabled={busy || (mode === 'register' && (!isValidAccountPassword(password) || password !== confirm))} className="ui-button ui-button--primary w-full">{busy ? 'Aguarde...' : mode === 'login' ? 'Entrar' : mode === 'register' ? 'Cadastrar' : 'Enviar link de recuperação'}</button>
     </form>
     {mode === 'login' ? <div className="flex flex-wrap items-center justify-between gap-2">
       <button type="button" disabled={busy} className="min-h-11 text-pink-600 font-semibold" onClick={() => changeMode('reset')}>Esqueci minha senha</button>

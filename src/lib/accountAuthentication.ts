@@ -7,6 +7,9 @@ export function requiresVerifiedEmail(claims: { email_verified?: unknown; fireba
 export function authenticationError(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
   switch (code) {
+    case 'auth/same-email': return 'Informe um e-mail diferente do atual.';
+    case 'auth/invalid-full-name': return 'Informe seu nome completo.';
+    case 'auth/user-mismatch': return 'Use a mesma conta autenticada para confirmar sua identidade.';
     case 'auth/invalid-email': return 'Informe um e-mail válido.';
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
@@ -23,7 +26,7 @@ export function authenticationError(error: unknown): string {
     case 'auth/cancelled-popup-request': return '';
     case 'auth/operation-not-allowed': return 'Este método de acesso ainda não está disponível.';
     case 'auth/unauthorized-domain': return 'Este domínio ainda não está autorizado para autenticação.';
-    case 'auth/requires-recent-login': return 'Por segurança, saia da conta, entre novamente e defina a senha.';
+    case 'auth/requires-recent-login': return 'Por segurança, confirme sua identidade novamente.';
     default: return 'Não foi possível concluir a operação. Tente novamente.';
   }
 }

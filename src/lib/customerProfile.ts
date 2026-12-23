@@ -28,6 +28,10 @@ export const EMPTY_PROFILE: CustomerProfile = {
   fiscalRecipient: null,
   revision: null,
 };
+export function validFullName(name: unknown): name is string {
+  return typeof name === 'string' && name.trim().length >= 3 && name.trim().length <= 160 &&
+    !/[\x00-\x1f\x7f]/.test(name) && name.trim().split(/\s+/).length >= 2;
+}
 export function parseCustomerProfile(input: unknown): Omit<CustomerProfile, 'revision'> | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const { fiscalRecipient, ...data } = input as Record<string, unknown>;
@@ -59,7 +63,7 @@ export function parseCustomerProfile(input: unknown): Omit<CustomerProfile, 'rev
   result.cep = result.cep.replace(/\D/g, '');
   result.state = result.state.toUpperCase();
   if (
-    (result.fullName && (result.fullName.length < 3 || result.fullName.split(/\s+/).length < 2)) ||
+    (result.fullName && !validFullName(result.fullName)) ||
     (result.cpf && !isValidCpf(result.cpf)) ||
     (result.phone && !isValidBrazilianPhone(result.phone)) ||
     (result.cep && result.cep.length !== 8) ||

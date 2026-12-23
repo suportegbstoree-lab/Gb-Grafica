@@ -66,7 +66,8 @@ service cloud.firestore {
     }
 
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+      return isAuthenticated() && request.auth.uid == userId &&
+        !exists(/databases/$(database)/documents/_closedCustomerAccounts/$(userId));
     }
 
     function validAdminEpoch(access) {
@@ -233,6 +234,7 @@ service cloud.firestore {
       allow read: if exists(/databases/$(database)/documents/anuncios/$(productId));
       allow write: if false;
     }
+    match /_closedCustomerAccounts/{userId} { allow read, write: if false; }
     match /_customerProfiles/{userId} { allow read, write: if false; }
     match /_reviewOwners/{reviewId} { allow read, write: if false; }
 
@@ -262,7 +264,9 @@ service cloud.firestore {
       allow update: if isAuthenticated() && isValidUser(request.resource.data) &&
         (isOwner(userId) || isAdmin()) &&
         request.resource.data.uid == resource.data.uid &&
-        request.resource.data.email == resource.data.email &&
+        (request.resource.data.email == resource.data.email ||
+          (isOwner(userId) && request.auth.token.get('email_verified', false) == true &&
+            request.resource.data.email == request.auth.token.email)) &&
         request.resource.data.role == resource.data.role;
       allow delete: if isAdmin() && !protectedAdminProfile(userId);
     }

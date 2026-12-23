@@ -1,3 +1,5 @@
+import AccountNameSetup from './components/AccountNameSetup';
+import { needsAccountName } from './lib/firebaseEmailAuthentication';
 import AccountVerification from './components/AccountVerification';
 import { prepareEmailSession } from './services/emailService';
 import { catalogPersistence } from './services/catalogManagementService';
@@ -11,7 +13,7 @@ import { observeAdminAccess } from './services/adminAccessClient';
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { BrowserRouter as Router, Route, Routes } from 'react-router-dom';
 import Home from './pages/Home';
 import { StoreThemeProvider } from './components/StoreTheme';
@@ -75,6 +77,7 @@ function LegalRoute({ documentId, config }: { documentId: LegalDocumentId; confi
 export default function App() {
   const [user, setUser] = useState<FirebaseUser | null>(null);
   const [verificationUser, setVerificationUser] = useState<FirebaseUser | null>(null);
+  const [nameUser, setNameUser] = useState<FirebaseUser | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [staffPermissions, setStaffPermissions] = useState<StaffPermission[]>([]);
   const [staffAccessState, setStaffAccessState] = useState<StaffAccessState>(LOADING_STAFF_ACCESS);
@@ -108,7 +111,9 @@ export default function App() {
       const pendingVerification = sessionUser && !sessionUser.emailVerified &&
         sessionUser.providerData.some(provider => provider.providerId === 'password') ? sessionUser : null;
       setVerificationUser(pendingVerification);
-      const firebaseUser = pendingVerification ? null : sessionUser;
+      const pendingName = !pendingVerification && sessionUser && needsAccountName(sessionUser) ? sessionUser : null;
+      setNameUser(pendingName);
+      const firebaseUser = pendingVerification || pendingName ? null : sessionUser;
       const current = ++generation;
       stopAuthorization(); stopStaffAuthorization();
       setUser(firebaseUser);
@@ -146,8 +151,12 @@ export default function App() {
       });
       // Preserve basic profile creation; all administrative fields remain server-owned.
       void getDoc(doc(db, 'users', firebaseUser.uid)).then(async snapshot => {
-        if (current === generation && !snapshot.exists()) {
+        if (current !== generation) return;
+        if (!snapshot.exists()) {
           await setDoc(doc(db, 'users', firebaseUser.uid), { uid: firebaseUser.uid, email: firebaseUser.email, role: 'user' });
+        } else if (firebaseUser.emailVerified && firebaseUser.email && snapshot.data()?.email !== firebaseUser.email) {
+          // The rules allow only the verified address in the current Firebase token.
+          await setDoc(doc(db, 'users', firebaseUser.uid), { email: firebaseUser.email }, { merge: true });
         }
       }).catch(() => console.error('Não foi possível preparar o perfil do usuário.'));
     });
@@ -264,7 +273,7 @@ export default function App() {
     link.href = faviconUrl;
   }, [config.logo_url]);
 
-  const verificationGate = verificationUser ? <AccountVerification key={verificationUser.uid} user={verificationUser} onVerified={() => window.location.reload()} /> : null;
+  const verificationGate = verificationUser ? <Fragment key={verificationUser.uid}><AccountVerification user={verificationUser} onVerified={() => window.location.reload()} /></Fragment> : nameUser ? <Fragment key={nameUser.uid}><AccountNameSetup user={nameUser} onComplete={() => window.location.replace('/minha-conta')} /></Fragment> : null;
   const storefront = verificationGate || (isAuthReady ? (
     <Home
       products={products}
@@ -276,6 +285,7 @@ export default function App() {
       orders={orders.filter((order) => order.userId === user?.uid)}
       user={user}
       canAccessPanel={canAccessPanel}
+      accountMayBeStaff={isAdmin || staffAccessState.assigned || !staffAccessState.ready}
       panelAccessNeedsCheck={staffAccessState.assigned && Boolean(staffAccessState.issue)}
       productsReady={productsReady}
       productsError={productsError}

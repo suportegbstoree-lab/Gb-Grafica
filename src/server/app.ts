@@ -1,3 +1,5 @@
+import { closeCustomerAccount, CLOSED_CUSTOMER_ACCOUNTS } from './customerAccountDeletion.js';
+import { OperationsError } from '../lib/operations.js';
 import { requiresVerifiedEmail } from '../lib/accountAuthentication.js';
 import { createSalesAdminRouter } from './salesAdmin.js';
 import { CouponError, couponChanged, selectCoupon, reserveCoupon, markCouponProviderAttempt, settleCoupon, reviewCouponHolds } from './salesCoupons.js';
@@ -629,6 +631,10 @@ async function requirePermissionUser(req: express.Request, permission: StaffPerm
 // Serialize UI access changes and recheck the actor after acquiring the lock.
 // This prevents two administrators simultaneously demoting each other.
 async function staffMutation<T>(req: express.Request, action: () => Promise<T>): Promise<T> {
+  return withStaffManagementLock(async () => { await requireAdminUser(req); return action(); });
+}
+
+async function withStaffManagementLock<T>(action: () => Promise<T>): Promise<T> {
   const { db } = getAdminServices(), nonce = randomUUID();
   const ref = db.collection('_staffLocks').doc('management');
   await db.runTransaction(async transaction => {
@@ -636,7 +642,7 @@ async function staffMutation<T>(req: express.Request, action: () => Promise<T>):
     if (current?.expiresAt > Date.now()) throw new HttpError(409, 'Outra alteração de acesso está em andamento. Tente novamente.');
     transaction.set(ref, { nonce, expiresAt: Date.now() + 120_000 });
   });
-  try { await requireAdminUser(req); return await action(); }
+  try { return await action(); }
   finally {
     await db.runTransaction(async transaction => {
       if ((await transaction.get(ref)).data()?.nonce === nonce) transaction.delete(ref);
@@ -2304,6 +2310,7 @@ app.post('/api/admin/staff/assign', requireAppCheck, async (req, res) => {
     if (target.disabled && role !== 'none') throw new HttpError(422, 'A conta está desativada.');
     if (role !== 'none' && target.emailVerified !== true) throw new HttpError(422, 'O funcionário precisa confirmar o e-mail antes de receber um cargo.');
     const changed = await staffMutation(req, async () => {
+      if (role !== 'none' && (await db.collection(CLOSED_CUSTOMER_ACCOUNTS).doc(target.uid).get()).exists) throw new HttpError(409, 'Esta conta está em processo de exclusão.');
       if (role !== 'administrator' && await createStaffBackend().isProtectedAdmin(target.uid)) throw new HttpError(403, 'Administradores protegidos não podem ter sua função alterada pelo painel.');
       if (target.uid === actor.uid && role !== 'administrator') throw new HttpError(422, 'Sua própria função administrativa não pode ser removida por esta tela.');
       if (isStaffRoleId(role)) return (await assignStaffRole(createStaffBackend(), target.uid, role, actor.uid)).changed;
@@ -3036,6 +3043,30 @@ app.post('/api/webhook/pagbank', async (req: express.Request, res: express.Respo
 		});
 		sendError(res, new HttpError(500, 'Erro ao processar notificação.', 'WEBHOOK_PROCESSING_FAILED'));
 	}
+});
+
+app.post('/api/account/delete', requireAppCheck, async (req, res) => {
+  try {
+    const user = await requireFirebaseUser(req), { db, auth } = getAdminServices();
+    enforceRateLimit(`account-delete:${user.uid}`, 5, 60_000);
+    await enforceDistributedRateLimit(db, `account-delete:${user.uid}`, 10, 60_000);
+    res.set('Cache-Control', 'private, no-store');
+    await withStaffManagementLock(() => closeCustomerAccount({
+      db,
+      getAccount: uid => auth.getUser(uid),
+      hasTeamAccess: async uid => {
+        const [adminRecords, staffRecords] = await Promise.all([
+          Promise.all(createAdminAccessBackend().stores.map(store => store.read(uid))),
+          Promise.all(createStaffBackend().stores.map(store => store.readAccess(uid))),
+        ]);
+        return adminRecords.some(record => record?.enabled) || staffRecords.some(record => record?.enabled);
+      },
+      deleteAuth: uid => auth.deleteUser(uid),
+    }, user, req.body));
+    res.json({ deleted: true });
+  } catch (error) {
+    sendError(res, error instanceof OperationsError ? new HttpError(error.status, error.message) : error);
+  }
 });
 
 const customerRouters = createCustomerAccountRouters({ db: () => getAdminServices().db, user: requireFirebaseUser, limit: enforceRateLimit });

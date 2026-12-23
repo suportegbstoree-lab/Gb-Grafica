@@ -790,3 +790,21 @@ test('unverified password accounts cannot read their own private data or upload 
   await assertUploadFails(unverified.storage().ref(file).put(new Uint8Array([1]), artworkMetadata('alice', 'application/pdf')));
   await assertUploadSucceeds(verified.storage().ref(file).put(new Uint8Array([1]), artworkMetadata('alice', 'application/pdf')));
 });
+
+test('Firestore: e-mail atualizado somente com endereço confirmado no token; conta encerrada não recria perfil', async () => {
+  await seedDocuments([
+    ['users/alice', { uid: 'alice', email: 'old@gb.test', role: 'user' }],
+    ['orders/closed-customer-order', { userId: 'alice' }],
+  ]);
+  const verified = authenticatedContext('alice', { email: 'new@gb.test', email_verified: true }).firestore();
+  const unverified = authenticatedContext('alice', { email: 'new@gb.test', email_verified: false }).firestore();
+  await assertFails(unverified.doc('users/alice').update({ email: 'new@gb.test' }));
+  await assertFails(verified.doc('users/alice').update({ email: 'other@gb.test' }));
+  await assertSucceeds(verified.doc('users/alice').update({ email: 'new@gb.test' }));
+  await assertFails(verified.doc('users/alice').update({ role: 'admin' }));
+  await seedDocuments([['_closedCustomerAccounts/alice', { closedAt: '2026-12-23T12:00:00Z' }]]);
+  await assertFails(verified.doc('orders/closed-customer-order').get());
+  await assertFails(verified.doc('users/alice').get());
+  await environment().withSecurityRulesDisabled(async context => { await context.firestore().doc('users/alice').delete(); });
+  await assertFails(verified.doc('users/alice').set({ uid: 'alice', email: 'new@gb.test', role: 'user' }));
+});

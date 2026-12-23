@@ -1,3 +1,4 @@
+import { CLOSED_CUSTOMER_ACCOUNTS } from './customerAccountDeletion.js';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import type { UserRecord } from 'firebase-admin/auth';
@@ -23,7 +24,9 @@ export async function saveEmailPreferences(db: Firestore, account: UserRecord, i
   if (account.disabled || !account.emailVerified || !email) throw new EmailError(403, 'Confirme o e-mail da sua conta antes de alterar estas preferências.');
   const ref = db.collection('_emailPreferences').doc(account.uid), now = new Date().toISOString();
   await db.runTransaction(async tx => {
-    const old = (await tx.get(ref)).data();
+    const [previous, closed] = await Promise.all([tx.get(ref), tx.get(db.collection(CLOSED_CUSTOMER_ACCOUNTS).doc(account.uid))]);
+    if (closed.exists) throw new EmailError(403, 'Esta conta está em processo de exclusão.');
+    const old = previous.data();
     if ((old?.revision || null) !== input.expectedRevision) throw new EmailError(409, 'As preferências mudaram. Atualize a página antes de salvar.');
     const sameEmail = old?.email === email;
     const next = { uid: account.uid, email, promotions: input.promotions, news: input.news, revision: randomUUID(), consentVersion: EMAIL_CONSENT_VERSION, updatedAt: now,
