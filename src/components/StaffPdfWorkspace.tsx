@@ -1,3 +1,5 @@
+import WorkshopWorksheet from './WorkshopWorksheet';
+import { worksheetUnitIdentity } from '../lib/workshopWorksheet';
 import { useCompactLayout } from '../hooks/useCompactLayout';
 import { ADMIN_ICON_ACTION, ADMIN_DELETE_ACTION } from './AdminActionButton';
 import { DEFAULT_STAFF_PDF_COMPOUND_MARKER, staffPdfRepeatedBarcodes, normalizeStaffPdfCompoundMarker } from "../lib/staffPdfCompound";
@@ -95,8 +97,8 @@ function barcodeOverrideOf(item: QueueItem) {
 }
 const input =
   "mt-1 block w-full min-w-0 rounded-lg border border-gray-700 bg-black p-3";
-const csvRowKey = ({ sourceId, index }: StaffPdfCsvOrder["csvRow"]) =>
-  `${sourceId}:${index}`;
+const csvRowKey = ({ sourceId, index, sharedWorksheet, production }: StaffPdfCsvOrder["csvRow"]) =>
+  sharedWorksheet && production ? worksheetUnitIdentity(production.barcode, production.unitKey) : `${sourceId}:${index}`;
 const wasDisconnected = (error: unknown) =>
   !navigator.onLine ||
   (error instanceof TypeError && /fetch|network|load failed/i.test(error.message)) ||
@@ -145,6 +147,8 @@ export default function StaffPdfWorkspace({
     [message, setMessage] = React.useState(""),
     [picker, setPicker] = React.useState<"base" | "layout">(),
     [autoTemplate, setAutoTemplate] = React.useState(true);
+  const hasSharedWorksheet = Boolean(api.manualOrders?.listSharedWorksheet);
+  const [legacyCsv, setLegacyCsv] = React.useState(false);
   const [manualOpened, setManualOpened] = React.useState(false);
   const [freeOpened, setFreeOpened] = React.useState(startInFreeEditor && canGenerate);
   React.useEffect(() => { if (startInFreeEditor && canGenerate) { setTab("free"); setFreeOpened(true); } }, [startInFreeEditor, canGenerate]);
@@ -408,11 +412,12 @@ export default function StaffPdfWorkspace({
       if (alive.current) {
         await setQueue((old) => {
           const importedRows = new Set(old.flatMap(({ csvRow }) => csvRow ? [csvRowKey(csvRow)] : []));
+          const importedUnits = new Set(old.flatMap(({ csvRow }) => csvRow?.production ? [worksheetUnitIdentity(csvRow.production.barcode, csvRow.production.unitKey)] : []));
           return (
           replacing
             ? old.map((item) => (item.id === replacing.id ? items[0] : item))
             : [...old, ...items.filter((item) =>
-                !item.csvRow || !importedRows.has(csvRowKey(item.csvRow)),
+                !item.csvRow || (!importedRows.has(csvRowKey(item.csvRow)) && (!item.csvRow.sharedWorksheet || !item.csvRow.production || !importedUnits.has(worksheetUnitIdentity(item.csvRow.production.barcode, item.csvRow.production.unitKey)))),
               )]
           );
         });
@@ -570,6 +575,7 @@ export default function StaffPdfWorkspace({
                 csvRow.textColumn < 0)) ||
             (csvRow.labelMatch !== undefined && !validLabelOrderMatch(csvRow.labelMatch)) ||
             (csvRow.production !== undefined && !validProductionUnit(csvRow.production)) ||
+            (csvRow.sharedWorksheet !== undefined && (csvRow.sharedWorksheet !== true || !csvRow.production)) ||
             (csvRow.textIsName !== undefined && typeof csvRow.textIsName !== "boolean") ||
             (csvRow.marketplacePending !== undefined && csvRow.marketplacePending !== true) ||
             (csvRow.observation !== undefined && (typeof csvRow.observation !== "string" || csvRow.observation.length > 2000)) ||
@@ -781,7 +787,7 @@ export default function StaffPdfWorkspace({
       if (isManualQueueItem(item)) await setQueue(old => old.map(row => row.id === item.id && isManualQueueItem(row) ? { ...row, job: { ...row.job, marketplace } } : row));
       else if (item.csvRow) {
         await updateQueuedMarketplace(item.csvRow, marketplace);
-        await csvImport.current?.updateMarketplace(item.csvRow, marketplace);
+        if (!item.csvRow.sharedWorksheet) await csvImport.current?.updateMarketplace(item.csvRow, marketplace);
       }
     } catch (error) {
       if (alive.current) setError((error as Error).message);
@@ -800,7 +806,10 @@ export default function StaffPdfWorkspace({
     let invalidOrigins = 0;
     for (const item of candidates) {
       const row = item.csvRow;
-      if (!row || item.batchId || item.batchPlan) {
+      if (row?.sharedWorksheet && row.marketplacePending && !item.job.marketplace && !item.batchId && !item.batchPlan) {
+        invalidOrigins++; continue;
+      }
+      if (!row || row.sharedWorksheet || item.batchId || item.batchPlan) {
         pending.push(item);
         continue;
       }
@@ -860,6 +869,7 @@ export default function StaffPdfWorkspace({
       successes++;
       if (isManualQueueItem(item)) { manualSuccesses++; window.dispatchEvent(new Event("gb:manual-orders-updated")); }
       if (item.csvRow) lockedCsvRows.current.add(csvRowKey(item.csvRow));
+      if (item.csvRow?.sharedWorksheet) window.dispatchEvent(new Event("gb:manual-orders-updated"));
       updateProgress();
     }
 
@@ -1138,7 +1148,7 @@ export default function StaffPdfWorkspace({
           ? old.map((q) => (q.id === editingId ? item : q))
           : [...old, item],
       );
-      if (item.csvRow && editingItem && item.job.lines[0].text !== editingItem.job.lines[0].text) {
+      if (item.csvRow && !item.csvRow.sharedWorksheet && editingItem && item.job.lines[0].text !== editingItem.job.lines[0].text) {
         csvImport.current?.updateText(item.csvRow, item.job.lines[0].text);
       }
       loadLines(linesFrom(mold));
@@ -1304,7 +1314,7 @@ export default function StaffPdfWorkspace({
 
       </div>
       {compact && <label className="grid gap-1 text-xs text-gray-400">Área de PDFs<select aria-label="Área de PDFs" className="w-full rounded-lg border border-gray-700 bg-black p-3 text-white" value={tab} disabled={busy} onChange={event => { const value = event.target.value as typeof tab; if (value === 'manual') setManualOpened(true); if (value === 'free') setFreeOpened(true); setTab(value); }}>
-        {canGenerate && <option value="edit">Edição e fila</option>}{canManage && <option value="library">Bases e moldes</option>}{canGenerate && <><option value="csv">Planilha e CSV</option><option value="observations">Pedidos em Observação</option><option value="manual">Pedidos manuais</option><option value="free">Editor livre</option></>}
+        {canGenerate && <option value="edit">Edição e fila</option>}{canManage && <option value="library">Bases e moldes</option>}{canGenerate && <><option value="csv">{hasSharedWorksheet ? "Fazer planilha" : "Planilha e CSV"}</option><option value="observations">Pedidos em Observação</option><option value="manual">Pedidos manuais</option><option value="free">Editor livre</option></>}
       </select></label>}
       <nav
         aria-label="Ferramentas PDF da equipe" hidden={compact}
@@ -1337,7 +1347,7 @@ export default function StaffPdfWorkspace({
             aria-pressed={tab === "csv"}
             className="rounded-lg border border-gray-700 px-4 py-2"
           >
-            Planilha e CSV
+            {hasSharedWorksheet ? "Fazer planilha" : "Planilha e CSV"}
           </button>
         )}
         {canGenerate && <button type="button" disabled={busy} onClick={() => setTab("observations")}
@@ -1393,8 +1403,14 @@ export default function StaffPdfWorkspace({
           reload={reload}
         />
       )}
+      {canGenerate && hasSharedWorksheet && tab === "csv" && visible && <>
+        <WorkshopWorksheet api={api} active={visible} disabled={busy || !queueReady}
+          queued={new Set(queue.flatMap(item => item.csvRow?.production ? [worksheetUnitIdentity(item.csvRow.production.barcode, item.csvRow.production.unitKey)] : []))}
+          onAdd={importOrders} onReview={() => { setTab("edit"); setMobileSection("queue"); }} batchName={batchName} />
+        <button type="button" className="rounded-lg border border-gray-700 px-4 py-2 text-sm" aria-expanded={legacyCsv} onClick={() => setLegacyCsv(value => !value)}>{legacyCsv ? "Fechar revisão CSV" : "Revisão CSV"}</button>
+      </>}
       {canGenerate && (
-        <div hidden={tab !== "csv" && tab !== "observations"}>
+        <div hidden={(tab !== "csv" && tab !== "observations") || (tab === "csv" && hasSharedWorksheet && !legacyCsv)}>
           <StaffPdfCsvImport
             ref={csvImport}
             labels={api.labelCategories}
@@ -1415,7 +1431,8 @@ export default function StaffPdfWorkspace({
             data={data}
             fonts={fonts}
             busy={busy || !queueReady}
-            visible={visible && tab === "csv"}
+            hideWorkbook={hasSharedWorksheet}
+            visible={visible && tab === "csv" && (!hasSharedWorksheet || legacyCsv)}
             observationsVisible={visible && tab === "observations"}
             manualOrders={api.manualOrders}
             fallback={{ baseId: loaded?.base.id || "", layoutId }}
@@ -1628,7 +1645,7 @@ export default function StaffPdfWorkspace({
                 className="rounded-lg border border-gray-700 px-3 py-2 text-sm"
                 onClick={() => setTab("csv")}
               >
-                Importar CSV ou XLSX
+                {hasSharedWorksheet ? "Adicionar pedidos da planilha" : "Importar CSV ou XLSX"}
               </button>
               </div>
               <section hidden={compact && mobileSection !== "queue"} className="space-y-3 border-t border-gray-800 pt-5">
@@ -2102,12 +2119,15 @@ export default function StaffPdfWorkspace({
       {visible && confirmBlanks && (
         <ConfirmDialog
           title="Gerar lote com campos em branco?"
-          message={`${pendingBlanks} pedido(s) têm campos em branco no CSV. Confira os avisos da fila ou volte à planilha para corrigir as linhas antes de gerar.`}
+          message={`${pendingBlanks} pedido(s) têm campos em branco na planilha. Confira os avisos da fila antes de gerar.`}
           confirmLabel="Gerar mesmo assim"
           onCancel={() => {
             setConfirmBlanks(false);
-            setTab("csv");
-            setCsvReview((value) => value + 1);
+            if (queue.some(item => item.csvRow?.sharedWorksheet && (item.csvWarning || item.job.allowEmptyText) && item.status !== "ready")) {
+              setTab("edit"); setMobileSection("queue");
+            } else {
+              setLegacyCsv(true); setTab("csv"); setCsvReview((value) => value + 1);
+            }
           }}
           onConfirm={() => {
             setConfirmBlanks(false);

@@ -2,6 +2,7 @@ export const MANUAL_ORDERS = '_workshopManualOrders';
 import { labelBarcode } from './staffLabelTracking.js';
 import type { LabelArchiveHeader, ImportedLabel, LabelCategoryDirectory } from './staffLabelImport.js';
 import { compareStaffPdfNames } from './staffPdf.js';
+import type { WorksheetOrder, WorksheetSelection, WorksheetRoute } from './workshopWorksheet.js';
 import type { StaffPdfMarketplace } from './staffPdfMarketplace.js';
 
 /** The complete tracking code identifies the shipping label; SKU is never an order identifier. */
@@ -17,6 +18,7 @@ export function manualLabelLink(value: unknown): ManualLabelLink {
 export interface ManualLabelEntry { key: string; header: LabelArchiveHeader; label: ImportedLabel; title: string }
 export interface ManualOrderStatus {
   marketplace?: StaffPdfMarketplace;
+  route?: WorksheetRoute;
   inWorksheet: boolean; done: boolean; dueDay: string | null;
   completedAt?: number; batchId?: string; documentId?: string;
 }
@@ -24,13 +26,15 @@ export interface ManualOrderStatus {
 export interface ManualWorksheetOrder { barcode: string; matched: boolean; dueDay: string | null; marketplace?: StaffPdfMarketplace }
 export interface StaffManualOrdersApi {
   lookup(barcodes: string[]): Promise<Record<string, ManualOrderStatus>>;
+  importSharedWorksheet?(sourceId: string, orders: WorksheetOrder[], progress?: (completed: number) => void): Promise<void>;
+  listSharedWorksheet?(): Promise<WorksheetSelection[]>;
   recordWorksheet(sourceId: string, orders: ManualWorksheetOrder[]): Promise<void>;
 }
 export function manualOrderStage(entry: ManualLabelEntry, statuses: Record<string, ManualOrderStatus>): 'todo' | 'done' | 'automatic' | 'unknown' {
   const code = entry.label.tracking?.barcode;
   if (!code) return 'todo';
   const status = statuses[code]; if (!status) return 'unknown';
-  return status.done ? 'done' : status.inWorksheet ? 'automatic' : 'todo';
+  return status.done ? 'done' : status.route ? status.route === 'manual' ? 'todo' : 'automatic' : status.inWorksheet ? 'automatic' : 'todo';
 }
 export const manualLabelKey = (importId: string, revision: string, number: number) => JSON.stringify([importId, revision, number]);
 export function manualLabelEntries(imports: { header: LabelArchiveHeader; pages: ImportedLabel[] }[]): ManualLabelEntry[] {

@@ -82,24 +82,8 @@ function validBaseUpload(
     (meta.metadata?.uploadedBy === base.ownerId ||
       (base.signedUploadSize === size && meta.metadata?.uploadedBy === undefined));
 }
-export function catalogPdfBase(productId: string, t: any): StaffPdfBase {
-  return {
-    id: `catalog_${productId}_${t.id}`,
-    name: t.name,
-    initialLetters: Object.keys(t.alphabet?.letters || {}),
-    initialFolderName: t.alphabet?.folderName,
-    initialSizePercent: t.alphabet?.sizePercent,
-    pageCount: t.pages.length,
-    pages: [],
-    source: "catalog",
-    category: "Produtos",
-    productId,
-    templateId: t.id,
-    revision: pdfLibraryId(
-      JSON.stringify([t.path, t.name, t.pages, t.alphabet || null]),
-    ),
-  };
-}
+export { catalogPdfBase } from './workshopWorksheetLibrary.js';
+import { catalogPdfBase, readWorksheetLibrary } from './workshopWorksheetLibrary.js';
 export async function resolveStaffPdfBase(
   services: ReturnType<StaffDocumentDeps["services"]>,
   id: unknown,
@@ -224,47 +208,9 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
   router.get(
     "/",
     action(async (_req, res) => {
-      const [bases, layouts, products, barcode, marker] = await Promise.all([
-        services()
-          .db.collection("_staffPdfBases")
-          .where("status", "==", "ready")
-          .limit(501)
-          .get(),
-        services()
-          .db.collection("_staffPdfLayouts")
-          .where("enabled", "==", true)
-          .limit(1001)
-          .get(),
-        services().db.collection("anuncios").limit(501).get(),
-        barcodeSettings().get(),
-        markerSettings().get(),
+      const [library, barcode, marker] = await Promise.all([
+        readWorksheetLibrary(services().db), barcodeSettings().get(), markerSettings().get(),
       ]);
-      const internal = bases.docs.slice(0, 500).map((d) => {
-        const b = d.data();
-        return {
-          id: d.id,
-          name: b.displayName ?? b.name,
-          ...(b.displayName && b.displayName !== b.name
-            ? { sourceName: b.name }
-            : {}),
-          initialLetters: Object.keys(b.alphabet?.letters || {}),
-          initialFolderName:
-            b.alphabet?.sourceFolderName ?? b.alphabet?.folderName,
-          initialSizePercent: b.alphabet?.sizePercent,
-          category: b.category || UNCATEGORIZED_PDFS,
-          pageCount: b.pageCount,
-          pages: b.pages,
-          revision: b.revision,
-          source: "internal",
-        };
-      });
-      const catalog = products.docs
-        .slice(0, 500)
-        .flatMap((d) =>
-          (d.data().modelosPdf || [])
-            .filter((t: any) => isTemplatePath(t.path, d.id))
-            .map((t: any) => catalogPdfBase(d.id, t)),
-        );
       const actor = res.locals.user as WorkActor,
         pending =
           actor.admin ||
@@ -278,18 +224,9 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
       res.json({
         barcodeDefault: barcode.data() ?? STAFF_PDF_BARCODE_DEFAULT,
         compoundMarker: marker.data() ?? DEFAULT_STAFF_PDF_COMPOUND_MARKER,
-        bases: [...internal, ...catalog],
+        ...library,
         pendingUploads:
           pending?.docs.map((d) => ({ id: d.id, name: d.data().name })) || [],
-        layouts: layouts.docs.slice(0, 1000).map((d) => ({
-          id: d.id,
-          name: d.data().name,
-          revision: d.data().revision,
-          ...(d.data().previousNames ? { previousNames: d.data().previousNames } : {}),
-          layout: d.data().layout,
-        })),
-        truncated:
-          bases.size > 500 || layouts.size > 1000 || products.size > 500,
       });
     }),
   );

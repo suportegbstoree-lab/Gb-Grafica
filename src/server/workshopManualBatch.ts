@@ -6,7 +6,9 @@ import { staffDocumentPath, validDocumentId, STAFF_DOCUMENT_MAX_BYTES } from '..
 import { OperationsError } from '../lib/operations.js';
 import { staffPdfBatchFilePath } from './staffPdfArchive.js';
 import { checkManualLabel } from './workshopManualLabels.js';
-import { checkManualOrder, prepareManualCompletion } from './workshopManualOrders.js';
+import { PRODUCTION_ORDERS } from '../lib/workshopProduction.js';
+import { productionOrderId } from './workshopProduction.js';
+import { checkManualOrder, prepareManualCompletion, manualOrderRef } from './workshopManualOrders.js';
 import type { StaffDocumentDeps } from './staffDocuments.js';
 import type { WorkActor } from './workRouter.js';
 
@@ -62,10 +64,13 @@ export async function addManualBatchItem(services: ReturnType<StaffDocumentDeps[
     if (currentDocument.data()?.sha256 !== data.sha256 || JSON.stringify(currentLabel) !== JSON.stringify(label)) throw new OperationsError('O pedido mudou. Salve uma nova versão.', 409);
     await checkManualLabel(db, label, tx);
     await checkManualOrder(db, label.barcode, tx);
+    const shared = (await tx.get(manualOrderRef(db, label.barcode))).data()?.worksheet;
+    const production = shared ? (await tx.get(db.collection(PRODUCTION_ORDERS).doc(productionOrderId(label.barcode)))).data() : undefined;
+    const productionUnits = production?.required?.map((unitId: string) => ({ barcode: label.barcode, orderId: productionOrderId(label.barcode), unitId })) ?? [];
     const parent = currentBatch.data()!, position = (parent.itemCount ?? parent.itemIds?.length ?? 0) + 1;
     const item = { ownerId: parent.ownerId, batchId, documentId, manualLabel: label,
       job: { kind: 'manual', outputName: data.outputName, barcode: label.barcode, ...(marketplace ? { marketplace } : {}) },
-      status: 'ready', position, completedAt: new Date(now).toISOString(), expiresAt: parent.expiresAt,
+      status: 'ready', ...(productionUnits.length ? { productionUnits } : {}), position, completedAt: new Date(now).toISOString(), expiresAt: parent.expiresAt,
       pdf: { bytes: bytes.length, crc32: crc, generation: String(stored.generation) } };
     const complete = await prepareManualCompletion(db, tx, label.barcode, item, user);
     tx.create(itemRef, item);

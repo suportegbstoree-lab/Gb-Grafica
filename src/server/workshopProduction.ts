@@ -18,7 +18,7 @@ export function initialOrder(barcode: string, now: number): Omit<ProductionOrder
     productionComplete: false, producedAt: null, packedDay: null, shippedDay: null, cancelled: false,
     labels: [], excludedLabels: [], open: true, lastEventDay: productionDay(now), version: 0 };
 }
-function finishOrder(order: Omit<ProductionOrder, 'id'>, now: number) {
+export function finishOrder(order: Omit<ProductionOrder, 'id'>, now: number) {
   order.productionComplete = order.required.length > 0 && order.required.every(key => Number.isFinite(order.completed[key]));
   if (order.productionComplete && order.producedAt === null)
     order.producedAt = Math.max(...order.required.map(key => order.completed[key]));
@@ -45,8 +45,10 @@ export async function importProductionOrders(db: Firestore, input: unknown, now 
   await db.runTransaction(async tx => {
     const refs = orders.map(order => db.collection(PRODUCTION_ORDERS).doc(productionOrderId(order.barcode)));
     const saved = await Promise.all(refs.map(ref => tx.get(ref)));
+    const shared = await Promise.all(orders.map(order => tx.get(db.collection('_workshopManualOrders').doc(productionOrderId(order.barcode)))));
     let changed = false;
     orders.forEach((input, index) => {
+      if (shared[index].data()?.worksheet) return;
       const old = saved[index].data() as Omit<ProductionOrder, 'id'> | undefined;
       const unitTitles = { ...(old?.unitTitles ?? {}) };
       for (const key of input.units) {

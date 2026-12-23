@@ -52,6 +52,7 @@ export interface StaffPdfCsvOrder {
   marketplace?: StaffPdfMarketplace;
   csvRow: {
     production?: ProductionUnit;
+    sharedWorksheet?: true;
     labelMatch?: LabelOrderMatch;
     sourceId: string;
     index: number;
@@ -171,7 +172,9 @@ export default function StaffPdfCsvImport({
   manualOrders,
   queuedBarcodes = [],
   onLabelMatches,
+  hideWorkbook = false,
 }: {
+  hideWorkbook?: boolean;
   ref?: React.Ref<StaffPdfCsvImportHandle>;
   data: StaffPdfLibrary;
   fonts: PersonalizationFont[];
@@ -784,8 +787,8 @@ export default function StaffPdfCsvImport({
   return (
     <section className="space-y-4">
       <div hidden={!visible} className="space-y-4">
-      <StaffSpreadsheetCsv onConvert={useWorkbook} library={data}
-        draft={workbook.value} save={workbook.save} disabled={block} />
+      {!hideWorkbook && <StaffSpreadsheetCsv onConvert={useWorkbook} library={data}
+        draft={workbook.value} save={workbook.save} disabled={block} />}
       {routingError && <p role="alert" className="text-sm text-amber-200">{routingError} A planilha foi mantida. <button type="button" className="underline" onClick={retryRouting}>Tentar atualizar etiquetas</button></p>}
       {csv.value.workbookReport && <StaffPdfWorkbookReport report={csv.value.workbookReport} disabled={block} onName={name => void csv.save(current => current.workbookReport ? { ...current, workbookReport: { ...current.workbookReport, name } } : current)} />}
       {labels && !source && workbook.value && <section aria-label="Correspondência de etiquetas" className="space-y-2 rounded-lg border border-gray-700 p-3">

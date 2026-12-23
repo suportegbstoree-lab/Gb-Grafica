@@ -93,7 +93,7 @@ test('biblioteca incompleta permite conversão sem descartar linhas e relatório
 
 
 test('XLSX mantém pedidos sem base na planilha e só deixa etiquetas ausentes em Pedidos manuais', async ({ page, request }) => {
-  const scope = randomUUID(); await page.goto('/__e2e/manual-orders?scope=' + scope);
+  const scope = randomUUID(); await page.goto('/__e2e/manual-orders?legacy&scope=' + scope);
   await area(page, 'Planilha e CSV', 'csv');
   const automatic = row('001', 'Kit de teste'); automatic[2] = '0001234567890001';
   const withoutBase = row('002', 'Sem base'); withoutBase[2] = '0001234567890002';
@@ -169,7 +169,7 @@ test('rascunho antigo recupera linhas ocultadas sem mudar a identidade da fonte 
 });
 
 test('CSV reconhece rastreios sem depender da base e revisar o modelo não muda a classificação', async ({ page, request }) => {
-  const scope = randomUUID(); await page.goto('/__e2e/manual-orders?scope=' + scope); await area(page, 'Planilha e CSV', 'csv');
+  const scope = randomUUID(); await page.goto('/__e2e/manual-orders?legacy&scope=' + scope); await area(page, 'Planilha e CSV', 'csv');
   const sent: boolean[] = [];
   await page.route('**/manual-orders/worksheet', async route => { sent.push(...route.request().postDataJSON().orders.map((order: any) => order.matched)); await route.continue(); });
   const rows = [['pedido_plataforma', 'barcode', 'af_clean', 'nome', 'prazo_envio', 'origem'], ['001', '0001234567890001', 'Kit de teste', 'ANA', '2026-12-05', 'Shopee'], ['002', '0001234567890000', 'SEM BASE', 'BIA', '2026-12-06', 'Shopee']];
@@ -191,7 +191,7 @@ test('CSV reconhece rastreios sem depender da base e revisar o modelo não muda 
 });
 
 test('falha ao atualizar etiquetas não bloqueia baixar a planilha e permite repetir a atualização', async ({ page, request }) => {
-  const scope = randomUUID(); await page.goto('/__e2e/manual-orders?scope=' + scope); await area(page, 'Planilha e CSV', 'csv');
+  const scope = randomUUID(); await page.goto('/__e2e/manual-orders?legacy&scope=' + scope); await area(page, 'Planilha e CSV', 'csv');
   let fail = true;
   await page.route('**/manual-orders/worksheet', async route => {
     if (fail) { fail = false; await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Falha simulada ao atualizar etiquetas.' }) }); }
@@ -204,4 +204,49 @@ test('falha ao atualizar etiquetas não bloqueia baixar a planilha e permite rep
   await page.getByRole('button', { name: 'Tentar atualizar etiquetas', exact: true }).click();
   await expect.poll(async () => (await (await request.post('/__e2e/manual/' + scope + '/library/manual-orders/lookup', { data: { barcodes: ['0001234567890001'] } })).json()).orders['0001234567890001'].inWorksheet).toBe(true);
   await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('importação centralizada separa etiquetas por base e produz somente os prazos selecionados', async ({ page, request }) => {
+  const scope = randomUUID(), root = '/__e2e/manual/' + scope;
+  await page.goto('/__e2e/manual-orders?labels&scope=' + scope);
+  await expect(page.getByLabel('Arquivo XLSX', { exact: true })).toBeEnabled();
+  await page.getByLabel('Arquivo XLSX', { exact: true }).setInputFiles({ name: 'Todos.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: workbook([
+    ['001', 'Kit de teste', '0001234567890000', 'ANA', '2026-12-23', '2', 'Shopee'],
+    ['002', 'Kit de teste', '0001234567890001', 'BIA', '2026-12-24', '1', 'Shopee'],
+    ['003', 'SEM BASE', '0001234567890002', 'MARIA', '2026-12-23', '1', 'Shopee'],
+    ['004', 'Kit de teste', 'BR00000000005', 'EVA', '2026-12-23', '1', 'Shopee'],
+  ]) });
+  await page.getByRole('button', { name: 'Importar pedidos da planilha' }).click();
+  await expect(page.getByText('4 pedidos importados.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Ir para Oficina de PDFs' }).click();
+  await area(page, 'Fazer planilha', 'csv');
+  await expect(page.getByText('2 pedidos disponíveis')).toBeVisible();
+  await expect(page.getByText('1 manuais · 1 aguardando etiqueta')).toBeVisible();
+  await page.getByRole('checkbox', { name: /23\/12\/2026/ }).check();
+  await expect(page.getByRole('button', { name: 'Enviar 2 unidades à fila de fabricação' })).toBeEnabled();
+  const report = await download(page, 'Baixar relatório PDF'); expect((await PDFDocument.load(report.bytes)).getPageCount()).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Enviar 2 unidades à fila de fabricação' }).click();
+  await expect(page.getByRole('article')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Processar fila', exact: true }).click();
+  await expect.poll(async () => (await (await request.get(root + '/inspect')).json()).items.filter((item: any) => item.status === 'ready').length, { timeout: 60000 }).toBe(2);
+  await area(page, 'Fazer planilha', 'csv');
+  await expect(page.getByText('1 pedidos disponíveis')).toBeVisible();
+  await area(page, 'Pedidos manuais', 'manual');
+  await expect(page.getByRole('button', { name: /^Pedidos não Feitos/ })).toContainText('2 etiqueta(s)');
+  await page.getByRole('button', { name: /^Adesivos/ }).click();
+  const manual = page.getByRole('region', { name: 'Etiquetas de Adesivos' });
+  await expect(manual.getByText('Postar até 23/12/2026')).toBeVisible();
+  await manual.getByRole('button', { name: /Adesivo Floral/ }).click();
+  await page.getByRole('dialog', { name: 'Prévia da etiqueta' }).getByRole('button', { name: 'Editar pedido' }).click();
+  await expect(page.getByTestId('free-pdf-canvas')).toBeVisible();
+  await page.getByRole('button', { name: 'Adicionar à fila principal' }).click();
+  await expect(page.getByRole('article')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Processar fila', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Pedido Feito', exact: true })).toBeVisible({ timeout: 60000 });
+  const state = await (await request.get(root + '/inspect')).json();
+  const manualItem = state.items.find((item: any) => item.manualLabel?.barcode === '0001234567890002');
+  expect(manualItem.status).toBe('ready'); expect(manualItem.productionUnits).toHaveLength(1);
+  await page.getByRole('button', { name: 'Voltar à fila', exact: true }).click();
+  await area(page, 'Pedidos manuais', 'manual');
+  await expect(page.getByRole('button', { name: /^Pedidos Feitos/ })).toContainText('1 etiqueta(s)');
 });

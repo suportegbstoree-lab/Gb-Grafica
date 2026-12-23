@@ -38,12 +38,14 @@ export default function StaffSpreadsheetCsv({
   draft,
   save,
   disabled,
+  shared = false,
 }: {
   onConvert: (conversion: StaffWorkbookConversion, review: boolean) => Promise<void>;
   library: StaffPdfLibrary;
   draft: StaffWorkbookDraft | null;
   save: (change: (previous: StaffWorkbookDraft | null) => StaffWorkbookDraft | null) => Promise<void>;
   disabled: boolean;
+  shared?: boolean;
 }) {
   const [error, setError] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -116,7 +118,7 @@ export default function StaffSpreadsheetCsv({
         const column = key === "origem" ? originMapping : mapping[key] ?? "";
         const index = staffSheetColumn(column, current.columns, header);
         if (
-          (column.trim() || key === "modelo") && index < 0
+          (column.trim() || key === "modelo" || (shared && key === "barcode")) && index < 0
         )
           throw new Error(`Informe uma coluna válida para ${label}.`);
         return [key, index] as const;
@@ -139,7 +141,7 @@ export default function StaffSpreadsheetCsv({
       const conversion = convertStaffWorkbook({ rows: data, columns, orderColumn: orderIndex, firstRow: start, sourceId,
         name: `${name}-${current.name}`, workbookId: draft.id, sheet: draft.sheet, bases: library.bases, layouts: library.layouts, truncated: library.truncated });
       await onConvert(conversion, review);
-      if (!review) {
+      if (!review && !shared) {
         const rows = conversion.rows;
         const csv = selectedColumnsCsv(rows, conversion.rows[0].map((_, index) => index), ",");
         downloadPersonalization(new Blob([csv], { type: "text/csv;charset=utf-8" }), conversion.name);
@@ -152,7 +154,7 @@ export default function StaffSpreadsheetCsv({
 
   return (
     <section className="space-y-4 rounded-2xl border border-gray-800 p-5">
-      <h3 className="text-lg font-bold">Converter XLSX para CSV</h3>
+      <h3 className="text-lg font-bold">{shared ? "Importar planilha XLSX" : "Converter XLSX para CSV"}</h3>
       <StaffSpreadsheetPicker format="XLSX" disabled={disabled || busy} onFile={(file) => void load(file)} />
       {error && (
         <p role="alert" className="text-red-300">
@@ -162,6 +164,7 @@ export default function StaffSpreadsheetCsv({
       {busy && <p role="status">Preparando planilha…</p>}
       {current && draft && (
         <fieldset className="space-y-4" disabled={disabled || busy}>
+          {shared && <p className="break-words text-sm font-medium">{draft.name}.xlsx · {Math.max(0, current.rows.length - draft.start + 1)} linhas</p>}
           <div className="grid gap-3 sm:grid-cols-2">
             <label>
               Aba
@@ -196,7 +199,8 @@ export default function StaffSpreadsheetCsv({
               />
             </label>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          {(() => {
+            const columns = <><div className="grid gap-3 sm:grid-cols-2">
             {STAFF_SHEET_FIELDS.map(({ key, label }) => (
               <label key={key} className="text-sm">
                 {label}
@@ -217,20 +221,22 @@ export default function StaffSpreadsheetCsv({
               </label>
             ))}
           </div>
-          <AdminHelp title="Como conferir as colunas"><p>Use a letra da coluna ou o nome do cabeçalho. No UpSeller, escolha Plataformas para identificar TikTok e Shopee. Informe a coluna dos nomes para personalização. Todas as linhas serão mantidas.</p></AdminHelp>
+          <AdminHelp title="Como conferir as colunas"><p>Use a letra da coluna ou o nome do cabeçalho. No UpSeller, escolha Plataformas para identificar TikTok e Shopee. Informe a coluna dos nomes para personalização. Todas as linhas serão mantidas.</p></AdminHelp></>;
+            return shared ? <details open={!draft.mapping.modelo || !draft.mapping.barcode} className="rounded-lg border border-gray-800 p-3"><summary className="cursor-pointer text-sm font-medium">Conferir colunas da planilha</summary><div className="mt-3 space-y-3">{columns}</div></details> : columns;
+          })()}
           <div className="flex flex-wrap gap-3">
             <button
               className="admin-primary-action"
               onClick={() => void convert(true)}
             >
-              Converter e revisar pedidos
+              {shared ? "Importar pedidos da planilha" : "Converter e revisar pedidos"}
             </button>
-            <button
+            {!shared && <button
               className="rounded-xl border border-gray-700 px-5 py-3"
               onClick={() => void convert(false)}
             >
               Baixar CSV selecionado
-            </button>
+            </button>}
           </div>
         </fieldset>
       )}

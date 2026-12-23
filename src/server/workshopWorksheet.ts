@@ -1,0 +1,187 @@
+import type { Firestore, Transaction } from 'firebase-admin/firestore';
+import { OperationsError, validDay } from '../lib/operations.js';
+import { labelBarcode } from '../lib/staffLabelTracking.js';
+import { isStaffPdfMarketplace } from '../lib/staffPdfMarketplace.js';
+import { MANUAL_ORDERS } from '../lib/workshopManualOrders.js';
+import { PRODUCTION_ORDERS, validProductionUnit, type ProductionOrder } from '../lib/workshopProduction.js';
+import { worksheetResolver, type WorksheetOrder, type WorksheetRecord, type WorksheetRoute, type WorksheetSelection } from '../lib/workshopWorksheet.js';
+import { finishOrder, initialOrder, productionBinding, productionOrderId, type ProductionBinding } from './workshopProduction.js';
+import { matchLabelBarcodes } from './staffLabelTracking.js';
+import { touchManualDesigns } from './workshopManualSignals.js';
+import { readWorksheetLibrary } from './workshopWorksheetLibrary.js';
+import type { WorkActor } from './workRouter.js';
+
+const refFor = (db: Firestore, barcode: string) => db.collection(MANUAL_ORDERS).doc(productionOrderId(barcode));
+const prodFor = (db: Firestore, barcode: string) => db.collection(PRODUCTION_ORDERS).doc(productionOrderId(barcode));
+export type StoredWorksheet = { barcode: string; worksheet?: WorksheetRecord; worksheetReady?: Record<string, { batchId: string; itemId: string }>; completedAt?: number; worksheetVersion?: number; worksheetPending?: boolean };
+type Resolver = ReturnType<typeof worksheetResolver>;
+const unitId = (barcode: string, unitKey: string) => productionBinding({ barcode, unitKey }, barcode)!.unitId;
+const canonicalItems = (list: WorksheetOrder['items']) => JSON.stringify([...list].sort((a, b) => a.unitKey.localeCompare(b.unitKey)).map(({ unitKey, sku, text }) => [unitKey, sku, text]));
+function sameWorksheet(a: WorksheetRecord | undefined, b: WorksheetRecord) {
+  return a?.reference === b.reference && a.dueDay === b.dueDay && a.marketplace === b.marketplace && a.marketplacePending === b.marketplacePending &&
+    canonicalItems(a.items) === canonicalItems(b.items);
+}
+export function worksheetRouting(record: StoredWorksheet | undefined, production: Partial<ProductionOrder> | undefined, resolve: Resolver, truncated = false): { route: WorksheetRoute; items: WorksheetSelection['items'] } {
+  if (production?.cancelled || production?.shippedDay || production?.productionComplete || Number.isFinite(record?.completedAt)) return { route: 'finished', items: [] };
+  const worksheet = record?.worksheet;
+  if (!worksheet || truncated) return { route: 'review', items: [] };
+  const known = new Set(worksheet.items.map(item => unitId(worksheet.barcode, item.unitKey)));
+  const progressed = Object.keys(record?.worksheetReady ?? {}).length > 0 || Object.keys(production?.completed ?? {}).length > 0;
+  // A historic import may have used a different unit identifier. Do not generate it again by guessing.
+  if (production?.required?.some(key => !known.has(key))) return { route: 'review', items: [] };
+  const pending = worksheet.items.filter(item => {
+    const id = unitId(worksheet.barcode, item.unitKey);
+    return !record?.worksheetReady?.[id] && !Number.isFinite(production?.completed?.[id]);
+  });
+  if (!pending.length) return { route: 'finished', items: [] };
+  const jobs = pending.flatMap(item => { const match = resolve(item.sku); return match ? [{ ...item, ...match }] : []; });
+  if (jobs.length === pending.length && pending.some(item => item.text.length > 500)) return { route: 'review', items: [] };
+  return jobs.length === pending.length ? { route: 'automatic', items: jobs } : { route: progressed ? 'review' : 'manual', items: [] };
+}
+
+function validate(sourceId: unknown, value: unknown): asserts value is WorksheetOrder[] {
+  if (typeof sourceId !== 'string' || !/^[a-f0-9-]{36}$/.test(sourceId) || !Array.isArray(value) || !value.length || value.length > 25)
+    throw new OperationsError('Planilha inválida.');
+  if (value.some((o: WorksheetOrder) => !o || typeof o.barcode !== 'string' || !o.barcode || labelBarcode(o.barcode) !== o.barcode ||
+    typeof o.reference !== 'string' || o.reference.length > 120 || !(o.dueDay === null || validDay(o.dueDay)) ||
+    (o.marketplace !== undefined && !isStaffPdfMarketplace(o.marketplace)) || (o.marketplacePending !== undefined && (o.marketplacePending !== true || o.marketplace !== undefined)) || !Array.isArray(o.items) || !o.items.length || o.items.length > 1000 ||
+    new Set(o.items.map(i => i?.unitKey)).size !== o.items.length || o.items.some(i => !i || !validProductionUnit({ barcode: o.barcode, unitKey: i.unitKey }) ||
+      typeof i.sku !== 'string' || i.sku.length > 1000 || typeof i.text !== 'string' || i.text.length > 2000) ||
+    Buffer.byteLength(JSON.stringify(o)) > 180000) || new Set(value.map(o => o.barcode)).size !== value.length)
+    throw new OperationsError('Há pedidos com dados inválidos ou acima do limite de itens.');
+}
+export async function recordSharedWorksheet(db: Firestore, sourceId: unknown, value: unknown, actor: WorkActor, now: number) {
+  validate(sourceId, value);
+  const labels = await matchLabelBarcodes(db, value.map(o => o.barcode));
+  await db.runTransaction(async tx => {
+    const refs = value.map(o => refFor(db, o.barcode)), prods = value.map(o => prodFor(db, o.barcode));
+    const [records, orders] = await Promise.all([Promise.all(refs.map(ref => tx.get(ref))), Promise.all(prods.map(ref => tx.get(ref)))]);
+    let changed = false;
+    value.forEach((input, index) => {
+      const old = records[index].data() as StoredWorksheet | undefined;
+      const production = orders[index].data() as Omit<ProductionOrder, 'id'> | undefined;
+      // Preserve the original unit identity when reimporting the same tracking code.
+      // Finished/partially generated orders are immutable except for deadline/channel metadata.
+      const started = Number.isFinite(old?.completedAt) || Boolean(production?.productionComplete || production?.shippedDay || production?.packedDay ||
+        Object.keys(old?.worksheetReady ?? {}).length || Object.keys(production?.completed ?? {}).length);
+      const items = started && old?.worksheet ? old.worksheet.items : input.items.map(({ unitKey, sku, text }) => ({ unitKey, sku, text }));
+      if (started && old?.worksheet) {
+        if (canonicalItems(items) !== canonicalItems(input.items)) throw new OperationsError(`O pedido ${input.barcode} já foi iniciado e a planilha alterou seus itens. Confira o lote existente antes de corrigir este pedido.`, 409);
+      }
+      const worksheet: WorksheetRecord = { barcode: input.barcode, reference: input.reference, dueDay: input.dueDay,
+        ...(input.marketplace ? { marketplace: input.marketplace } : {}), ...(input.marketplacePending ? { marketplacePending: true as const } : {}), items, sourceId: old?.worksheet?.sourceId ?? sourceId as string };
+      const previous = production ?? initialOrder(input.barcode, now);
+      const ids = items.map(item => unitId(input.barcode, item.unitKey));
+      const required = started && previous.required.length ? previous.required : ids;
+      const completed = { ...previous.completed };
+      const unitTitles = Object.fromEntries(items.map(item => [unitId(input.barcode, item.unitKey), item.sku.slice(0, 500)]));
+      const { marketplace: oldMarketplace, ...previousFields } = previous;
+      const marketplace = worksheet.marketplace ?? (!worksheet.marketplacePending || started ? oldMarketplace : undefined);
+      const order = { ...previousFields, reference: worksheet.reference, dueDay: worksheet.dueDay, imported: true, required, completed,
+        unitTitles: { ...(started ? previous.unitTitles : {}), ...unitTitles },
+        ...(marketplace ? { marketplace } : {}),
+        ...(labels[input.barcode].length ? { labels: labels[input.barcode], cancelled: false } : {}),
+      };
+      const pending = !Number.isFinite(old?.completedAt) && !previous.productionComplete &&
+        !required.every(key => old?.worksheetReady?.[key] || Number.isFinite(completed[key]));
+      const same = sameWorksheet(old?.worksheet, worksheet);
+      if (same && old?.worksheetPending === pending && production?.imported && production.reference === order.reference && production.dueDay === order.dueDay &&
+        production.marketplace === order.marketplace && production.cancelled === order.cancelled &&
+        JSON.stringify(production.required) === JSON.stringify(order.required) &&
+        JSON.stringify(production.labels) === JSON.stringify(order.labels)) return;
+      const metadata = { barcode: input.barcode, worksheet, worksheetPending: pending, worksheetMatch: true, worksheetSource: worksheet.sourceId,
+        dueDay: worksheet.dueDay, marketplace: worksheet.marketplace ?? null,
+        worksheetVersion: (old?.worksheetVersion ?? 0) + (same ? 0 : 1), worksheetUpdatedAt: now, worksheetUpdatedBy: actor.uid };
+      // Replace the entire worksheet map. Firestore's recursive merge would retain removed optional fields.
+      if (records[index].exists) tx.update(refs[index], metadata); else tx.set(refs[index], metadata);
+      tx.set(prods[index], finishOrder(order, now));
+      changed = true;
+    });
+    if (changed) touchManualDesigns(db, tx);
+  });
+}
+export async function listSharedWorksheet(db: Firestore, cursor: unknown): Promise<{ orders: WorksheetSelection[]; next?: string }> {
+  if (cursor !== undefined && (typeof cursor !== 'string' || !/^[a-f0-9]{64}$/.test(cursor))) throw new OperationsError('Cursor inválido.');
+  let query = db.collection(MANUAL_ORDERS).where('worksheetPending', '==', true).orderBy('__name__').limit(100);
+  if (typeof cursor === "string") query = query.startAfter(db.collection(MANUAL_ORDERS).doc(cursor));
+  const [page, library] = await Promise.all([query.get(), (cursor ? batchLibrary(db) : freshLibrary(db))]);
+  const records = page.docs.map(doc => doc.data() as StoredWorksheet).filter(record => record.worksheet);
+  const resolve = worksheetResolver(library);
+  const production = await Promise.all(records.map(record => prodFor(db, record.barcode).get()));
+  const orders: WorksheetSelection[] = [];
+  for (let start = 0; start < records.length; start += 25) {
+    const group = records.slice(start, start + 25);
+    const matches = await matchLabelBarcodes(db, group.map(record => record.barcode), true);
+    group.forEach((record, index) => {
+      const { items, ...meta } = record.worksheet!;
+      const savedOrder = production[start + index].data();
+      const route = worksheetRouting(record, savedOrder, resolve, library.truncated);
+      orders.push({ ...meta, version: record.worksheetVersion ?? 1, ...(meta.marketplacePending && isStaffPdfMarketplace(savedOrder?.marketplace) ? { marketplace: savedOrder.marketplace } : {}), items: route.items, route: route.route !== 'finished' && !matches[record.barcode].length ? 'unlinked' : route.route });
+    });
+  }
+  return { orders, ...(page.size === 100 ? { next: page.docs.at(-1)!.id } : {}) };
+}
+
+// Short-lived library cache only for batch validation. The list and manual views always read the current library.
+const cache = new WeakMap<Firestore, { at: number; promise: ReturnType<typeof readWorksheetLibrary> }>();
+async function freshLibrary(db: Firestore) {
+  const promise = readWorksheetLibrary(db);
+  cache.set(db, { at: Date.now(), promise });
+  try { return await promise; } catch (error) { cache.delete(db); throw error; }
+}
+async function batchLibrary(db: Firestore) {
+  const old = cache.get(db);
+  if (old && Date.now() - old.at < 30000) return old.promise;
+  return freshLibrary(db);
+}
+/** Prevent concurrent employees, repeated imports and legacy CSV queues from publishing the same unit twice. */
+export async function prepareWorksheetBatch(db: Firestore, tx: Transaction, job: { barcode?: string; baseId?: string; layoutId?: string; marketplace?: string }, binding: ProductionBinding | undefined, ready?: { batchId: string; itemId: string }, expectedVersion?: number) {
+  const barcode = labelBarcode(job.barcode ?? '');
+  if (!barcode) return { version: undefined, write: () => {} };
+  const ref = refFor(db, barcode);
+  const record = (await tx.get(ref)).data() as StoredWorksheet | undefined;
+  if (!record?.worksheet) return { version: undefined, write: () => {} };
+  const order = (await tx.get(prodFor(db, barcode))).data() as Partial<ProductionOrder> | undefined;
+  if (!binding || binding.barcode !== barcode || !record.worksheet.items.some(item => unitId(barcode, item.unitKey) === binding.unitId))
+    throw new OperationsError('Pedido vinculado à planilha. Use Fazer planilha para gerar a unidade correta.', 409);
+  if (expectedVersion === undefined || record.worksheetVersion !== expectedVersion)
+    throw new OperationsError('O pedido foi atualizado. Remova a unidade antiga da fila e selecione-a novamente em Fazer planilha.', 409);
+  if (record.worksheet.marketplacePending && !isStaffPdfMarketplace(job.marketplace))
+    throw new OperationsError('Confirme TikTok ou Shopee para este pedido antes de gerar o lote.', 409);
+  if (record.worksheet.marketplacePending && order?.marketplace && order.marketplace !== job.marketplace)
+    throw new OperationsError('As unidades do pedido devem usar a mesma origem.', 409);
+  if (record.worksheetReady?.[binding.unitId] || Number.isFinite(order?.completed?.[binding.unitId]))
+    throw new OperationsError('Esta unidade já foi gerada em outro lote.', 409);
+  if (order?.shippedDay || order?.cancelled || order?.productionComplete || Number.isFinite(record.completedAt))
+    throw new OperationsError('Este pedido não está mais disponível para produção.', 409);
+  // A saved recipe already snapshots the verified model. Completion only needs the
+  // current order version, live label and atomic duplicate check, not a full library scan.
+  if (!ready) {
+    const library = await batchLibrary(db);
+    const route = worksheetRouting(record, order, worksheetResolver(library), library.truncated);
+    if (route.route !== 'automatic' || !route.items.some(item => unitId(barcode, item.unitKey) === binding.unitId && item.baseId === job.baseId && item.layoutId === job.layoutId))
+      throw new OperationsError('A base ou o molde mudou. Atualize Fazer planilha antes de produzir.', 409);
+  }
+  const matches = await matchLabelBarcodes(db, [barcode], true);
+  // Validate the matched page again within this transaction, including concurrent exclusion.
+  const valid = await Promise.all(matches[barcode].map(async label => {
+    const header = db.collection('_staffLabelImports').doc(label.importId);
+    const [parent, page] = await Promise.all([tx.get(header), tx.get(header.collection('versions').doc(label.revision).collection('pages').doc(String(label.number)))]);
+    return parent.data()?.state === 'ready' && !parent.data()?.closedAt && parent.data()?.revision === label.revision &&
+      page.data()?.state === 'ready' && !page.data()?.excluded && page.data()?.label?.tracking?.barcode === barcode;
+  }));
+  if (!valid.some(Boolean)) throw new OperationsError('Pedido sem etiqueta ativa. Importe a etiqueta primeiro.', 409);
+  return { version: record.worksheetVersion ?? 0, write: () => {
+    if (ready) {
+      if (record.worksheet.marketplacePending && !order?.marketplace && isStaffPdfMarketplace(job.marketplace))
+        tx.set(prodFor(db, barcode), { marketplace: job.marketplace }, { merge: true });
+      const worksheetReady = { ...record.worksheetReady, [binding.unitId]: ready };
+      const worksheetPending = record.worksheet!.items.some(item => {
+        const id = unitId(barcode, item.unitKey);
+        return !worksheetReady[id] && !Number.isFinite(order?.completed?.[id]);
+      });
+      tx.update(ref, { worksheetReady, worksheetPending });
+      touchManualDesigns(db, tx);
+    }
+  }};
+}

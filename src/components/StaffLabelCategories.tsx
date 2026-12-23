@@ -1,3 +1,4 @@
+import WorkshopWorksheetImport from './WorkshopWorksheetImport';
 import { ADMIN_ICON_ACTION, ADMIN_DELETE_ACTION } from './AdminActionButton';
 import { Edit2, Trash2, Eye, Printer } from 'lucide-react';
 import StaffLabelBaseLinks from "./StaffLabelBaseLinks";
@@ -151,7 +152,7 @@ function IdentifyLabel({
 export default function StaffLabelCategories({ api, owner, library=staffPdfApi }: {
   api: LabelCategoryApi;
   owner?: string;
-  library?: Pick<StaffPdfApi,"list">;
+  library?: Pick<StaffPdfApi,"list" | "manualOrders">;
 }) {
   const [headers, setHeaders] = React.useState<LabelArchiveHeader[]>([]);
   const [legacy, setLegacy] = React.useState<LabelImport[]>([]);
@@ -490,6 +491,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
   return (
     <section aria-label="Importação de etiquetas" className="space-y-4">
       <h3 className="text-lg font-bold">Importar etiquetas</h3>
+      {library.manualOrders?.importSharedWorksheet && <WorkshopWorksheetImport api={library} owner={owner} disabled={busy} />}
       <label
         className={
           button +

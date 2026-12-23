@@ -26,7 +26,7 @@ export function writeLabelTracking(tx:Transaction, db:Firestore, ref:LabelArchiv
 }
 
 /** Only full, active codes match. Stored references are checked against the current archive. */
-export async function matchLabelBarcodes(db:Firestore, input:unknown):Promise<LabelMatches> {
+export async function matchLabelBarcodes(db:Firestore, input:unknown, openOnly = false):Promise<LabelMatches> {
   if (!Array.isArray(input) || input.length>30 || input.some(code=>typeof code!=="string" || !labelBarcode(code)))
     throw new OperationsError("Consulta de rastreios inválida.");
   const codes=[...new Set<string>(input.map(labelBarcode))];
@@ -44,7 +44,7 @@ export async function matchLabelBarcodes(db:Firestore, input:unknown):Promise<La
       parent.collection("versions").doc(index.revision).collection("pages").doc(String(index.number)).get(),
     ]);
     const value=page.data();
-    if (header?.state!=="ready" || header.revision!==index.revision || value?.state!=="ready" ||
+    if (header?.state!=="ready" || (openOnly && header.closedAt) || header.revision!==index.revision || value?.state!=="ready" ||
       value.excluded || value.label?.tracking?.barcode!==index.barcode) return;
     return {barcode:index.barcode,ref:{importId:index.importId,revision:index.revision,number:index.number,name:header.name} as LabelReference};
   }));

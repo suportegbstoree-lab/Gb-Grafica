@@ -5,7 +5,7 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { PDFDocument } from 'pdf-lib';
 
 async function open(page: Page, scope = randomUUID()) {
-  await page.goto('/__e2e/manual-orders?scope=' + scope);
+  await page.goto('/__e2e/manual-orders?legacy&scope=' + scope);
   if (page.viewportSize()!.width < 768) await page.getByLabel('Área de PDFs').selectOption('manual');
   else await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
   await expect(page.getByRole('button', { name: /Cadernos com foto.*[12] etiqueta/ })).toBeEnabled();
@@ -210,7 +210,7 @@ test('etiquetas filtram e ordenam pelo prazo de postagem sem usar data de import
 
 test('falha na correspondência avisa e não libera classificação sem verificar a planilha', async ({ page }) => {
   await page.route('**/manual-orders/lookup', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Consulta indisponível' }) }));
-  await page.goto('/__e2e/manual-orders?scope=' + randomUUID()); await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
+  await page.goto('/__e2e/manual-orders?legacy&scope=' + randomUUID()); await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Consulta indisponível');
   await expect(page.getByRole('button', { name: /Cadernos com foto/ })).toBeDisabled();
 });

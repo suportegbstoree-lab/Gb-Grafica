@@ -44,6 +44,7 @@ import { activityActor } from "./staffActivity.js";
 import type { StaffDocumentDeps } from "./staffDocuments.js";
 import type { WorkActor } from "./workRouter.js";
 import { PRODUCTION_EVENTS } from '../lib/workshopProduction.js';
+import { prepareWorksheetBatch } from './workshopWorksheet.js';
 import { productionBinding, productionEventId, newProductionEvent, applyProductionEvent, type ProductionBinding } from './workshopProduction.js';
 
 const hash = (value: string) =>
@@ -527,8 +528,9 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
           throw new OperationsError("Lote expirado.", 410);
         const existing = await findSavedItem((ref) => tx.get(ref));
         if (existing) return { ...existing, created: false };
+        const worksheet = await prepareWorksheetBatch(services().db, tx, job, value.production, undefined, req.body?.production?.worksheetVersion);
         const position = (parent.itemCount ?? parent.itemIds?.length ?? 0) + 1;
-        const data = { ...value, position };
+        const data = { ...value, position, ...(worksheet.version !== undefined ? { worksheetVersion: worksheet.version } : {}) };
         tx.create(itemRef, data);
         tx.set(batchRef, { itemCount: position }, { merge: true });
         return { id, data, created: true };
@@ -620,6 +622,7 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
           const batch = (await tx.get(batchRef)).data();
           if (!batch || Date.parse(batch.expiresAt) <= now())
             throw new OperationsError("Lote expirado.", 410);
+          const worksheet = await prepareWorksheetBatch(services().db, tx, current.job, current.production, { batchId, itemId }, current.worksheetVersion);
           if (current.status !== "ready" && who) {
             const audit = await prepareWorkActivity(
               services().db,
@@ -631,6 +634,7 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
             );
             audit.write(tx);
           }
+          worksheet.write();
           tx.set(batchRef, { fileCount: (batch.fileCount ?? 0) + 1 }, { merge: true });
           tx.set(itemRef, {
             pdf,
@@ -698,7 +702,7 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
       }
       const rows = await db.collection("_staffPdfBatchItems")
         .where("batchId", "==", batchId)
-        .select("ownerId", "status", "pdf", "job.outputName", "position", "completedAt", "production")
+        .select("ownerId", "status", "pdf", "job.outputName", "position", "completedAt", "production", "productionUnits")
         .get();
       const ready = rows.docs.filter((row) => row.data().status === "ready" && row.data().ownerId === data.ownerId);
       const legacy = ready.filter((row) => !row.get("pdf")).map((row) => row.id);
@@ -733,7 +737,7 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
         return;
       }
       // New completions invalidate the archive. Retain the current snapshot for its caller.
-      const bindings = ready.flatMap(row => row.get('production') ? [row.get('production') as ProductionBinding] : []);
+      const bindings = ready.flatMap(row => row.get('production') ? [row.get('production') as ProductionBinding] : (row.get('productionUnits') as ProductionBinding[] | undefined) ?? []);
       const eventRef = db.collection(PRODUCTION_EVENTS).doc(productionEventId(batchId, result.fingerprint));
       await db.runTransaction(async (tx) => {
         const [parent, receipt] = await Promise.all([tx.get(ref), bindings.length ? tx.get(eventRef) : Promise.resolve(undefined)]);

@@ -6,7 +6,7 @@ import { staffPdfMarketplace, type StaffPdfMarketplace } from './staffPdfMarketp
 
 export const PRODUCTION_ORDERS = '_workshopProductionOrders';
 export const PRODUCTION_EVENTS = '_workshopProductionEvents';
-export interface ProductionUnit { barcode: string; unitKey: string }
+export interface ProductionUnit { barcode: string; unitKey: string; worksheetVersion?: number }
 export interface ProductionImportOrder {
   barcode: string; reference: string; marketplace?: StaffPdfMarketplace;
   dueDay: string | null; units: string[];
@@ -45,7 +45,8 @@ export function productionPeriod(day: string) {
 export function validProductionUnit(value: unknown): value is ProductionUnit {
   const row = value as ProductionUnit;
   return Boolean(row && typeof row.barcode === 'string' && row.barcode && labelBarcode(row.barcode) === row.barcode &&
-    typeof row.unitKey === 'string' && row.unitKey.length > 0 && row.unitKey.length <= 2200);
+    typeof row.unitKey === 'string' && row.unitKey.length > 0 && row.unitKey.length <= 2200 &&
+    (row.worksheetVersion === undefined || Number.isSafeInteger(row.worksheetVersion) && row.worksheetVersion >= 1));
 }
 export function readProductionCsv(
   rows: { index: number; row: string[] }[],

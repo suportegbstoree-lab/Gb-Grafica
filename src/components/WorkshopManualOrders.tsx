@@ -111,7 +111,13 @@ export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queue
     setEditing(undefined); return message;
   }
   if (!api.labelCategories) return <p className="text-sm text-gray-400">A importação de etiquetas não está disponível nesta sessão.</p>;
-  const available = entries.filter(entry => (closed || !entry.header.closedAt) && (!file || file === entry.header.id));
+  const seen = new Set<string>();
+  const available = entries.filter(entry => (closed || !entry.header.closedAt) && (!file || file === entry.header.id)).filter(entry => {
+    const code = entry.label.tracking?.barcode;
+    if (!code) return true;
+    if (seen.has(code)) return false;
+    seen.add(code); return true;
+  });
   const todo = available.filter(entry => manualOrderStage(entry, statuses) === 'todo');
   const done = available.filter(entry => manualOrderStage(entry, statuses) === 'done');
   const visible = available.filter(entry => ['todo', 'done'].includes(manualOrderStage(entry, statuses)));
@@ -131,7 +137,7 @@ export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queue
     {progress && <p role="status" className="text-sm text-pink-200">{progress}</p>}
     {routingBusy && <p role="status" className="text-sm text-pink-200">Verificando pedidos da planilha…</p>}
     {routingError && <p role="alert" className="rounded-lg border border-amber-500/40 p-3 text-sm text-amber-200">{routingError} A classificação fica suspensa até a consulta ser concluída. Use Atualizar pedidos manuais para tentar novamente.</p>}
-    {!editing && automaticCount > 0 && <p className="text-xs text-gray-400">{automaticCount} etiqueta(s) já estão na planilha e não precisam de pedido manual.</p>}
+    {!editing && automaticCount > 0 && <p className="text-xs text-gray-400">{automaticCount} etiqueta(s) já estão na planilha ou não estão disponíveis para produção manual.</p>}
 
     {editing ? <>
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-gray-700 p-3"><button className={button} disabled={editorBusy} onClick={() => setEditing(undefined)}>Voltar às categorias</button><p className="min-w-0 flex-1 break-words text-sm">{editing.entry.title}<span className="block break-all text-pink-200">{editing.link.barcode}</span></p></div>

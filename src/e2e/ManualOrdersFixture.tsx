@@ -1,3 +1,4 @@
+import StaffLabelCategories from '../components/StaffLabelCategories';
 import React from 'react';
 import StaffPdfWorkspace from '../components/StaffPdfWorkspace';
 import { useStaffPdfFixture } from './StaffPdfFixture';
@@ -7,14 +8,17 @@ import { productionFixtureClient } from './productionClient';
 import { staffPdfBatchApi, zipChecksum } from '../services/staffPdfBatchService';
 
 export default function ManualOrdersFixture() {
-  const { api: library } = useStaffPdfFixture(false, true), scope = new URLSearchParams(location.search).get('scope') || 'manual';
+  const { api: library } = useStaffPdfFixture(false, true), params = new URLSearchParams(location.search), scope = params.get('scope') || 'manual', legacy = params.has('legacy');
+  const [labels, setLabels] = React.useState(params.has('labels'));
   const api = React.useMemo<StaffPdfApi>(() => {
     const root = '/__e2e/manual/' + scope;
     async function call(path: string, body?: object) {
       const response = await fetch(root + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       const result = await response.json(); if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status }); return result;
     }
-    return { ...library, manualOrders: manualOrdersClient((path, body) => call('/library' + path, body as object)), production: { ...productionFixtureClient(scope), importOrders: async orders => { for (let start = 0; start < orders.length; start += 25) await call('/production/import', { orders: orders.slice(start, start + 25) }); }, deadlines: async codes => { let days = {}; for (let start = 0; start < codes.length; start += 100) days = { ...days, ...(await call('/production/deadlines', { barcodes: codes.slice(start, start + 100) })).deadlines }; return days; } }, labelCategories: labelCategoryClient((path, body) => call('/library' + path, body as object)),
+    const manualOrders = manualOrdersClient((path, body) => call('/library' + path, body as object));
+    if (legacy) { delete manualOrders.importSharedWorksheet; delete manualOrders.listSharedWorksheet; }
+    return { ...library, manualOrders, production: { ...productionFixtureClient(scope), importOrders: async orders => { for (let start = 0; start < orders.length; start += 25) await call('/production/import', { orders: orders.slice(start, start + 25) }); }, deadlines: async codes => { let days = {}; for (let start = 0; start < codes.length; start += 100) days = { ...days, ...(await call('/production/deadlines', { barcodes: codes.slice(start, start + 100) })).deadlines }; return days; } }, labelCategories: labelCategoryClient((path, body) => call('/library' + path, body as object)),
       generateFree: async (freePdf, pdf, requestId) => {
         const created = await call('/documents', { freePdf, requestId });
         if (created.document.status === 'ready') return created.document;
@@ -39,6 +43,6 @@ export default function ManualOrdersFixture() {
         archive: (id, progress, format = 'zip') => call(`/library/batches/${id}/archive`, { ...progress, format }),
       },
     };
-  }, [library, scope]);
-  return <main className="admin-controls min-h-screen bg-[#0b0b0d] p-3 text-white sm:p-6"><StaffPdfWorkspace fonts={[]} canManage canGenerate api={api} storageOwner={'manual-fixture:' + scope} onGenerated={async () => {}} /></main>;
+  }, [library, scope, legacy]);
+  return <main className="admin-controls min-h-screen bg-[#0b0b0d] p-3 text-white sm:p-6">{!legacy && <button onClick={() => setLabels(value => !value)} className="mb-4 rounded-lg border border-gray-700 p-2">{labels ? 'Ir para Oficina de PDFs' : 'Ir para Importar etiquetas'}</button>}{labels ? <StaffLabelCategories api={api.labelCategories!} library={api} owner={'manual-fixture:' + scope}/> : <StaffPdfWorkspace fonts={[]} canManage canGenerate api={api} storageOwner={'manual-fixture:' + scope} onGenerated={async () => {}} />}</main>;
 }
