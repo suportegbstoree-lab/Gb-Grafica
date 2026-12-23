@@ -16,7 +16,8 @@ export function productionFixtureClient(store: string, role = 'admin'): Workshop
     syncLabels: (input = {}) => post('/sync-labels', input),
     mark: (id, version, stage, day) => post('/mark', { id, version, stage, day }),
     consolidated: (batchId, units) => post('/consolidate', { batchId, units }),
-    watchManualDesigns(day, next, error) {
+    manualDetails: (day, metric, page, search) => post('/manual-design-details', { day, metric, page, search }),
+  watchManualDesigns(day, next, error) {
       const source = new EventSource(base + '/live?role=' + role); let live = true, timer: ReturnType<typeof setTimeout>;
       const update = () => { clearTimeout(timer); timer = setTimeout(() => void post('/manual-designs', { day }).then(result => { if (live) next(result.metrics); }).catch(error), 50); };
       source.onmessage = update; source.onerror = () => error(new Error('Conexão dos indicadores manuais interrompida.'));

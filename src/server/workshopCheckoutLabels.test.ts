@@ -41,20 +41,20 @@ test('etiqueta sem planilha confere cada unidade, embala no painel após o recib
   assert.equal(source(f, labelOnlyBarcode).packedDay, date);
   assert.equal([...f.docs.keys()].filter(path => path === PRODUCTION_ORDERS + '/' + session.orderId).length, 1);
 });
-test('quantidade ausente exige revisão explícita, nem bypass libera, e a revisão é reaproveitada na próxima conferência', async () => {
+test('quantidade ausente bloqueia impressão e edição manual; quantidade relida do PDF libera nova conferência', async () => {
   const f = await checkoutFixture(), session = await scan(f, legacyLabelBarcode);
   assert.equal(session.quantityReview?.length, 1); assert.equal(session.units.length, 0);
   await f.service.password(actor, { password: 'segredo-123', expectedVersion: 0 });
   const grant = await f.service.bypass(actor, { stationId: f.paired.stationId, password: 'segredo-123' });
   await assert.rejects(() => f.service.print(actor, { id: session.id, requestId: randomUUID(), label: session.labels[0], grantId: grant.id }), /quantidades/);
-  await assert.rejects(() => f.service.quantities(actor, { id: session.id, items: [{ id: 'outro', quantity: 1 }] }), /produtos/);
-  for (const quantity of [0, -1, 1001, 1.5]) await assert.rejects(() => f.service.quantities(actor, { id: session.id, items: [{ id: session.quantityReview![0].id, quantity }] }));
-  await f.service.quantities(actor, { id: session.id, items: [{ id: session.quantityReview![0].id, quantity: 3 }] });
-  assert.equal(f.current(session.id).units.length, 3); assert.equal(source(f, legacyLabelBarcode).labelCheckout.reviewed, true);
+  await assert.rejects(() => f.service.quantities(actor, { id: session.id, items: [{ id: session.quantityReview![0].id, quantity: 3 }] }), /lidas do PDF/);
   await f.service.cancel(actor, { id: session.id });
+  const page = f.docs.get(`_staffLabelImports/${f.label.importId}/versions/${f.label.revision}/pages/3`)!;
+  (page.label as any).products[0].quantity = 3;
   const next = await scan(f, legacyLabelBarcode);
   assert.equal(next.units.length, 3); assert.equal(next.quantityReview, undefined);
 });
+
 test('duplicar a mesma etiqueta não duplica unidades; divergência e códigos parciais não passam', async () => {
   const f = await checkoutFixture();
   const page = `_staffLabelImports/${f.label.importId}/versions/${f.label.revision}/pages/2`;
@@ -104,4 +104,57 @@ test('prévia na própria tela usa o PDF individual ativo, exige sessão/etiquet
   await assert.rejects(() => f.service.preview(actor, { id: session.id, label: { ...session.labels[0], number: 1 } }), /não pertence/);
   f.docs.get(`_staffLabelImports/${f.label.importId}/versions/${f.label.revision}/pages/2`)!.excluded = true;
   await assert.rejects(() => f.service.preview(actor, { id: session.id, label: session.labels[0] }), /excluída/);
+});
+
+test('contagem absoluta verifica somente o grupo correspondente, aceita redução e exige versão atual', async () => {
+  const f = await checkoutFixture();
+  const page = f.docs.get(`_staffLabelImports/${f.label.importId}/versions/${f.label.revision}/pages/2`)!;
+  (page.label as { products: unknown[] }).products.push({ sku: 'FOTO', description: 'Caderno personalizado com foto', variation: 'Verde', quantity: 1 });
+  const session = await scan(f, labelOnlyBarcode);
+  const azul = session.units.find(unit => unit.title.includes('Azul'))!, verde = session.units.find(unit => unit.title.includes('Verde'))!;
+  const change = (unitId: string, quantity: number, version = f.current(session.id).version) => f.service.verifyQuantity(actor, { id: session.id, unitId, quantity, version });
+  const one = await change(azul.id, 1);
+  assert.equal(one.confirmed.length, 1);
+  await assert.rejects(() => change(azul.id, 3), /entre zero e o total/);
+  await assert.rejects(() => change(verde.id, -1), /inválida/);
+  await assert.rejects(() => change(verde.id, 1, session.version), /mudou/);
+  assert.equal((await change(azul.id, 1, session.version)).version, one.version);
+  const two = await change(verde.id, 1);
+  assert.equal(two.confirmed.length, 2);
+  const reduced = await change(azul.id, 0);
+  assert.deepEqual(reduced.confirmed, [verde.id]);
+  const args = { id: session.id, requestId: randomUUID(), label: session.labels[0] };
+  await assert.rejects(() => f.service.print(actor, args), /cada unidade/);
+  await change(azul.id, 2);
+  await f.service.print(actor, args);
+  await assert.rejects(() => change(azul.id, 0), /não pode mais ser alterada/);
+});
+test('o total lido do PDF não pode ser substituído pela conferência', async () => {
+  const f = await checkoutFixture(), session = await scan(f, labelOnlyBarcode);
+  await f.service.confirm(actor, { id: session.id, unitId: session.units[0].id });
+  const items = session.labelItems!.map(item => ({ id: item.id, quantity: 3 }));
+  await assert.rejects(() => f.service.quantities(actor, { id: session.id, items, correctionVersion: f.current(session.id).version }), /lidas do PDF/);
+  assert.equal(f.current(session.id).units.length, 2);
+  // A quantity manually saved under the old workflow must not override the PDF.
+  await f.service.cancel(actor, { id: session.id });
+  const previous = source(f, labelOnlyBarcode).labelCheckout;
+  previous.items[0].quantity = 1;
+  previous.units = previous.units.slice(0, 1);
+  const next = await scan(f, labelOnlyBarcode);
+  assert.equal(next.units.length, 2);
+});
+
+test('uma única unidade permite impressão sem confirmação e sem senha, mas aguarda recibo', async () => {
+  const f = await checkoutFixture();
+  const page = f.docs.get(`_staffLabelImports/${f.label.importId}/versions/${f.label.revision}/pages/2`)!;
+  (page.label as any).products[0].quantity = 1;
+  const operator = { uid: 'operador', admin: false, permissions: ['checkout.operate'] } as any;
+  const session = await f.service.scan(operator, { code: labelOnlyBarcode, stationId: f.paired.stationId, printer: 'Térmica USB', requestId: randomUUID() });
+  assert.equal(session.units.length, 1); assert.deepEqual(session.confirmed, []);
+  const args = { id: session.id, requestId: randomUUID(), label: session.labels[0] };
+  const job = await f.service.print(operator, args);
+  assert.equal((await f.service.print(operator, args)).jobId, job.jobId);
+  assert.equal(source(f, labelOnlyBarcode).packedDay, null);
+  await printed(f, job.jobId);
+  assert.ok(source(f, labelOnlyBarcode).packedDay);
 });

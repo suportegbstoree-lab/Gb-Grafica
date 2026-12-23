@@ -5,6 +5,7 @@ import { staffPdfRequest } from './staffPdfRequest';
 import { PRODUCTION_ORDERS, PRODUCTION_EVENTS, productionPeriod, type ProductionOrder, type WorkshopProductionApi } from '../lib/workshopProduction';
 
 export const workshopProductionApi: WorkshopProductionApi = {
+  manualDetails: (day, metric, page, search) => staffPdfRequest('/production/manual-design-details', { day, metric, page, search }),
   watchManualDesigns(day, next, error) {
     let live = true, running = false, dirty = false, timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {

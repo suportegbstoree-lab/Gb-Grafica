@@ -63,13 +63,13 @@ test("quantidades ausentes ou ilegíveis não apagam os produtos nem viram erro 
 });
 
 test("o leitor aceita quantidade inteira com decimal ou unidade e mantém itens com total divergente", () => {
-  for (const quantity of ["2", "2.0", "2,00", "2 un", "2 unidades", "2x"]) {
+  for (const quantity of ["2", "(2)", "( 2 )", "（2）", "2.0", "2,00", "2 un", "2 unidades", "2x"]) {
     const result=parseLabelPage(table([["001","Planner",quantity]]));
     assert.equal(result.products[0].quantity,2);
     assert.equal(result.issue,undefined);
     assert.equal(result.warning,undefined);
   }
-  const mismatch=parseLabelPage(table([["001","Planner","1"],["002","Adesivo","2"]],"2"));
+  const mismatch=parseLabelPage(table([["001","Planner","1"],["002","Adesivo","2"]],"(2)"));
   assert.equal(mismatch.products.length,2);
   assert.equal(mismatch.issue,undefined);
   assert.match(mismatch.warning!,/total/);

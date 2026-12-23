@@ -14,6 +14,8 @@ export function labelCheckoutManifest(label: any): LabelCheckout {
   const reviewAll = Boolean(label?.issue || label?.warning);
   const items: CheckoutQuantityItem[] = products.length ? products.map((product, index) => ({
     id: hash(JSON.stringify([product.sku, product.description, product.variation, index])),
+    groupKey: hash(JSON.stringify([product.sku, product.description, product.variation])),
+    ...(product.sku ? { sku: product.sku.slice(0, 160) } : {}),
     title: [product.description || product.sku || 'Produto da etiqueta', product.variation, product.description && product.sku ? 'SKU ' + product.sku : ''].filter(Boolean).join(' · ').slice(0, 500),
     quantity: reviewAll ? null : product.quantity,
   })) : [{ id: hash('unidentified'), title: 'Produtos não identificados na etiqueta — confira o PDF original', quantity: null }];
@@ -24,5 +26,5 @@ export function labelCheckoutUnits(items: CheckoutQuantityItem[]) {
   if (items.some(item => !Number.isSafeInteger(item.quantity) || item.quantity! < 1 || item.quantity! > 1000) ||
       items.reduce((sum, item) => sum + item.quantity!, 0) > 1000)
     throw new OperationsError('Confira as quantidades: use de 1 a 1.000 unidades, com no máximo 1.000 no pedido.');
-  return items.flatMap(item => Array.from({ length: item.quantity! }, (_, index) => ({ id: hash(JSON.stringify([item.id, index])), title: item.title })));
+  return items.flatMap(item => Array.from({ length: item.quantity! }, (_, index) => ({ id: hash(JSON.stringify([item.id, index])), title: item.title, ...(item.groupKey ? { groupKey: item.groupKey } : {}) })));
 }

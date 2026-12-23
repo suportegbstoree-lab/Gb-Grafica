@@ -199,7 +199,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
   const assignments = directory.assignments;
   const missing = current ? missingLabelCategories(current.pages, assignments) : 0;
   const unread = activePages.filter(incompleteLabelReading);
-  const warnings = activePages.filter(page => page.warning && !incompleteLabelReading(page));
+  const warnings = activePages.filter(page => !incompleteLabelReading(page) && (page.warning || page.products.some(product => product.quantity === undefined)));
   const pending = React.useMemo(() => pendingProducts(activePages, assignments), [current, assignments]);
   const names = new Map(directory.categories.map((c) => [c.id, c.name]));
   const busy = Boolean(working) || !loaded;
@@ -724,12 +724,13 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
             <details className="rounded-lg border border-gray-700 p-3 text-sm">
               <summary className="cursor-pointer">Conferir quantidades ({warnings.length} etiqueta(s))</summary>
               <p className="my-2 text-gray-300">
-                Os produtos foram identificados. Este aviso não impede a categorização nem a conclusão da importação.
+                Releia os PDFs para recuperar as quantidades. A categorização continua disponível, mas a impressão no checkout exige quantidades válidas.
               </p>
+              {header?.state === "ready" && onlineReady && <button className={button} disabled={busy} onClick={() => void reprocess(warnings)}>Reler quantidades dos PDFs</button>}
               <ul className="space-y-2">
                 {warnings.map(page => (
                   <li key={page.number}>
-                    Página {page.number} · {page.warning}{" "}
+                    Página {page.number} · {page.warning || "Quantidade não identificada"}{" "}
                     <button className={button} disabled={busy} onClick={() => showPages([page.number!])}>
                       Conferir página no PDF
                     </button>
@@ -777,6 +778,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                           ><Trash2 size={16} aria-hidden="true" /></button>
                         </div>
                       )}
+                      {header?.state === "ready" && !incompleteLabelReading(p) && <button className={button} disabled={busy} onClick={() => void reprocess([p])}>Reler quantidade do PDF</button>}
                       {incompleteLabelReading(p) && <p className="text-amber-200">Identificação pendente</p>}
                       {p.products.map((product, j) => (
                             <div key={j} className="break-words">

@@ -1,4 +1,4 @@
-import type { ManualDesignMetrics } from './workshopManualMetrics.js';
+import type { ManualDesignMetrics, ManualDesignMetric, ManualDesignDetailPage } from './workshopManualMetrics.js';
 import type { LabelCheckout } from './workshopCheckout.js';
 import { labelBarcode, type LabelReference } from './staffLabelTracking.js';
 import { staffPdfDeadline } from './staffPdfCsv.js';
@@ -25,6 +25,7 @@ export type ProductionStage = 'packed' | 'shipped';
 export interface ProductionSnapshot { orders: ProductionOrder[]; pending: boolean; fromCache: boolean }
 export interface WorkshopProductionApi {
   watchManualDesigns?(day: string, next: (metrics: ManualDesignMetrics) => void, error: (error: Error) => void): () => void;
+  manualDetails?(day: string, metric: ManualDesignMetric, page: number, search: string): Promise<ManualDesignDetailPage>;
   deadlines?(barcodes: string[]): Promise<Record<string, string | null>>;
   importOrders(orders: ProductionImportOrder[]): Promise<void>;
   reconcile(): Promise<void>;
@@ -94,20 +95,27 @@ export function readProductionCsv(
   }
   return { orders: [...orders.values()], units, missingBarcode, missingDeadline };
 }
-export function productionMetrics(orders: ProductionOrder[], day: string) {
+/** The drill-down uses exactly the same order sets as the counters. */
+export function productionMetricOrders(orders: ProductionOrder[], day: string) {
   const { week, month, yesterday } = productionPeriod(day);
   const tracked = orders.filter(order => (order.imported || order.labelCheckout) && !order.cancelled);
   const active = tracked.filter(order => order.imported);
   const due = active.filter(order => order.dueDay === day);
-  const produced = active.filter(order => order.producedAt !== null && productionDay(order.producedAt) === day).length;
+  const produced = active.filter(order => order.producedAt !== null && productionDay(order.producedAt) === day);
   return {
-    today: due.length, designed: produced, printed: produced,
-    pendingDesign: due.filter(order => !order.productionComplete).length,
-    packed: tracked.filter(order => order.packedDay === day).length,
-    overdue: active.filter(order => order.dueDay && order.dueDay < day && !order.shippedDay).length,
-    shippedYesterday: tracked.filter(order => order.shippedDay === yesterday).length,
-    week: tracked.filter(order => order.shippedDay && order.shippedDay >= week && order.shippedDay <= day).length,
-    month: tracked.filter(order => order.shippedDay && order.shippedDay >= month && order.shippedDay <= day).length,
-    missingDates: active.filter(order => !order.dueDay && !order.shippedDay).length,
+    today: due, designed: produced, printed: produced,
+    pendingDesign: due.filter(order => !order.productionComplete),
+    packed: tracked.filter(order => order.packedDay === day),
+    overdue: active.filter(order => order.dueDay && order.dueDay < day && !order.shippedDay),
+    shippedYesterday: tracked.filter(order => order.shippedDay === yesterday),
+    week: tracked.filter(order => order.shippedDay && order.shippedDay >= week && order.shippedDay <= day),
+    month: tracked.filter(order => order.shippedDay && order.shippedDay >= month && order.shippedDay <= day),
+    missingDates: active.filter(order => !order.dueDay && !order.shippedDay),
   };
+}
+
+export type ProductionMetric = keyof ReturnType<typeof productionMetricOrders>;
+export function productionMetrics(orders: ProductionOrder[], day: string) {
+  const groups = productionMetricOrders(orders, day);
+  return Object.fromEntries(Object.entries(groups).map(([key, rows]) => [key, rows.length])) as Record<ProductionMetric, number>;
 }

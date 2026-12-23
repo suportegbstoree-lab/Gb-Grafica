@@ -14,12 +14,12 @@ export function checkoutFixtureClient(store: string, role: string): CheckoutApi 
   return {
     downloadAgent: async () => {},
     preview: (id, label) => post('preview', { id, label }),
-    quantities: (id, items) => post('quantities', { id, items }),
     packed: (count, next, error) => live(value => next(value.orders.filter(order => order.packedDay).sort((a, b) => b.packedDay.localeCompare(a.packedDay) || b.id.localeCompare(a.id)).slice(0, count)), error),
     stations: (next, error) => live(value => next(value.stations), error),
     watch: (id, next, error) => live(value => { const session = value.sessions.find((session: CheckoutSession) => session.id === id); if (session) next(session); }, error),
     pending: (next, error) => live(value => next(value.sessions.filter(session => session.status === 'uncertain')), error),
     scan: (code, stationId, printer, requestId) => post('scan', { code, stationId, printer, requestId }),
+    verifyQuantity: (id, unitId, quantity, version) => post('verifyQuantity', { id, unitId, quantity, version }),
     confirm: (id, unitId) => post('confirm', { id, unitId }), print: (id, requestId, label, grantId, reprint) => post('print', { id, requestId, label, grantId, reprint }),
     bypass: (stationId, password) => post('bypass', { stationId, password }), refresh: id => post('refresh', { id }), cancel: id => post('cancel', { id }), resolve: (id, printed, reason) => post('resolve', { id, printed, reason }),
     settings: () => post('settings'), password: (password, expectedVersion) => post('password', { password, expectedVersion }), pair: name => post('pair', { name }), revoke: id => post('revoke', { id }),

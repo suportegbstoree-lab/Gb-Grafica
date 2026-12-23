@@ -1,12 +1,13 @@
 import { createPortal, flushSync } from 'react-dom';
-import type { ManualDesignMetrics } from '../lib/workshopManualMetrics';
+import type { ManualDesignMetrics, ManualDesignMetric } from '../lib/workshopManualMetrics';
 import React from 'react';
-import { Maximize2, Minimize2 } from 'lucide-react';
-import { productionDay, productionMetrics, productionPeriod, type ProductionOrder, type ProductionSnapshot, type ProductionStage, type WorkshopProductionApi } from '../lib/workshopProduction';
+import { Maximize2, Minimize2, List } from 'lucide-react';
+import { productionDay, productionMetricOrders, productionPeriod, type ProductionMetric, type ProductionOrder, type ProductionSnapshot, type ProductionStage, type WorkshopProductionApi } from '../lib/workshopProduction';
 import type { LabelCategoryApi } from '../lib/staffLabelImport';
 import { retryStaffPdfRateLimit } from '../services/staffPdfBatchService';
 import { findStaffLabelMatches } from '../services/staffLabelMatches';
 import ConfirmDialog from './ConfirmDialog';
+import ProductionMetricDetails from './ProductionMetricDetails';
 
 const button = 'ui-button border border-gray-700 hover:border-pink-400 disabled:opacity-40';
 const dateLabel = (day: string | null) => day ? day.split('-').reverse().join('/') : 'Sem prazo';
@@ -20,6 +21,7 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
   React.useEffect(() => () => linkController.current?.abort(), []);
   const [revision, setRevision] = React.useState(0), [busy, setBusy] = React.useState(false);
   const [presentation, setPresentation] = React.useState(false), [filter, setFilter] = React.useState('open');
+  const [detail, setDetail] = React.useState<{ label: string; description: string } & ({ kind: 'orders'; metric: ProductionMetric } | { kind: 'manual'; metric: ManualDesignMetric })>();
   const [search, setSearch] = React.useState(''), [page, setPage] = React.useState(0);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [recordDay, setRecordDay] = React.useState(day);
@@ -55,14 +57,17 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
     return () => document.removeEventListener('fullscreenchange', changed);
   }, []);
   const orders = snapshot?.orders.filter(order => order.imported || order.labelCheckout) ?? [];
-  const metrics = productionMetrics(orders, day);
-  const cards: [string, number, string][] = [
-    ['Pedidos para hoje', metrics.today, 'Prazo de envio para hoje'],
-    ['Designs feitos', metrics.designed, 'Concluídos hoje, inclusive atrasados'],
-    ['Designs a fazer', metrics.pendingDesign, 'Com prazo para hoje'],
-    ['Pedidos impressos', metrics.printed, 'Consolidados concluídos hoje'],
-    ['Pedidos embalados', metrics.packed, 'Embalagem registrada hoje'],
+  const groups = productionMetricOrders(orders, day);
+  const metrics = Object.fromEntries(Object.entries(groups).map(([key, rows]) => [key, rows.length])) as Record<ProductionMetric, number>;
+  const cards: [ProductionMetric, string, string][] = [
+    ['today', 'Pedidos para hoje', 'Prazo de envio para hoje'],
+    ['designed', 'Designs feitos', 'Concluídos hoje, inclusive atrasados'],
+    ['pendingDesign', 'Designs a fazer', 'Com prazo para hoje'],
+    ['printed', 'Pedidos impressos', 'Consolidados concluídos hoje'],
+    ['packed', 'Pedidos embalados', 'Embalagem registrada hoje'],
   ];
+  const detailsButton = (label: string, description: string, metric: ProductionMetric | ManualDesignMetric, manual = false) => !presentation && <button type="button" className="admin-icon-action shrink-0" title="Ver pedidos" aria-label={'Ver pedidos: ' + label}
+    disabled={manual ? !manualMetrics || !api?.manualDetails : !snapshot} onClick={() => setDetail(manual ? { kind: 'manual', metric: metric as ManualDesignMetric, label, description } : { kind: 'orders', metric: metric as ProductionMetric, label, description })}><List size={18} /></button>;
   const term = search.trim().toLocaleLowerCase('pt-BR');
   const visible = orders.filter(order =>
     (filter === 'all' || (filter === 'cancelled' ? order.cancelled : !order.cancelled &&
@@ -123,7 +128,7 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
   async function togglePresentation() {
     if (presentation) { if (document.fullscreenElement) await document.exitFullscreen(); setPresentation(false); }
     else {
-      flushSync(() => setPresentation(true));
+      flushSync(() => { setDetail(undefined); setPresentation(true); });
       await root.current?.requestFullscreen?.().catch(() => undefined);
     }
   }
@@ -146,9 +151,9 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
     {snapshot?.pending && <p role="status" className="rounded-lg border border-amber-400/40 p-3 text-sm text-amber-200">Há registros de produção com atualização pendente. Recuperando as alterações automaticamente.</p>}
     {metrics.missingDates > 0 && <p className="rounded-lg border border-amber-400/40 p-3 text-sm text-amber-200">{metrics.missingDates} pedido(s) sem prazo válido. Corrija o prazo na planilha e importe novamente. Eles não são classificados como pedidos de hoje ou atrasados.</p>}
     <div className="production-daily grid grid-cols-2 gap-3 xl:grid-cols-5">
-      {cards.map(([label, value, description]) => <article key={label} aria-label={label} className={`flex min-h-40 flex-col rounded-xl border border-gray-800 bg-[#151518] p-4 sm:min-h-52 sm:p-5 ${label === 'Pedidos embalados' ? 'col-span-2 sm:col-span-1' : ''}`}>
-        <h3 className="min-h-12 text-sm font-semibold text-gray-200 sm:text-base">{label}</h3>
-        <strong data-testid="metric-value" className="my-4 text-4xl font-bold tabular-nums tracking-tight text-pink-300 sm:text-5xl lg:text-6xl">{snapshot ? value.toLocaleString('pt-BR') : '—'}</strong>
+      {cards.map(([metric, label, description]) => <article key={label} aria-label={label} className={`flex min-h-40 flex-col rounded-xl border border-gray-800 bg-[#151518] p-4 sm:min-h-52 sm:p-5 ${label === 'Pedidos embalados' ? 'col-span-2 sm:col-span-1' : ''}`}>
+        <div className="flex items-start justify-between gap-1"><h3 className="min-h-12 text-sm font-semibold text-gray-200 sm:text-base">{label}</h3>{detailsButton(label, description, metric)}</div>
+        <strong data-testid="metric-value" className="my-4 text-4xl font-bold tabular-nums tracking-tight text-pink-300 sm:text-5xl lg:text-6xl">{snapshot ? metrics[metric].toLocaleString('pt-BR') : '—'}</strong>
         <p className="mt-auto border-t border-pink-400/30 pt-3 text-xs leading-relaxed text-gray-400">{description}</p>
       </article>)}
     </div>
@@ -157,17 +162,17 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
       {manualError && <p role="alert" className="text-sm text-amber-200">{manualError} <button className={button} onClick={() => setRevision(value => value + 1)}>Reconectar indicadores</button></p>}
       {!api?.watchManualDesigns && <p className="text-xs text-gray-400">Os indicadores manuais não estão disponíveis nesta sessão.</p>}
       <div className="production-manual-cards grid gap-3 sm:grid-cols-3">
-        {([['Designs manuais a fazer', manualMetrics?.pending, 'Etiquetas sem pedido correspondente na planilha'], ['Designs manuais feitos hoje', manualMetrics?.doneToday, 'Concluídos no lote hoje, inclusive atrasados'], ['Designs manuais atrasados', manualMetrics?.overdue, 'A fazer com prazo de postagem vencido']] as const).map(([label, value, description]) => <article aria-label={label} key={label} className="flex flex-col rounded-xl border border-gray-800 bg-[#151518] p-5">
-          <h4 className="text-sm font-semibold text-gray-200">{label}</h4><strong data-testid="metric-value" className={`my-3 text-4xl font-bold tabular-nums ${label.endsWith('atrasados') ? 'text-red-300' : 'text-purple-300'}`}>{value === undefined ? '—' : value.toLocaleString('pt-BR')}</strong><p className="mt-auto text-xs leading-relaxed text-gray-400">{description}</p>
+        {([['pending', 'Designs manuais a fazer', 'Etiquetas sem pedido correspondente na planilha'], ['doneToday', 'Designs manuais feitos hoje', 'Concluídos no lote hoje, inclusive atrasados'], ['overdue', 'Designs manuais atrasados', 'A fazer com prazo de postagem vencido']] as const).map(([metric, label, description]) => <article aria-label={label} key={label} className="flex flex-col rounded-xl border border-gray-800 bg-[#151518] p-5">
+          <div className="flex items-center justify-between gap-2"><h4 className="text-sm font-semibold text-gray-200">{label}</h4>{detailsButton(label, description, metric, true)}</div><strong data-testid="metric-value" className={`my-3 text-4xl font-bold tabular-nums ${label.endsWith('atrasados') ? 'text-red-300' : 'text-purple-300'}`}>{manualMetrics ? manualMetrics[metric].toLocaleString('pt-BR') : '—'}</strong><p className="mt-auto text-xs leading-relaxed text-gray-400">{description}</p>
         </article>)}
       </div>
       {Boolean(manualMetrics?.withoutTracking) && <p className="text-xs text-amber-200">{manualMetrics!.withoutTracking} etiqueta(s) sem rastreio legível não entram nos indicadores manuais.</p>}
     </section>
     <div className="production-summary grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      {([['Pedidos atrasados', metrics.overdue, 'Prazo vencido e envio não registrado'], ['Pedidos enviados ontem', metrics.shippedYesterday, dateLabel(productionPeriod(day).yesterday)], ['Pedidos enviados na semana', metrics.week, 'Semana atual'], ['Pedidos enviados no mês', metrics.month, 'Mês atual']] as const).map(([label, value, description]) =>
+      {([['overdue', 'Pedidos atrasados', 'Prazo vencido e envio não registrado'], ['shippedYesterday', 'Pedidos enviados ontem', dateLabel(productionPeriod(day).yesterday)], ['week', 'Pedidos enviados na semana', 'Semana atual'], ['month', 'Pedidos enviados no mês', 'Mês atual']] as const).map(([metric, label, description]) =>
         <article aria-label={label} key={label} className="flex items-center justify-between gap-4 rounded-xl border border-gray-800 bg-[#151518] p-5">
-          <div><h3 className="font-semibold">{label}</h3><p className="mt-1 text-xs text-gray-400">{description}</p></div>
-          <strong data-testid="metric-value" className={`text-4xl font-bold tabular-nums ${label === 'Pedidos atrasados' ? 'text-red-300' : 'text-purple-300'}`}>{snapshot ? value.toLocaleString('pt-BR') : '—'}</strong>
+          <div className="min-w-0 flex-1"><h3 className="font-semibold">{label}</h3><p className="mt-1 text-xs text-gray-400">{description}</p></div>
+          <strong data-testid="metric-value" className={`text-4xl font-bold tabular-nums ${label === 'Pedidos atrasados' ? 'text-red-300' : 'text-purple-300'}`}>{snapshot ? metrics[metric].toLocaleString('pt-BR') : '—'}</strong>{detailsButton(label, description, metric)}
         </article>)}
     </div>
     {!presentation && <details className="rounded-xl border border-gray-800 bg-[#111113] p-4" open>
@@ -203,6 +208,8 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
       {snapshot && !visible.length && <p className="p-4 text-sm text-gray-400">Nenhum pedido neste filtro.</p>}
       <div className="mt-4 flex items-center gap-3 text-sm"><button className={button} disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>Anteriores</button><span>{visible.length} pedido(s) · Página {currentPage + 1} de {pages}</span><button className={button} disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)}>Próximos</button></div>
     </details>}
+    {!presentation && detail && <ProductionMetricDetails key={detail.metric} day={day} api={api} manualMetrics={manualMetrics}
+      selection={detail.kind === 'orders' ? { ...detail, orders: groups[detail.metric] } : detail} onClose={() => setDetail(undefined)} />}
     {action && <ConfirmDialog busy={busy} title={action?.day ? 'Confirmar registro de produção' : 'Desfazer registro'}
       message={`${action?.day ? 'Registrar' : 'Desfazer'} ${action?.stage === 'packed' ? 'embalagem' : 'envio'} de ${action?.rows.length ?? 0} pedido(s)${action?.day ? ' em ' + dateLabel(action.day) : ''}?`}
       confirmLabel="Confirmar registro" onConfirm={() => void save()} onCancel={() => { if (!busy) setAction(undefined); }} />}

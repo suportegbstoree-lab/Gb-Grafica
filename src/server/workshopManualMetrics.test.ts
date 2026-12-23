@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { memoryFirestore } from '../../test/helpers/memoryFirestore.js';
-import { readManualDesignMetrics } from './workshopManualMetrics.js';
+import { readManualDesignMetrics, readManualDesignDetails } from './workshopManualMetrics.js';
 import { touchManualDesigns } from './workshopManualSignals.js';
 import { manualOrderRef, recordManualWorksheet, prepareManualCompletion } from './workshopManualOrders.js';
 import { PRODUCTION_ORDERS, PRODUCTION_EVENTS } from '../lib/workshopProduction.js';
@@ -69,4 +69,22 @@ test('indicadores retiram classificações antigas por base e mantêm só etique
   m.docs.set(manualOrderRef(m.db, 'COMPLANILHA').path, { barcode: 'COMPLANILHA', worksheetMatch: false, dueDay: '2026-12-03' });
   m.docs.set(manualOrderRef(m.db, 'AVULSA').path, { barcode: 'AVULSA', dueDay: '2026-12-03' });
   assert.deepEqual(await readManualDesignMetrics(m.db, day), { pending: 1, overdue: 1, doneToday: 0, withoutTracking: 0 });
+});
+
+test('detalhes paginados usam exatamente os mesmos rastreios dos indicadores e preservam zeros', async () => {
+  const m = memoryFirestore();
+  for (let i = 0; i < 104; i++) {
+    const barcode = String(i + 1).padStart(6, '0'); label(m, i + 1, barcode);
+    m.docs.set(manualOrderRef(m.db, barcode).path, { barcode, dueDay: i < 3 ? '2026-12-03' : day });
+  }
+  const metrics = await readManualDesignMetrics(m.db, day);
+  assert.equal(metrics.pending, 104);
+  const first = await readManualDesignDetails(m.db, { day, metric: 'pending', page: 0, search: '' });
+  const second = await readManualDesignDetails(m.db, { day, metric: 'pending', page: 1, search: '' });
+  assert.equal(first.total, metrics.pending); assert.equal(first.codes.length, 100); assert.equal(second.codes.length, 4);
+  assert.equal(new Set([...first.codes, ...second.codes]).size, 104);
+  assert.equal(first.codes[0], '000001');
+  assert.deepEqual(await readManualDesignDetails(m.db, { day, metric: 'overdue', page: 0, search: '000002' }), { codes: ['000002'], total: 3, filtered: 1 });
+  await assert.rejects(() => readManualDesignDetails(m.db, { day, metric: 'bogus', page: 0, search: '' }), /Filtro/);
+  await assert.rejects(() => readManualDesignDetails(m.db, { day, metric: 'pending', page: -1, search: '' }), /Filtro/);
 });

@@ -1,6 +1,6 @@
 import { MANUAL_ORDERS } from '../lib/workshopManualOrders.js';
 import { touchManualDesigns } from './workshopManualSignals.js';
-import { readManualDesignMetrics } from './workshopManualMetrics.js';
+import { readManualDesignMetrics, readManualDesignDetails } from './workshopManualMetrics.js';
 import express from 'express';
 import { createHash } from 'node:crypto';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
@@ -244,6 +244,9 @@ export function workshopProductionRouter(database: () => Firestore, now = () => 
   });
   router.post('/manual-designs', (req, res, next) => {
     void readManualDesignMetrics(database(), req.body?.day).then(metrics => res.json({ metrics })).catch(next);
+  });
+  router.post('/manual-design-details', (req, res, next) => {
+    void readManualDesignDetails(database(), req.body).then(value => res.json(value)).catch(next);
   });
   router.post('/sync-labels', (req, res, next) => {
     void syncProductionLabels(database(), req.body ?? {}).then(value => res.json(value)).catch(next);

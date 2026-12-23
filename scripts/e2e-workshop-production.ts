@@ -27,7 +27,7 @@ export function mountE2EWorkshopProduction(app: express.Express) {
       res.flushHeaders(); memory.listeners.add(res); publish();
       req.on('close', () => memory.listeners.delete(res)); return;
     }
-    if (req.path !== '/manual-designs') res.on('finish', publish);
+    if (!['/manual-designs', '/manual-design-details'].includes(req.path)) res.on('finish', publish);
     if (req.path === '/seed-manual') {
       if (role !== 'admin') return void res.sendStatus(403);
       void (async () => {

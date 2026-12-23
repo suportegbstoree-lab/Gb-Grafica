@@ -2,7 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { OperationsError, validDay } from '../lib/operations.js';
 import { labelBarcode } from '../lib/staffLabelTracking.js';
 import { productionDay, PRODUCTION_EVENTS, PRODUCTION_ORDERS } from '../lib/workshopProduction.js';
-import { MANUAL_DESIGN_SIGNAL, type ManualDesignMetrics } from '../lib/workshopManualMetrics.js';
+import { MANUAL_DESIGN_SIGNAL, manualDesignMetricKeys, MANUAL_DETAIL_PAGE_SIZE, type ManualDesignMetric, type ManualDesignDetailPage, type ManualDesignMetrics } from '../lib/workshopManualMetrics.js';
 import { readWorksheetLibrary } from './workshopWorksheetLibrary.js';
 import { worksheetResolver } from '../lib/workshopWorksheet.js';
 import { worksheetRouting, pendingManualBatch, type StoredWorksheet } from './workshopWorksheet.js';
@@ -30,7 +30,7 @@ async function activeLabels(db: Firestore) {
   activeCache.set(db, result); return result;
 }
 /** One order per complete tracking code. Completion history survives label retention. */
-export async function readManualDesignMetrics(db: Firestore, input: unknown): Promise<ManualDesignMetrics> {
+async function collectManualDesignMetrics(db: Firestore, input: unknown) {
   if (!validDay(input)) throw new OperationsError('Data dos indicadores manuais inválida.');
   const day = input as string, active = await activeLabels(db);
   const startDay = Date.parse(day + 'T12:00:00Z');
@@ -42,7 +42,7 @@ export async function readManualDesignMetrics(db: Firestore, input: unknown): Pr
     const { barcode, completedAt } = doc.data();
     return typeof barcode === 'string' && barcode && labelBarcode(barcode) === barcode && productionDay(completedAt as number) === day ? [barcode] : [];
   }));
-  const result = { pending: 0, doneToday: doneCodes.size, overdue: 0, withoutTracking: active.withoutTracking };
+  const codesByMetric: Record<ManualDesignMetric, string[]> = { pending: [], doneToday: [...doneCodes], overdue: [] };
   let library: Awaited<ReturnType<typeof readWorksheetLibrary>> | undefined;
   let resolve: ReturnType<typeof worksheetResolver> | undefined;
   for (let start = 0; start < active.codes.length; start += 30) {
@@ -57,10 +57,28 @@ export async function readManualDesignMetrics(db: Firestore, input: unknown): Pr
       if (manual?.worksheet && !library) { library = await readWorksheetLibrary(db); resolve = worksheetResolver(library); }
       const automatic = manual?.worksheet && resolve ? worksheetRouting(manual as StoredWorksheet, order, resolve, library!.truncated).route !== 'manual' : typeof manual?.worksheetMatch === 'boolean' || order?.imported === true;
       if ((automatic && !pendingManualBatch(manual as StoredWorksheet | undefined)) || Number.isFinite(manual?.completedAt) || order?.productionComplete || (Number.isFinite(manual?.lotCompletedAt) && !(order?.required?.length)) || order?.cancelled || order?.shippedDay) continue;
-      result.pending++;
+      codesByMetric.pending.push(code);
       const due = manual && 'dueDay' in manual ? manual.dueDay : order?.dueDay;
-      if (validDay(due) && String(due) < day) result.overdue++;
+      if (validDay(due) && String(due) < day) codesByMetric.overdue.push(code);
     }
   }
-  return result;
+  return { codesByMetric, withoutTracking: active.withoutTracking };
+}
+
+export async function readManualDesignMetrics(db: Firestore, day: unknown): Promise<ManualDesignMetrics> {
+  const { codesByMetric, withoutTracking } = await collectManualDesignMetrics(db, day);
+  return { pending: codesByMetric.pending.length, doneToday: codesByMetric.doneToday.length, overdue: codesByMetric.overdue.length, withoutTracking };
+}
+
+/** Keep the regular live response small. Read only a page of exact tracking IDs on demand. */
+export async function readManualDesignDetails(db: Firestore, input: any): Promise<ManualDesignDetailPage> {
+  if (!manualDesignMetricKeys.includes(input?.metric) || !Number.isSafeInteger(input?.page) || input.page < 0 ||
+      input.page > 100000 || typeof input.search !== 'string' || input.search.length > 120)
+    throw new OperationsError('Filtro dos indicadores manuais inválido.');
+  const { codesByMetric } = await collectManualDesignMetrics(db, input.day);
+  const all = codesByMetric[input.metric as ManualDesignMetric];
+  const term = input.search.trim().toUpperCase();
+  const matches = all.filter(code => code.includes(term)).sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
+  const offset = input.page * MANUAL_DETAIL_PAGE_SIZE;
+  return { codes: matches.slice(offset, offset + MANUAL_DETAIL_PAGE_SIZE), total: all.length, filtered: matches.length };
 }

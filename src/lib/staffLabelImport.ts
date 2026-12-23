@@ -20,6 +20,11 @@ const normalize = (text: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
+function parseLabelQuantity(value: string): number | undefined {
+  const count = /^(\d+)(?:[.,]0+)?(?:\s*(?:un(?:id(?:ades?)?)?\.?|x))?$/iu.exec(value.normalize("NFKC").trim().replace(/^\(\s*([^()]+?)\s*\)$/, "$1"));
+  const quantity = count ? Number(count[1]) : undefined;
+  return quantity !== undefined && Number.isSafeInteger(quantity) && quantity > 0 && quantity <= 10000 ? quantity : undefined;
+}
 /** Read the goods table in its own coordinate system, including sideways declarations. */
 export function parseLabelPage(fragments: TextFragment[]): LabelPage {
   const words = fragments.filter((word) => word.str.trim());
@@ -80,17 +85,11 @@ export function parseLabelPage(fragments: TextFragment[]): LabelPage {
         .map((p) => p.text)
         .join(separator);
     const units = cell(quantity.x, Infinity);
-    const count = /^(\d+)(?:[.,]0+)?(?:\s*(?:un(?:id(?:ades?)?)?\.?|x))?$/iu.exec(units.trim());
-    const parsedQuantity = count ? Number(count[1]) : undefined;
     const product = {
       sku: cell(sku.x, description.x, ""),
       description: cell(description.x, variation.x),
       variation: cell(variation.x, quantity.x),
-      quantity:
-        parsedQuantity !== undefined && Number.isSafeInteger(parsedQuantity) &&
-        parsedQuantity > 0 && parsedQuantity <= 10000
-          ? parsedQuantity
-          : undefined,
+      quantity: parseLabelQuantity(units),
     };
     if (!product.sku && !product.description)
       return pending("Não foi possível identificar todos os produtos da tabela.");
@@ -98,12 +97,12 @@ export function parseLabelPage(fragments: TextFragment[]): LabelPage {
       result.warning = "Os produtos foram identificados. A quantidade precisa de conferência.";
     result.products.push(product);
   }
-  const total = region.find(
-    (p) => p.x >= quantity.x - slack && Math.abs(p.y - footer.y) < slack && /^\d+$/.test(p.text),
-  );
+  const total = parseLabelQuantity(region
+    .filter(p => p.x >= quantity.x - slack && Math.abs(p.y - footer.y) < slack)
+    .sort((a, b) => a.x - b.x).map(p => p.text).join(" "));
   if (
-    total && result.products.every(p => p.quantity !== undefined) &&
-    Number(total.text) !== result.products.reduce((sum, p) => sum + p.quantity!, 0)
+    total !== undefined && result.products.every(p => p.quantity !== undefined) &&
+    total !== result.products.reduce((sum, p) => sum + p.quantity!, 0)
   )
     result.warning = "Os produtos foram identificados. As quantidades diferem do total da etiqueta.";
   return result;
@@ -160,7 +159,7 @@ export interface ImportedProduct extends ProductIdentityFields {
   key: string;
   quantity?: number;
 }
-export const LABEL_PARSER_VERSION = 1;
+export const LABEL_PARSER_VERSION = 2;
 export interface ImportedLabel {
   tracking?: LabelTracking;
   parserVersion?: number;

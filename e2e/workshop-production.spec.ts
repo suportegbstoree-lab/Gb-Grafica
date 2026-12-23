@@ -185,3 +185,29 @@ for (const [day, previous, width] of [['2026-12-04', '2026-12-03', 1920], ['2024
     await viewer.close();
   });
 }
+
+test('detalha os pedidos dos cartões fora da apresentação, incluindo rastreios manuais', async ({ page }) => {
+  const store = randomUUID(), base = '/__e2e/production-api/' + store;
+  await page.request.post(base + '/import', { data: { orders: [
+    { barcode: code, reference: 'P-HOJE', dueDay: today(), units: ['["modelo",0]'] },
+    { barcode: other, reference: 'P-ATRASADO', dueDay: yesterday(), units: ['["modelo",0]'] }
+  ] } });
+  await page.request.post(base + '/seed-manual', { data: { barcode: '0123456789012345', dueDay: yesterday() } });
+  await page.goto('/__e2e/production?production-store=' + store);
+  await expect(metric(page, 'Pedidos para hoje')).toHaveText('1');
+  await page.getByRole('button', { name: 'Ver pedidos: Pedidos para hoje', exact: true }).click();
+  const modal = page.getByRole('dialog', { name: 'Pedidos para hoje', exact: true });
+  await expect(modal).toContainText('P-HOJE'); await expect(modal).toContainText(code); await expect(modal).not.toContainText(other);
+  await modal.getByLabel('Buscar pedido ou rastreio').fill('inexistente');
+  await expect(modal).toContainText('Nenhum pedido neste filtro.');
+  await page.keyboard.press('Escape'); await expect(modal).toBeHidden();
+  await page.getByRole('button', { name: 'Ver pedidos: Designs manuais atrasados', exact: true }).click();
+  const manual = page.getByRole('dialog', { name: 'Designs manuais atrasados' });
+  await expect(manual).toContainText('0123456789012345');
+  await manual.getByRole('button', { name: 'Fechar', exact: true }).click();
+  await page.getByRole('button', { name: 'Modo apresentação', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Ver pedidos:/ })).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Sair da apresentação', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Ver pedidos: Pedidos para hoje', exact: true })).toBeVisible();
+});

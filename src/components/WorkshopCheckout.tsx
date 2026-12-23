@@ -1,6 +1,7 @@
 import React from 'react';
-import { ScanBarcode, Printer, Check, ShieldCheck } from 'lucide-react';
+import { ScanBarcode, Printer, ShieldCheck } from 'lucide-react';
 import type { CheckoutApi, CheckoutGrant, CheckoutSession, CheckoutSettings, PrintStationView } from '../lib/workshopCheckout';
+import CheckoutVerificationTable from './CheckoutVerificationTable';
 import CheckoutLabelPreview from './CheckoutLabelPreview';
 import WorkshopPackedHistory from './WorkshopPackedHistory';
 import ConfirmDialog from './ConfirmDialog';
@@ -16,7 +17,6 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
   const storageKey = 'gb-checkout:' + owner;
   const [preview, setPreview] = React.useState<{ id: string; label: CheckoutSession['labels'][number] }>();
   const [tab, setTab] = React.useState<'checking' | 'packed'>('checking');
-  const [quantities, setQuantities] = React.useState<Record<string, string>>({});
   const [pending, setPending] = React.useState<CheckoutSession[]>([]);
   const [stations, setStations] = React.useState<PrintStationView[]>([]);
   const [stationId, setStationId] = React.useState(() => localStorage.getItem(storageKey + ':station') || '');
@@ -37,7 +37,10 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
   const [confirmation, setConfirmation] = React.useState<{ title: string; message: string; action: () => Promise<void> }>();
   const input = React.useRef<HTMLInputElement>(null), lock = React.useRef(false);
   const latest = React.useRef(session); latest.current = session;
-  React.useEffect(() => { setQuantities(Object.fromEntries((session?.quantityReview ?? []).map(item => [item.id, item.quantity === null ? '' : String(item.quantity)]))); }, [session?.id, session?.quantityReview]);
+  const needsReview = Boolean(session?.quantityReview?.length);
+  const singleUnit = !needsReview && session?.units.length === 1;
+  const progressText = session && (singleUnit ? '1 unidade · Conferência dispensada' : `${session.confirmed.length}/${session.units.length} unidades conferidas`);
+
   const enabledGrant = grant && grant.expiresAt > clock ? grant : undefined;
   const station = stations.find(value => value.id === stationId);
   const online = station?.enabled && clock - station.lastSeenAt < 45000;
@@ -53,7 +56,10 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
   }, [api]);
   React.useEffect(() => {
     if (!api || !activeId) { setSession(undefined); return; }
-    return api.watch(activeId, value => { setSession(value); setStationId(value.stationId); setPrinter(value.printer); }, failure => setError(failure.message));
+    return api.watch(activeId, value => {
+      if (latest.current?.id === value.id && latest.current.version > value.version) return;
+      latest.current = value; setSession(value); setStationId(value.stationId); setPrinter(value.printer);
+    }, failure => setError(failure.message));
   }, [api, activeId]);
   React.useEffect(() => {
     if (!api || session?.status !== 'printing') return;
@@ -85,7 +91,7 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
     // Keep the request identifier across retries, lost responses and reloads.
     let requestId = sessionStorage.getItem(key);
     if (!requestId || value.status === 'failed' || reprint) { requestId = crypto.randomUUID(); sessionStorage.setItem(key, requestId); }
-    await api.print(value.id, requestId, label, enabledGrant?.id, reprint);
+    await api.print(value.id, requestId, label, value.units.length === 1 || reprint ? undefined : enabledGrant?.id, reprint);
     setMessage('Etiqueta na fila da estação. Aguarde a confirmação do agente.');
   }
   async function scan(wanted = code.trim()) {
@@ -95,23 +101,28 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
     if (previous?.status === 'uncertain' && (previous.barcode === wanted.toUpperCase() || previous.reference === wanted)) { setCode(''); setDialogOpen(true); return; }
     if (previous && !['packed', 'cancelled', 'uncertain'].includes(previous.status)) {
       if (previous.barcode === wanted.toUpperCase() || previous.reference === wanted) { setCode(''); return; }
-      setConfirmation({ title: 'Trocar de pedido?', message: 'A conferência atual será cancelada. Nenhuma etiqueta será impressa.', action: async () => { await api.cancel(previous.id); clear(); const value = await api.scan(wanted, stationId, printer, crypto.randomUUID()); activate(value); } }); return;
+      setConfirmation({ title: 'Trocar de pedido?', message: 'A conferência atual será cancelada. Nenhuma etiqueta será impressa.', action: async () => { await api.cancel(previous.id); clear(); const value = await api.scan(wanted, stationId, printer, crypto.randomUUID()); activate(value); await autoPrintOnScan(value); } }); return;
     }
     await run(async () => {
       const value = await api.scan(wanted, stationId, printer, crypto.randomUUID()); activate(value); setCode('');
-      if (enabledGrant && !value.quantityReview?.length && value.status === 'checking' && value.labels.length === 1) await send(value);
+      await autoPrintOnScan(value);
     });
   }
-  async function confirmUnit(unitId: string) {
+  async function autoPrintOnScan(value: CheckoutSession) {
+    if ((value.units.length === 1 || enabledGrant) && !value.quantityReview?.length && value.units.length > 0 && value.status === 'checking' && value.labels.length === 1) await send(value);
+  }
+  async function verifyQuantity(unitId: string, quantity: number) {
     const value = latest.current;
-    if (!api || !value || value.confirmed.includes(unitId)) return;
+    if (!api || !value) return;
     await run(async () => {
-      await api.confirm(value.id, unitId);
-      const updated = { ...value, confirmed: [...value.confirmed, unitId] };
+      const updated = await api.verifyQuantity(value.id, unitId, quantity, value.version);
+      if (latest.current?.id === updated.id && latest.current.version <= updated.version) {
+        latest.current = updated; setSession(updated);
+      }
       if (updated.units.every(unit => updated.confirmed.includes(unit.id)) && updated.labels.length === 1) await send(updated);
     });
   }
-  const allConfirmed = !session?.quantityReview?.length && Boolean(session?.units.length) && session.units.every(unit => session.confirmed.includes(unit.id));
+  const allConfirmed = !needsReview && Boolean(session?.units.length) && session.units.every(unit => session.confirmed.includes(unit.id));
   function resolvePrint(printed: boolean) {
     if (!session) return;
     const note = reason.trim();
@@ -119,7 +130,7 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
     setConfirmation({ title: 'Confirmar conferência física?', message: printed ? 'Registrar que a etiqueta foi impressa e marcar o pedido como embalado?' : 'Confirma que a etiqueta não saiu e que não há impressão pendente na fila do Windows? A conferência será liberada para outra tentativa.', action: () => api!.resolve(session.id, printed, record) });
   }
   const sessionActions = session && (<div className="flex flex-wrap gap-3">
-        {['checking', 'failed'].includes(session.status) && <><button className={primary} disabled={busy || !chosen || !online || Boolean(session.quantityReview?.length) || (!allConfirmed && !enabledGrant)} onClick={() => void run(() => send(session))}>{session.status === 'failed' ? 'Tentar imprimir novamente' : 'Imprimir etiqueta'}</button><button className={button} disabled={busy} onClick={() => setConfirmation({ title: 'Cancelar conferência?', message: 'Este pedido não será marcado como embalado.', action: async () => { await api!.cancel(session.id); clear(); } })}>Cancelar conferência</button></>}
+        {['checking', 'failed'].includes(session.status) && <><button className={primary} disabled={busy || !chosen || !online || needsReview || (!singleUnit && !allConfirmed && !enabledGrant)} onClick={() => void run(() => send(session))}>{session.status === 'failed' ? 'Tentar imprimir novamente' : 'Imprimir etiqueta'}</button><button className={button} disabled={busy} onClick={() => setConfirmation({ title: 'Cancelar conferência?', message: 'Este pedido não será marcado como embalado.', action: async () => { await api!.cancel(session.id); clear(); } })}>Cancelar conferência</button></>}
         {(['packed', 'cancelled'].includes(session.status) || (canManage && session.ownerId !== owner && session.status === 'failed')) && <button className={primary} disabled={busy} onClick={clear}>Próximo pedido</button>}
         {session.status === 'packed' && <button className={button} disabled={busy || !chosen || !online} onClick={() => setConfirmation({ title: 'Reimprimir etiqueta?', message: 'O pedido já está embalado. Uma nova cópia será enviada à impressora e a contagem de embalados será preservada.', action: () => send(session, true) })}>Reimprimir etiqueta</button>}
         {session.status === 'uncertain' && <>{canManage && <><button className={primary} disabled={busy} onClick={() => resolvePrint(false)}>Não foi impressa</button><button className={button} disabled={busy} onClick={() => resolvePrint(true)}>Etiqueta foi impressa</button></>}<button className={button} disabled={busy} onClick={() => setDialogOpen(false)}>Continuar bipando outros pedidos</button></>}
@@ -142,7 +153,7 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
       {canBypass && <label className="mt-5 flex cursor-pointer items-center gap-3 text-sm"><input type="checkbox" checked={Boolean(enabledGrant)} disabled={busy || !stationId || session?.status === 'printing'} onChange={event => { if (event.target.checked) { setSecret(''); setAskPassword(true); } else setGrant(undefined); }} />Pular conferência de itens <ShieldCheck size={16} />{enabledGrant && <span className="text-amber-200">Liberado por {Math.ceil((enabledGrant.expiresAt - clock) / 60000)} min</span>}</label>}
     </div>
     {session && !dialogOpen && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-pink-400/30 p-4">
-      <div className="min-w-0"><strong className="block break-all">{session.reference}</strong><p className="text-sm text-gray-400">{session.status === 'printing' ? 'Impressão em andamento' : session.status === 'packed' ? 'Pedido embalado' : session.status === 'uncertain' ? 'Conferir impressão pendente' : `${session.confirmed.length}/${session.units.length} unidades conferidas`}</p></div>
+      <div className="min-w-0"><strong className="block break-all">{session.reference}</strong><p className="text-sm text-gray-400">{session.status === 'printing' ? 'Impressão em andamento' : session.status === 'packed' ? 'Pedido embalado' : session.status === 'uncertain' ? 'Conferir impressão pendente' : progressText}</p></div>
       <button className={primary} disabled={busy} onClick={() => setDialogOpen(true)}>Retomar conferência</button>
     </div>}
     <nav aria-label="Etapas do checkout" className="flex flex-wrap gap-2">
@@ -154,21 +165,19 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
     {canManage && pending.length > 0 && <div className="rounded-xl border border-amber-400/40 p-4"><h3 className="font-semibold text-amber-200">Impressões que precisam de um responsável</h3><p className="mt-2 text-sm text-gray-400">A pendência fica neste pedido. Você pode continuar bipando outros; nenhuma nova cópia deste será enviada sem conferência.</p><ul className="mt-3 space-y-2">{pending.map(value => <li key={value.id} className="flex flex-wrap items-center justify-between gap-3"><span>{value.reference} · {value.barcode}</span><button className={button} disabled={busy || Boolean(activeId && activeId !== value.id && !['packed', 'cancelled', 'uncertain'].includes(session?.status || ''))} onClick={() => activate(value)}>Conferir impressão pendente</button></li>)}</ul></div>}
     {activeId && !session && <p role="status">Recuperando a conferência…</p>}
     {session && dialogOpen && <EditorModal title="Conferência do pedido" wide initialFocus="dialog" closeLabel="Minimizar conferência" doneLabel="Minimizar" busy={busy}
-      footerText={error || `${session.confirmed.length}/${session.units.length} unidades conferidas · ${online ? 'Estação conectada' : 'Estação desconectada'}`}
+      footerText={error || `${progressText} · ${online ? 'Estação conectada' : 'Estação desconectada'}`}
       footerActions={sessionActions} onClose={() => setDialogOpen(false)}>
       {error && <p role="alert" className="mb-4 rounded-lg border border-red-400/40 p-3 text-red-200">{error}</p>}
       {message && <p role="status" className="mb-4 text-sm text-pink-200">{message}</p>}
-      <article className="space-y-4 rounded-xl border border-pink-400/30 bg-[#151518] p-5" aria-label="Pedido em conferência">
-      <header className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-xl font-bold">{session.reference}</h3><p className="break-all font-mono text-sm text-gray-400">{session.barcode}</p></div></header>
-      <p className="text-sm text-gray-400">{session.source === 'label' ? 'Etiqueta avulsa' : 'Pedido da planilha / lote'}</p>
-      {Boolean(session.quantityReview?.length) && <form className="space-y-3 rounded-lg border border-amber-400/40 p-4" onSubmit={event => {
-        event.preventDefault(); void run(async () => { await api!.quantities(session.id, session.quantityReview!.map(item => ({ id: item.id, quantity: Number(quantities[item.id]) }))); });
-      }}><p className="text-sm text-amber-200">A quantidade não foi lida com segurança nesta etiqueta. Confira o PDF importado e informe a quantidade de cada produto antes de conferir as unidades.</p>
-        {session.quantityReview!.map(item => <label key={item.id} className="grid gap-2 text-sm">Quantidade · {item.title}<input type="number" min={1} max={1000} step={1} required className={field} value={quantities[item.id] ?? ''} onChange={event => setQuantities(old => ({ ...old, [item.id]: event.target.value }))} /></label>)}
-        <button className={primary} disabled={busy || session.quantityReview!.some(item => !Number.isInteger(Number(quantities[item.id])) || Number(quantities[item.id]) < 1)}>Salvar quantidades para conferência</button>
-      </form>}
-      {session.status === 'failed' && !allConfirmed && !enabledGrant && <p role="status" className="text-sm text-pink-200">A tentativa foi liberada. Confirme as unidades pendentes abaixo para reenviar a etiqueta.</p>}
-      <ol className="space-y-3">{session.units.map((unit, index) => <li key={unit.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-700 p-4"><div className="min-w-0"><p className="break-words font-semibold">{unit.title}</p><p className="text-sm text-gray-400">Unidade {index + 1} de {session.units.length}</p></div><button className={session.confirmed.includes(unit.id) ? button + ' text-emerald-300' : primary} disabled={busy || !['checking', 'failed'].includes(session.status) || session.confirmed.includes(unit.id)} onClick={() => void confirmUnit(unit.id)}>{session.confirmed.includes(unit.id) ? <><Check className="mr-1 inline" size={16} />Conferida</> : 'Confirmar unidade ' + (index + 1)}</button></li>)}</ol>
+      <article className="space-y-4" aria-label="Pedido em conferência">
+      <header className="grid gap-4 rounded-lg border border-gray-800 bg-[#111113] p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center">
+        <div className="min-w-0"><span className="text-xs text-gray-400">Número do pedido</span><h3 className="break-all text-lg font-bold">{session.reference}</h3><p className="mt-1 text-xs text-gray-400">{session.source === 'label' ? 'Etiqueta avulsa' : 'Pedido da planilha / lote'}</p></div>
+        <div className="min-w-0"><span className="text-xs text-gray-400">Código de rastreio</span><p className="break-all font-mono text-base font-semibold text-pink-200">{session.barcode}</p></div>
+        <div className="border-t border-gray-800 pt-3 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0"><span className="text-xs text-gray-400">{singleUnit ? 'Total do pedido' : 'Unidades conferidas'}</span><p className="text-2xl font-bold tabular-nums text-pink-200">{singleUnit ? 1 : session.confirmed.length}{!singleUnit && <span className="text-base font-medium text-gray-400"> / {session.units.length}</span>}</p></div>
+      </header>
+      {needsReview && <p role="alert" className="rounded-lg border border-amber-400/40 p-4 text-sm text-amber-200">A quantidade não foi lida com segurança no PDF. Reprocesse a leitura da etiqueta em Importar e classificar etiquetas e abra uma nova conferência. A impressão fica bloqueada até a leitura ser válida.</p>}
+      {session.status === 'failed' && !singleUnit && !allConfirmed && !enabledGrant && <p role="status" className="text-sm text-pink-200">A tentativa foi liberada. Confirme as unidades pendentes abaixo para reenviar a etiqueta.</p>}
+      {session.units.length > 0 && <CheckoutVerificationTable key={session.id} session={session} singleUnit={singleUnit} disabled={busy || needsReview || !['checking', 'failed'].includes(session.status)} onChange={(id, quantity) => void verifyQuantity(id, quantity)} />}
       {readyLabels.length > 1 && <label className="grid gap-2 text-sm">Etiqueta para imprimir<select aria-label="Etiqueta para imprimir" className={field} value={selectedLabel} disabled={busy || ['printing', 'uncertain'].includes(session.status)} onChange={event => setSelectedLabel(event.target.value)}><option value="">Há várias etiquetas para o rastreio. Selecione uma.</option>{readyLabels.map(label => <option key={labelKey(label)} value={labelKey(label)}>{label.name} · Página {label.number}</option>)}</select></label>}
       {chosen && <button className={button} disabled={busy} onClick={() => setPreview({ id: session.id, label: chosen })}>Visualizar etiqueta aqui</button>}
       {session.error && <p role="alert" className="text-amber-200">{session.error.startsWith('O agente nao confirmou uma tarefa na fila do Windows.') ? 'Esta tentativa antiga ficou sem confirmação de envio. Confira se a etiqueta saiu e registre abaixo. Atualizar o agente não reenvia essa tentativa. Você pode continuar bipando outros pedidos.' : session.error}</p>}

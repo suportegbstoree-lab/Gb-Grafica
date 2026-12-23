@@ -22,6 +22,7 @@ import {
   automaticStaffBarcode,
   staffPdfDefaultFilename,
 } from "../lib/staffPdfBarcode";
+import { LABEL_PARSER_VERSION } from "../lib/staffLabelImport";
 import { OperationsError } from "../lib/operations";
 import { uploadStaffPdfBase } from "../services/staffPdfBaseUpload";
 import { productionOrderId } from './workshopProduction';
@@ -1585,7 +1586,7 @@ test("reler uma etiqueta corrige apenas os metadados e preserva correções manu
     assert.equal((await call("reparse",{...ref,pages:updates})).status,200);
     let pages = (await (await call("read",{...ref,after:0})).json()).pages;
     assert.equal(pages[0].issue,undefined);
-    assert.equal(pages[0].parserVersion,1);
+    assert.equal(pages[0].parserVersion,LABEL_PARSER_VERSION);
     assert.equal(pages[0].warning,label.warning);
     assert.equal(pages[1].products[0].sku,"MANUAL");
     assert.equal(pages[2].excluded,true);
@@ -1595,7 +1596,7 @@ test("reler uma etiqueta corrige apenas os metadados e preserva correções manu
     assert.equal((await call("confirm",ref)).status,409);
     // A current-version failure can be retried explicitly.
     assert.equal((await call("reparse",{...ref,pages:[{number:4,expectedVersion:0,label:broken}]})).status,200);
-    assert.equal((await call("reparse",{...ref,pages:[{number:4,expectedVersion:1,label}]})).status,200);
+    assert.equal((await call("reparse",{...ref,pages:[{number:4,expectedVersion:LABEL_PARSER_VERSION,label}]})).status,200);
     pages = (await (await call("read",{...ref,after:0})).json()).pages;
     const category = await (await request(root+"create","generator",{name:"Cadernos"})).json();
     for (const key of new Set([pages[0].products[0].key,pages[1].products[0].key]))
@@ -1605,6 +1606,17 @@ test("reler uma etiqueta corrige apenas os metadados e preserva correções manu
     assert.equal(header.confirmed,true);
     assert.equal(header.count,4);
     assert.equal(header.excludedCount,1);
+    assert.deepEqual(objects,before);
+    assert.equal((await call("reparse",{...ref,pages:[{number:1,expectedVersion:LABEL_PARSER_VERSION,label:{products:[{...product,quantity:2}]}}]})).status,200);
+    const refreshed = (await (await call("read",{...ref,after:0})).json()).pages;
+    assert.equal(refreshed[0].products[0].quantity,2);
+    assert.equal(refreshed[0].warning,undefined);
+    assert.equal(refreshed[0].products[0].key,pages[0].products[0].key);
+    assert.equal((await call("reparse",{...ref,pages:[{number:1,expectedVersion:LABEL_PARSER_VERSION,label:broken}]})).status,200);
+    const unresolved = (await (await call("read",{...ref,after:0})).json()).pages[0];
+    assert.equal(unresolved.products[0].key,pages[0].products[0].key);
+    assert.match(unresolved.warning,/Não foi possível confirmar/);
+    assert.equal((await (await call("list",{})).json())[0].confirmed,true);
     assert.deepEqual(objects,before);
     assert.equal((await call("reparse",{...ref,pages:[null]})).status,422);
     assert.equal((await call("reparse",{...ref,pages:Array(13).fill(updates[0])})).status,422);
