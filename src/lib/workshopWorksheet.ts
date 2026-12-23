@@ -13,6 +13,19 @@ export type WorksheetRoute = 'automatic' | 'manual' | 'review' | 'finished';
 export interface WorksheetJob extends WorksheetUnit { baseId: string; layoutId: string; category: string }
 export interface WorksheetSelection extends Omit<WorksheetRecord, 'items'> {
   version: number; route: WorksheetRoute | 'unlinked'; items: WorksheetJob[];
+  /** Pending source rows are exportable even when a PDF recipe or shipping label is missing. */
+  csvItems?: WorksheetUnit[];
+  labelLinked?: boolean;
+  clearable?: boolean;
+}
+export interface WorksheetClearTarget { barcode: string; version: number }
+export interface WorksheetClearResult { removed: string[]; skipped: { barcode: string; reason: string }[] }
+export function worksheetCsvRows(orders: WorksheetSelection[]): string[][] {
+  return [
+    ['pedido_plataforma', 'barcode', 'af_clean', 'nome', 'prazo_envio', 'quantidade_itens', 'origem'],
+    ...orders.filter(order => order.route !== 'finished').flatMap(order =>
+      (order.csvItems ?? order.items).map(item => [order.reference, order.barcode, item.sku, item.text, order.dueDay ?? '', '1', order.marketplace ?? ''])),
+  ];
 }
 export function worksheetOrders(conversion: StaffWorkbookConversion): WorksheetOrder[] {
   const rows = conversion.rows.slice(1).map((row, index) => ({ row: [...row], index: index + 1 }));

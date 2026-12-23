@@ -1,6 +1,7 @@
 import React from 'react';
 import type { StaffPdfApi } from '../services/staffPdfService';
-import { worksheetUnitIdentity, type WorksheetSelection } from '../lib/workshopWorksheet';
+import { worksheetCsvRows, worksheetUnitIdentity, type WorksheetSelection, type WorksheetClearTarget } from '../lib/workshopWorksheet';
+import { selectedColumnsCsv } from '../lib/spreadsheetCsv';
 import type { StaffPdfCsvOrder } from './StaffPdfCsvImport';
 import { staffWorkbookReportPdf } from '../services/staffWorkbookReportPdf';
 import { downloadPersonalization } from '../services/personalizationExport';
@@ -17,6 +18,9 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
   const [days, setDays] = React.useState<string[]>([]);
   const [loading, setLoading] = React.useState(false), [working, setWorking] = React.useState(false);
   const [error, setError] = React.useState(''), [revision, setRevision] = React.useState(0);
+  const [clearSelection, setClearSelection] = React.useState<string[]>([]);
+  const [confirmClear, setConfirmClear] = React.useState<WorksheetClearTarget[] | null>(null);
+  const [notice, setNotice] = React.useState('');
   React.useEffect(() => {
     if (!active) return;
     let live = true;
@@ -34,17 +38,60 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
   const available = orders.filter(order => order.route === 'automatic').map(order => ({
     ...order, items: order.items.filter(item => !queued.has(worksheetUnitIdentity(order.barcode, item.unitKey))),
   })).filter(order => order.items.length);
-  const grouped = new Map<string, { orders: number; units: number }>();
+  const csvUnits = (order: WorksheetSelection) => order.csvItems ?? order.items;
+  const exportable = orders.filter(order => order.route !== 'finished' && csvUnits(order).length);
+  const grouped = new Map<string, { orders: number; units: number; ready: number }>();
+  for (const order of exportable) {
+    const day = order.dueDay ?? '', count = grouped.get(day) ?? { orders: 0, units: 0, ready: 0 };
+    count.orders++; count.units += csvUnits(order).length; grouped.set(day, count);
+  }
   for (const order of available) {
-    const day = order.dueDay ?? '', count = grouped.get(day) ?? { orders: 0, units: 0 };
-    count.orders++; count.units += order.items.length; grouped.set(day, count);
+    const count = grouped.get(order.dueDay ?? '');
+    if (count) count.ready += order.items.length;
   }
   const dates = [...grouped.keys()].sort((a, b) => !a ? 1 : !b ? -1 : a.localeCompare(b));
   const selected = available.filter(order => days.includes(order.dueDay ?? ''));
   const count = selected.reduce((sum, order) => sum + order.items.length, 0);
-  const pending = orders.filter(order => order.route === 'unlinked').length;
+  const csvCount = exportable.filter(order => days.includes(order.dueDay ?? '')).reduce((sum, order) => sum + csvUnits(order).length, 0);
+  const missingLabel = (order: WorksheetSelection) => order.labelLinked === false || order.route === 'unlinked';
+  const pendingOrders = orders.filter(order => order.route !== 'finished' && (missingLabel(order) || order.route === 'review'));
+  const pending = pendingOrders.filter(missingLabel).length;
   const review = orders.filter(order => order.route === 'review').length;
   const manual = orders.filter(order => order.route === 'manual').length;
+  const clearable = pendingOrders.filter(order => order.clearable && !csvUnits(order).some(item => queued.has(worksheetUnitIdentity(order.barcode, item.unitKey))));
+  const clearableCodes = new Set(clearable.map(order => order.barcode));
+  const clearTargets = clearable.filter(order => clearSelection.includes(order.barcode)).map(({ barcode, version }) => ({ barcode, version }));
+  const clearEnabled = Boolean(api.manualOrders?.clearSharedWorksheet) && !loading && !working && !disabled;
+  async function clearPending() {
+    if (!confirmClear?.length || !clearEnabled) return;
+    setWorking(true); setError(''); setNotice('');
+    try {
+      const result = await api.manualOrders!.clearSharedWorksheet!(confirmClear);
+      const removed = new Set(result.removed);
+      setOrders(previous => previous.filter(order => !removed.has(order.barcode)));
+      setNotice(`${result.removed.length} pedido(s) removido(s) da planilha compartilhada.${result.skipped.length ? ` ${result.skipped.length} preservado(s): ${[...new Set(result.skipped.map(item => item.reason))].join(' ')}` : ''}`);
+      setClearSelection([]);
+      window.dispatchEvent(new Event('gb:manual-orders-updated'));
+    } catch (error) {
+      setError(`A limpeza foi interrompida: ${(error as Error).message}`);
+      // Earlier chunks may already have succeeded. Reload rather than assuming all failed.
+      try { setOrders(await api.manualOrders!.listSharedWorksheet!()); } catch { /* Keep the error visible. */ }
+      setClearSelection([]);
+    } finally { setConfirmClear(null); setWorking(false); }
+  }
+  async function exportCsv() {
+    if (!csvCount || working || loading || disabled) return;
+    setWorking(true); setError('');
+    try {
+      const latest = await api.manualOrders!.listSharedWorksheet!();
+      setOrders(latest);
+      const rows = worksheetCsvRows(latest.filter(order => days.includes(order.dueDay ?? '')));
+      if (rows.length < 2) throw new Error('Nenhum pedido pendente nos prazos selecionados.');
+      const name = staffPdfOutputName(batchName.trim() || 'planilha-' + days.map(day => day || 'sem-prazo').join('-')) || 'planilha';
+      downloadPersonalization(new Blob([selectedColumnsCsv(rows, rows[0].map((_, i) => i), ',')], { type: 'text/csv;charset=utf-8' }), name + '.csv');
+    } catch (error) { setError((error as Error).message); }
+    finally { setWorking(false); }
+  }
   async function add() {
     if (!count || working || loading || disabled) return;
     setWorking(true); setError('');
@@ -83,21 +130,38 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
     <header className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-bold">Fazer planilha</h3><p className="text-2xl font-semibold text-pink-300">{available.length} pedidos disponíveis</p></div><button className={button} disabled={loading || working} onClick={() => setRevision(n => n + 1)}>Atualizar pedidos</button></header>
     {loading && <p role="status">Consultando etiquetas e bases…</p>}
     {error && <p role="alert" className="text-red-300">{error}</p>}
-    {!loading && !error && <p className="text-sm text-gray-400">{manual} manuais · {pending} aguardando etiqueta{review ? ` · ${review} precisam de revisão` : ''}</p>}
-    {!loading && (pending > 0 || review > 0) && <details className="rounded-lg border border-gray-800 p-3">
-      <summary className="cursor-pointer text-sm font-medium">Pedidos aguardando vínculo ou revisão</summary>
-      <p className="mt-2 text-xs text-gray-400">Importe as etiquetas faltantes. Pedidos já iniciados com alteração de base ou biblioteca incompleta não são reenviados automaticamente.</p>
-      <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto">{orders.filter(order => order.route === 'unlinked' || order.route === 'review').map(order => <li key={order.barcode} className="flex flex-wrap justify-between gap-2 border-b border-gray-800 p-2 text-sm"><span className="break-all">{order.reference} · {order.barcode}</span><span className="text-gray-400">{dayLabel(order.dueDay ?? '')} · {order.route === 'unlinked' ? 'Sem etiqueta ativa' : 'Revisar vínculos'}</span></li>)}</ul>
+    {notice && <p role="status" className="text-sm text-green-300">{notice}</p>}
+    {!loading && !error && <p className="text-sm text-gray-400">{manual} manuais · {pending} aguardando etiqueta{review ? ` · ${review} precisam de revisão` : ''}{pending > 0 && ' (não bloqueia o CSV)'}</p>}
+    {!loading && (pendingOrders.length > 0 || confirmClear) && <details className="rounded-lg border border-gray-800 p-3">
+      <summary className="cursor-pointer text-sm font-medium">Pedidos aguardando vínculo ou revisão · {pendingOrders.length}</summary>
+      <p className="mt-2 text-xs text-gray-400">A falta de etiqueta não impede a exportação do CSV nem a fabricação quando a base e o molde correspondem.</p>
+      <fieldset className="mt-3 space-y-2" disabled={!clearEnabled || !!confirmClear}>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={clearable.length > 0 && clearTargets.length === clearable.length} disabled={!clearable.length} onChange={event => setClearSelection(event.target.checked ? clearable.map(order => order.barcode) : [])}/>Selecionar todas as pendências removíveis</label>
+          <button type="button" className={button + ' text-red-300'} disabled={!clearTargets.length} onClick={() => setConfirmClear(clearTargets)}>Excluir selecionados ({clearTargets.length})</button>
+        </div>
+        <ul className="max-h-64 space-y-2 overflow-y-auto">{pendingOrders.map(order => {
+          const canClear = clearableCodes.has(order.barcode);
+          return <li key={order.barcode} className="flex flex-wrap justify-between gap-2 border-b border-gray-800 p-2 text-sm">
+            <label className="flex min-w-0 items-center gap-2"><input type="checkbox" aria-label={`Selecionar pedido ${order.barcode}`} disabled={!canClear} checked={canClear && clearSelection.includes(order.barcode)} onChange={event => setClearSelection(old => event.target.checked ? [...old.filter(value => value !== order.barcode), order.barcode] : old.filter(value => value !== order.barcode))}/><span className="break-all">{order.reference} · {order.barcode}</span></label>
+            <span className="text-gray-400">{dayLabel(order.dueDay ?? '')} · {order.route === 'review' ? 'Revisar vínculos' : 'Sem etiqueta ativa'}{!canClear ? ' · Protegido' : order.route === 'automatic' ? ' · Disponível para fabricação' : ''}</span>
+          </li>;
+        })}</ul>
+      </fieldset>
+      {confirmClear && <div role="group" aria-label="Confirmar exclusão de pendências" className="mt-3 space-y-2 rounded-lg border border-red-900 p-3">
+        <p className="text-sm">Remover {confirmClear.length} pedido(s) da planilha compartilhada? As etiquetas, PDFs e lotes já iniciados serão preservados. Os pedidos removidos poderão ser reimportados.</p>
+        <div className="flex flex-wrap gap-2"><button type="button" className={button + ' border-red-700 text-red-300'} disabled={!clearEnabled} onClick={() => void clearPending()}>Confirmar exclusão</button><button type="button" className={button} disabled={working} onClick={() => setConfirmClear(null)}>Cancelar</button></div>
+      </div>}
     </details>}
-    <fieldset className="space-y-3" disabled={loading || working || disabled}>
+    <fieldset className="space-y-3" disabled={loading || working || disabled || !!confirmClear}>
       <legend className="font-semibold">Prazo de postagem</legend>
       <div className="flex flex-wrap gap-2"><button type="button" className={button} onClick={() => setDays(dates)}>Selecionar todos</button><button type="button" className={button} onClick={() => setDays([])}>Limpar seleção</button></div>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{dates.map(day => <label key={day} className="flex cursor-pointer items-center gap-3 rounded-lg border border-gray-700 p-3 has-checked:border-pink-400">
         <input type="checkbox" checked={days.includes(day)} onChange={event => setDays(old => event.target.checked ? [...old, day] : old.filter(value => value !== day))}/>
-        <span><span className="block font-medium">{dayLabel(day)}</span><span className="text-xs text-gray-400">{grouped.get(day)!.orders} pedidos · {grouped.get(day)!.units} unidades</span></span>
+        <span><span className="block font-medium">{dayLabel(day)}</span><span className="text-xs text-gray-400">{grouped.get(day)!.orders} pedidos · {grouped.get(day)!.units} unidades · {grouped.get(day)!.ready} para fabricação</span></span>
       </label>)}</div>
-      {!loading && !dates.length && <p className="text-sm text-gray-400">Nenhum pedido disponível. Importe o XLSX e os PDFs em Importar etiquetas.</p>}
-      <div className="flex flex-wrap items-center gap-3"><button type="button" className="admin-primary-action" disabled={!count} onClick={() => void add()}>Enviar {count} unidades à fila de fabricação</button><button type="button" className={button} disabled={!count} onClick={() => void report()}>Baixar relatório PDF</button></div>
+      {!loading && !dates.length && <p className="text-sm text-gray-400">Nenhum pedido pendente. Importe o XLSX em Importar etiquetas.</p>}
+      <div className="flex flex-wrap items-center gap-3"><button type="button" className="admin-primary-action" disabled={!count} onClick={() => void add()}>Enviar {count} unidades à fila de fabricação</button><button type="button" className={button} disabled={!csvCount} onClick={() => void exportCsv()}>Baixar CSV</button><button type="button" className={button} disabled={!count} onClick={() => void report()}>Baixar relatório PDF</button></div>
     </fieldset>
   </section>;
 }

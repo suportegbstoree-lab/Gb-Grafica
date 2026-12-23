@@ -2,7 +2,7 @@ export const MANUAL_ORDERS = '_workshopManualOrders';
 import { labelBarcode } from './staffLabelTracking.js';
 import type { LabelArchiveHeader, ImportedLabel, LabelCategoryDirectory } from './staffLabelImport.js';
 import { compareStaffPdfNames } from './staffPdf.js';
-import type { WorksheetOrder, WorksheetSelection, WorksheetRoute } from './workshopWorksheet.js';
+import type { WorksheetOrder, WorksheetSelection, WorksheetRoute, WorksheetClearTarget, WorksheetClearResult } from './workshopWorksheet.js';
 import { matchesDeadlineRange, type ManualDeadlineRange } from './manualDeadlineRange.js';
 import type { StaffPdfMarketplace } from './staffPdfMarketplace.js';
 
@@ -29,6 +29,7 @@ export interface StaffManualOrdersApi {
   lookup(barcodes: string[]): Promise<Record<string, ManualOrderStatus>>;
   importSharedWorksheet?(sourceId: string, orders: WorksheetOrder[], progress?: (completed: number) => void): Promise<void>;
   listSharedWorksheet?(): Promise<WorksheetSelection[]>;
+  clearSharedWorksheet?(orders: WorksheetClearTarget[]): Promise<WorksheetClearResult>;
   recordWorksheet(sourceId: string, orders: ManualWorksheetOrder[]): Promise<void>;
 }
 export function manualOrderStage(entry: ManualLabelEntry, statuses: Record<string, ManualOrderStatus>, queued: ReadonlySet<string> = new Set()): 'todo' | 'done' | 'review' | 'unknown' {

@@ -118,7 +118,7 @@ export default function StaffSpreadsheetCsv({
         const column = key === "origem" ? originMapping : mapping[key] ?? "";
         const index = staffSheetColumn(column, current.columns, header);
         if (
-          (column.trim() || key === "modelo" || (shared && key === "barcode")) && index < 0
+          (column.trim() || key === "modelo" || (shared && review && key === "barcode")) && index < 0
         )
           throw new Error(`Informe uma coluna válida para ${label}.`);
         return [key, index] as const;
@@ -140,8 +140,8 @@ export default function StaffSpreadsheetCsv({
       if (!draft.sourceIds?.[draft.sheet]) await save(previous => previous?.id === draft.id ? { ...previous, sourceIds: { ...previous.sourceIds, [draft.sheet]: sourceId } } : previous);
       const conversion = convertStaffWorkbook({ rows: data, columns, orderColumn: orderIndex, firstRow: start, sourceId,
         name: `${name}-${current.name}`, workbookId: draft.id, sheet: draft.sheet, bases: library.bases, layouts: library.layouts, truncated: library.truncated });
-      await onConvert(conversion, review);
-      if (!review && !shared) {
+      if (review || !shared) await onConvert(conversion, review);
+      if (!review) {
         const rows = conversion.rows;
         const csv = selectedColumnsCsv(rows, conversion.rows[0].map((_, index) => index), ",");
         downloadPersonalization(new Blob([csv], { type: "text/csv;charset=utf-8" }), conversion.name);
@@ -231,12 +231,12 @@ export default function StaffSpreadsheetCsv({
             >
               {shared ? "Importar pedidos da planilha" : "Converter e revisar pedidos"}
             </button>
-            {!shared && <button
+            <button
               className="rounded-xl border border-gray-700 px-5 py-3"
               onClick={() => void convert(false)}
             >
               Baixar CSV selecionado
-            </button>}
+            </button>
           </div>
         </fieldset>
       )}

@@ -7,7 +7,7 @@ import { PRODUCTION_ORDERS } from '../lib/workshopProduction.js';
 import { MANUAL_ORDERS, type ManualOrderStatus, type ManualWorksheetOrder } from '../lib/workshopManualOrders.js';
 import { readWorksheetLibrary } from './workshopWorksheetLibrary.js';
 import { worksheetResolver, type WorksheetLibrary } from '../lib/workshopWorksheet.js';
-import { worksheetRouting, pendingManualBatch, recordSharedWorksheet, listSharedWorksheet, type StoredWorksheet } from './workshopWorksheet.js';
+import { worksheetRouting, pendingManualBatch, recordSharedWorksheet, listSharedWorksheet, clearSharedWorksheet, type StoredWorksheet } from './workshopWorksheet.js';
 import { productionOrderId, reconcileProduction } from './workshopProduction.js';
 import type { WorkActor } from './workRouter.js';
 import { isStaffPdfMarketplace } from '../lib/staffPdfMarketplace.js';
@@ -103,6 +103,9 @@ export function workshopManualOrdersRouter(database: () => Firestore, now = () =
   });
   router.post('/worksheet-list', (req, res, next) => {
     void listSharedWorksheet(database(), req.body?.cursor).then(value => res.json(value)).catch(next);
+  });
+  router.post('/worksheet-clear', (req, res, next) => {
+    void clearSharedWorksheet(database(), req.body?.orders, res.locals.user, now()).then(value => res.json(value)).catch(next);
   });
   router.post('/worksheet', (req, res, next) => {
     void recordManualWorksheet(database(), req.body?.sourceId, req.body?.orders, res.locals.user, now()).then(() => res.json({ ok: true })).catch(next);

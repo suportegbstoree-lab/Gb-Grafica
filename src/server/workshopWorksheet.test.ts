@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import { memoryFirestore } from '../../test/helpers/memoryFirestore.js';
 import { defaultPdfLayout } from '../lib/staffPdf.js';
 import { convertStaffWorkbook } from '../lib/staffWorkbookConversion.js';
-import { worksheetOrders } from '../lib/workshopWorksheet.js';
+import { worksheetOrders, worksheetCsvRows } from '../lib/workshopWorksheet.js';
 import type { WorksheetOrder } from '../lib/workshopWorksheet.js';
-import { recordSharedWorksheet, listSharedWorksheet, prepareWorksheetBatch } from './workshopWorksheet.js';
+import { recordSharedWorksheet, listSharedWorksheet, prepareWorksheetBatch, clearSharedWorksheet } from './workshopWorksheet.js';
 import { checkManualOrder, manualOrderStatus, manualOrderRef, recordManualWorksheet, prepareManualCompletion } from './workshopManualOrders.js';
 import { readManualDesignMetrics } from './workshopManualMetrics.js';
 import { productionBinding, importProductionOrders, productionOrderId, applyProductionEvent, newProductionEvent } from './workshopProduction.js';
 import { PRODUCTION_ORDERS, PRODUCTION_EVENTS } from '../lib/workshopProduction.js';
+import { selectedColumnsCsv } from '../lib/spreadsheetCsv.js';
+import { parseStaffPdfCsv } from '../lib/staffPdfCsv.js';
 import { labelTrackingIndex } from './staffLabelTracking.js';
 
 const actor = { uid: 'ana', permissions: ['documents.generate'], admin: false } as any;
@@ -60,13 +62,16 @@ test('500 etiquetas e pedidos: 350 automáticos, 150 manuais; sem duplicar por r
 test('importação em qualquer ordem, vínculo tardio, base tardia, pedido misto e exclusão', async () => {
   const f = fixture(), a = order('BR000001', 'Kit'), b = order('BR000002', 'Foto'), mixed = order('BR000003', 'Kit', 2);
   mixed.items.push(order(mixed.barcode, 'Foto').items[0]);
-  await f.save([a, b, mixed]); assert.ok((await f.list()).every(o => o.route === 'unlinked'));
+  await f.save([a, b, mixed]);
+  const first = await f.list(); assert.ok(first.every(o => o.labelLinked === false));
+  assert.equal(first.find(o => o.barcode === a.barcode)!.route, 'automatic');
+  assert.equal(first.filter(o => o.route === 'unlinked').length, 2);
   const aPage = f.label(a.barcode); f.label(b.barcode); f.label(mixed.barcode);
   const by = async (barcode: string) => (await f.list()).find(o => o.barcode === barcode)!;
   assert.equal((await by(a.barcode)).route, 'automatic'); assert.equal((await by(b.barcode)).route, 'manual');
   assert.equal((await by(mixed.barcode)).route, 'manual');
   f.base('Foto', 'd'.repeat(32), 'e'.repeat(32)); assert.equal((await by(mixed.barcode)).items.length, 3);
-  f.docs.set(aPage, { ...f.docs.get(aPage), excluded: true }); assert.equal((await by(a.barcode)).route, 'unlinked');
+  f.docs.set(aPage, { ...f.docs.get(aPage), excluded: true }); assert.equal((await by(a.barcode)).route, 'automatic'); assert.equal((await by(a.barcode)).labelLinked, false);
 });
 
 test('protege unidade pronta, impede duas publicações e preserva vínculo e produção diante do CSV legado', async () => {
@@ -140,4 +145,57 @@ test('uma fila antiga não pode gerar texto anterior após reimportação do mes
   const job = { barcode: a.barcode, baseId, layoutId };
   await assert.rejects(f.db.runTransaction(tx => prepareWorksheetBatch(f.db, tx, job, binding, undefined, before.version)), /pedido foi atualizado/);
   await f.db.runTransaction(async tx => { await prepareWorksheetBatch(f.db, tx, job, binding, undefined, after.version); });
+});
+
+test('CSV e fabricação independem da etiqueta; unidades sem base continuam exportáveis e vínculo tardio reconhece lote feito', async () => {
+  const f = fixture(), a = order('0000000123', 'Kit', 2), b = order('BR000002', 'SEM BASE');
+  a.items[0].text = 'Ana "Maria", Silva';
+  await f.save([a, b]);
+  const pending = await f.list();
+  assert.equal(pending.find(o => o.barcode === a.barcode)!.route, 'automatic');
+  assert.equal(pending.find(o => o.barcode === b.barcode)!.route, 'unlinked');
+  const rows = worksheetCsvRows(pending);
+  assert.equal(rows.length, 4);
+  assert.deepEqual(parseStaffPdfCsv(selectedColumnsCsv(rows, [0,1,2,3,4,5,6], ',')), rows);
+  assert.equal(rows.filter(row => row[1] === a.barcode).length, 2);
+  assert.ok(rows.some(row => row[1] === b.barcode && row[2] === 'SEM BASE'));
+  const bindings = a.items.map(item => productionBinding({ barcode: a.barcode, unitKey: item.unitKey }, a.barcode)!);
+  for (const [index, binding] of bindings.entries()) await f.db.runTransaction(async tx => {
+    const prepared = await prepareWorksheetBatch(f.db, tx, { barcode: a.barcode, baseId, layoutId }, binding, { batchId: 'lote', itemId: String(index) }, 1);
+    prepared.write();
+  });
+  f.docs.set(PRODUCTION_EVENTS + '/receipt', newProductionEvent('lote', 'hash', bindings, now));
+  await applyProductionEvent(f.db, 'receipt', now);
+  const page = f.label(a.barcode);
+  assert.equal((await manualOrderStatus(f.db, a.barcode)).done, true);
+  assert.ok(f.docs.has(page));
+  assert.equal(worksheetCsvRows(await f.list()).length, 2);
+});
+
+test('limpeza seletiva preserva etiquetas e vínculos de lotes, rejeita versões antigas e permite reimportação', async () => {
+  const f = fixture(), a = order('BR000001', 'Kit'), b = order('BR000002', 'Kit'), c = order('BR000003', 'Kit', 2), d = order('BR000004', 'Kit'), e = order('BR000005', 'Kit'), g = order('BR000006', 'Kit');
+  b.items[0].text = 'X'.repeat(501); const label = f.label(b.barcode);
+  f.label(e.barcode);
+  await f.save([a,b,c,d,e,g]);
+  const targets = (await f.list()).map(({ barcode, version }) => ({ barcode, version }));
+  const bind = productionBinding({ barcode: c.barcode, unitKey: c.items[0].unitKey }, c.barcode)!;
+  await f.db.runTransaction(async tx => { const prepared = await prepareWorksheetBatch(f.db, tx, { barcode: c.barcode, baseId, layoutId }, bind, { batchId: 'lote', itemId: '1' }, 1); prepared.write(); });
+  const dRef = manualOrderRef(f.db, d.barcode).path;
+  f.docs.set(dRef, { ...f.docs.get(dRef), reviewBatchId: 'lote-ativo', reviewBatchExpiresAt: Date.now() + 60_000 });
+  g.items[0].text = 'Atualizado'; await f.save([g]);
+  const result = await clearSharedWorksheet(f.db, targets, actor, Date.now());
+  assert.deepEqual(new Set(result.removed), new Set([a.barcode, b.barcode]));
+  assert.equal(result.skipped.length, 4);
+  assert.ok(f.docs.has(label));
+  assert.equal((await manualOrderStatus(f.db, b.barcode)).inWorksheet, false);
+  assert.equal((await manualOrderStatus(f.db, c.barcode)).inWorksheet, true);
+  await checkManualOrder(f.db, b.barcode);
+  assert.ok(!(await f.list()).some(order => result.removed.includes(order.barcode)));
+  const binding = productionBinding({ barcode: a.barcode, unitKey: a.items[0].unitKey }, a.barcode)!;
+  const job = { barcode: a.barcode, baseId, layoutId };
+  await assert.rejects(f.db.runTransaction(tx => prepareWorksheetBatch(f.db, tx, job, binding, undefined, 1)), /removido/);
+  await f.save([a]);
+  assert.equal((await f.list()).find(o => o.barcode === a.barcode)!.version, 3);
+  await assert.rejects(f.db.runTransaction(tx => prepareWorksheetBatch(f.db, tx, job, binding, undefined, 1)), /atualizado/);
+  await f.db.runTransaction(tx => prepareWorksheetBatch(f.db, tx, job, binding, undefined, 3));
 });

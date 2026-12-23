@@ -227,15 +227,15 @@ test('importação centralizada separa etiquetas por base e produz somente os pr
   await expect(page.getByText('4 pedidos importados.', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Ir para Oficina de PDFs' }).click();
   await area(page, 'Fazer planilha', 'csv');
-  await expect(page.getByText('2 pedidos disponíveis')).toBeVisible();
+  await expect(page.getByText('3 pedidos disponíveis')).toBeVisible();
   await expect(page.getByText('1 manuais · 1 aguardando etiqueta')).toBeVisible();
   await page.getByRole('checkbox', { name: /23\/12\/2026/ }).check();
-  await expect(page.getByRole('button', { name: 'Enviar 2 unidades à fila de fabricação' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Enviar 3 unidades à fila de fabricação' })).toBeEnabled();
   const report = await download(page, 'Baixar relatório PDF'); expect((await PDFDocument.load(report.bytes)).getPageCount()).toBeGreaterThan(0);
-  await page.getByRole('button', { name: 'Enviar 2 unidades à fila de fabricação' }).click();
-  await expect(page.getByRole('article')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Enviar 3 unidades à fila de fabricação' }).click();
+  await expect(page.getByRole('article')).toHaveCount(3);
   await page.getByRole('button', { name: 'Processar fila', exact: true }).click();
-  await expect.poll(async () => (await (await request.get(root + '/inspect')).json()).items.filter((item: any) => item.status === 'ready').length, { timeout: 60000 }).toBe(2);
+  await expect.poll(async () => (await (await request.get(root + '/inspect')).json()).items.filter((item: any) => item.status === 'ready').length, { timeout: 60000 }).toBe(3);
   await area(page, 'Fazer planilha', 'csv');
   await expect(page.getByText('1 pedidos disponíveis')).toBeVisible();
   await area(page, 'Pedidos manuais', 'manual');
@@ -249,7 +249,7 @@ test('importação centralizada separa etiquetas por base e produz somente os pr
   await page.getByRole('dialog', { name: 'Prévia da etiqueta' }).getByRole('button', { name: 'Editar pedido' }).click();
   await expect(page.getByTestId('free-pdf-canvas')).toBeVisible();
   await page.getByRole('button', { name: 'Adicionar à fila principal' }).click();
-  await expect(page.getByRole('article')).toHaveCount(3);
+  await expect(page.getByRole('article')).toHaveCount(4);
   await page.getByRole('button', { name: 'Processar fila', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Pedido Feito', exact: true })).toBeVisible({ timeout: 60000 });
   const state = await (await request.get(root + '/inspect')).json();
@@ -260,4 +260,39 @@ test('importação centralizada separa etiquetas por base e produz somente os pr
   await expect(page.getByRole('button', { name: /^Adesivos/ })).toContainText('0 etiqueta(s)');
   await page.getByLabel('Ordenar categorias').selectOption('done');
   await expect(page.getByRole('button', { name: /^Adesivos/ })).toContainText('1 etiqueta(s)');
+});
+
+test('Fazer planilha exporta pedidos sem etiqueta por prazo e limpa pendências selecionadas', async ({ page }) => {
+  const scope = randomUUID();
+  await page.goto('/__e2e/manual-orders?labels&scope=' + scope);
+  await expect(page.getByLabel('Arquivo XLSX', { exact: true })).toBeEnabled();
+  await page.getByLabel('Arquivo XLSX', { exact: true }).setInputFiles({ name: 'Sem etiquetas.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: workbook([
+    ['001', 'Kit de teste', 'BR00000000011', 'ANA', '2026-12-23', '2', 'Shopee'],
+    ['002', 'SEM BASE', 'BR00000000012', 'BIA', '2026-12-23', '1', 'Shopee'],
+    ['003', 'Kit de teste', 'BR00000000013', 'EVA', '2026-12-24', '1', 'Shopee'],
+  ]) });
+  const directCsv = parseStaffPdfCsv((await download(page, 'Baixar CSV selecionado')).bytes.toString('utf8'));
+  expect(directCsv).toHaveLength(5);
+  await page.getByRole('button', { name: 'Importar pedidos da planilha' }).click();
+  await expect(page.getByText('3 pedidos importados.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Ir para Oficina de PDFs' }).click();
+  await area(page, 'Fazer planilha', 'csv');
+  await expect(page.getByText('2 pedidos disponíveis')).toBeVisible();
+  await page.getByRole('checkbox', { name: /23\/12\/2026/ }).check();
+  await expect(page.getByRole('button', { name: 'Enviar 2 unidades à fila de fabricação' })).toBeEnabled();
+  const csv = parseStaffPdfCsv((await download(page, 'Baixar CSV')).bytes.toString('utf8'));
+  expect(csv.slice(1).map(row => row[1]).sort()).toEqual(['BR00000000011', 'BR00000000011', 'BR00000000012']);
+  await page.getByText('Pedidos aguardando vínculo ou revisão', { exact: false }).click();
+  await page.getByRole('checkbox', { name: 'Selecionar pedido BR00000000012' }).check();
+  await page.getByRole('button', { name: 'Excluir selecionados (1)', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirmar exclusão', exact: true }).click();
+  await expect(page.getByText('1 pedido(s) removido(s) da planilha compartilhada.', { exact: true })).toBeVisible();
+  await expect(page.getByText('0 manuais · 2 aguardando etiqueta')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Ir para Oficina de PDFs' }).click();
+  await area(page, 'Fazer planilha', 'csv');
+  await expect(page.getByText('0 manuais · 2 aguardando etiqueta')).toBeVisible();
+  await page.getByRole('checkbox', { name: /23\/12\/2026/ }).check();
+  const remaining = parseStaffPdfCsv((await download(page, 'Baixar CSV')).bytes.toString('utf8'));
+  expect(remaining.slice(1).map(row => row[1])).toEqual(['BR00000000011','BR00000000011']);
 });

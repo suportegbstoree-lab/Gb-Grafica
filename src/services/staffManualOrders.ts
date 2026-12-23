@@ -29,6 +29,14 @@ export function manualOrdersClient(request = staffPdfRequest): StaffManualOrders
       } while (cursor);
       return orders;
     },
+    async clearSharedWorksheet(orders) {
+      const result: Awaited<ReturnType<NonNullable<StaffManualOrdersApi['clearSharedWorksheet']>>> = { removed: [], skipped: [] };
+      for (let start = 0; start < orders.length; start += 25) {
+        const response = await request('/manual-orders/worksheet-clear', { orders: orders.slice(start, start + 25) });
+        result.removed.push(...response.removed); result.skipped.push(...response.skipped);
+      }
+      return result;
+    },
     async recordWorksheet(sourceId, orders) {
       for (let start = 0; start < orders.length; start += 25) await request('/manual-orders/worksheet', { sourceId, orders: orders.slice(start, start + 25) });
     },
