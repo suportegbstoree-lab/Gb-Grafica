@@ -1,3 +1,5 @@
+import { CORPORATE_DOMAIN } from './lib/corporateStaff';
+import { activateCorporateStaffSession } from './services/staffService';
 import AccountNameSetup from './components/AccountNameSetup';
 import { needsAccountName } from './lib/firebaseEmailAuthentication';
 import AccountVerification from './components/AccountVerification';
@@ -107,6 +109,7 @@ export default function App() {
     let currentUid: string | null = null;
     let adminAllowed = false;
     let staffOrdersAllowed = false;
+    let activationUid: string | null = null;
     const unsubscribe = onIdTokenChanged(auth, (sessionUser) => {
       const pendingVerification = sessionUser && !sessionUser.emailVerified &&
         sessionUser.providerData.some(provider => provider.providerId === 'password') ? sessionUser : null;
@@ -118,6 +121,17 @@ export default function App() {
       stopAuthorization(); stopStaffAuthorization();
       setUser(firebaseUser);
       if (firebaseUser) void prepareEmailSession(firebaseUser).catch(() => console.warn('[Email] A preparação dos avisos está indisponível.'));
+      if (!firebaseUser) activationUid = null;
+      if (firebaseUser?.emailVerified && firebaseUser.email?.toLowerCase().endsWith('@' + CORPORATE_DOMAIN) && activationUid !== firebaseUser.uid) {
+        activationUid = firebaseUser.uid;
+        void activateCorporateStaffSession(firebaseUser).then(async activated => {
+          if (activated && auth.currentUser?.uid === firebaseUser.uid) {
+            // A grant rotates claims and may revoke the original session. In that
+            // case Firebase requests a new sign-in; invite mail explains this.
+            await firebaseUser.getIdToken(true);
+          }
+        }).catch(() => console.warn('[GB Access] Não foi possível atualizar o convite nesta sessão. Entre novamente.'));
+      }
       if ((firebaseUser?.uid || null) !== currentUid) {
         currentUid = firebaseUser?.uid || null;
         adminAllowed = false; staffOrdersAllowed = false;

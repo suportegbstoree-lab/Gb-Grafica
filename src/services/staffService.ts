@@ -1,3 +1,5 @@
+import type { CorporateStaffInput, CorporateStaffInvite } from '../lib/corporateStaff';
+import type { User } from 'firebase/auth';
 import { auth } from '../firebase';
 import { apiFetch } from './apiClient';
 import { apiErrorMessage, type ApiErrorPayload } from '../lib/apiError';
@@ -6,6 +8,9 @@ import type { StaffOverview, StaffRoleId, StaffRoleView, StaffPermission, Assign
 export interface StaffAssignmentResult { changed: boolean; uid: string; email: string; role: AssignedRole; notification: { id?: string; status: string }; }
 export interface StaffAdministrationApi {
   load(): Promise<StaffOverview>;
+  createCorporate?(input: CorporateStaffInput): Promise<CorporateStaffInvite>;
+  retryCorporate?(id: string): Promise<CorporateStaffInvite>;
+  cancelCorporate?(id: string): Promise<void>;
   saveRole(id: StaffRoleId, permissions: StaffPermission[], expectedRevision: string | null, name?: string): Promise<StaffRoleView>;
   deleteMember(uid: string): Promise<void>;
   deleteRole(id: StaffRoleId, expectedRevision: string | null): Promise<void>;
@@ -25,9 +30,24 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
   return data as T;
 }
 export const staffAdministrationApi: StaffAdministrationApi = {
+  createCorporate: input => request('/corporate/create', input),
+  retryCorporate: id => request('/corporate/' + encodeURIComponent(id) + '/retry', {}),
+  cancelCorporate: id => request('/corporate/' + encodeURIComponent(id) + '/cancel', {}),
   deleteMember: uid => request(`/members/${encodeURIComponent(uid)}/delete`, {}),
   deleteRole: (id, expectedRevision) => request(`/roles/${encodeURIComponent(id)}/delete`, { expectedRevision }),
   saveName: (uid, name) => request(`/profiles/${encodeURIComponent(uid)}`, { name }),
   load: () => request(''), saveRole: (id, permissions, expectedRevision, name) => request(`/roles/${encodeURIComponent(id)}`, { permissions, expectedRevision, name }),
   assign: (email, role, name) => request('/assign', { email, role, name }), retryNotification: id => request(`/notifications/${encodeURIComponent(id)}/retry`, {}),
 };
+
+
+export async function activateCorporateStaffSession(user: User): Promise<boolean> {
+  const response = await apiFetch('/api/account/corporate/activate', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await user.getIdToken()}`, 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  if (!response.ok) throw new Error('Não foi possível conferir o convite corporativo.');
+  const data = await response.json();
+  return data.activated === true;
+}

@@ -1,3 +1,4 @@
+import CorporateStaffManagement from './CorporateStaffManagement';
 import AdminHelp from './AdminHelp';
 import AdminActionButton from './AdminActionButton';
 import { ChevronDown, Save, Trash2 } from 'lucide-react';
@@ -84,6 +85,7 @@ export default function StaffManagement({ api = staffAdministrationApi, view }: 
       {!overview.emailConfigured && <AdminHelp title="Sobre os avisos por e-mail"><p>Os avisos por e-mail ainda não estão configurados. Você pode atualizar os acessos normalmente.</p></AdminHelp>}
       {Boolean(overview.notifications?.length) && <section className="space-y-3 rounded-xl border border-amber-500/30 p-4"><h3 className="text-sm font-bold">Avisos por e-mail pendentes</h3>{overview.notifications!.map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 text-xs"><span className="break-all">{item.email} · {new Date(item.createdAt).toLocaleString('pt-BR')}</span><button type="button" onClick={() => void run(async () => { const value = await api.retryNotification(item.id); if (alive.current) setNotification({ id: item.id, ...value }); await reload(); })} className="font-bold text-pink-400">Reenviar aviso pendente</button></div>)}</section>}
       {dirtyRoles.current.size > 0 && <p className="text-xs text-amber-300">Salve as permissões alteradas antes de atribuir funções.</p>}
+      {overview.corporate && <CorporateStaffManagement configuration={overview.corporate} roles={overview.roles} api={api} onReload={reload} disabled={dirtyRoles.current.size > 0} />}
       <form onSubmit={event => { event.preventDefault(); void assign(email, role, name); }} className="grid gap-4 rounded-xl border border-gray-800 bg-[#111111] p-5 sm:grid-cols-2">
         <label className="text-xs text-gray-400">Nome do funcionário<input aria-label="Nome do funcionário" required minLength={2} maxLength={120} value={name} onChange={event => setName(event.target.value)} className="ui-field mt-2 h-10 w-full min-w-0 border border-gray-700 bg-black text-white" /></label>
         <label className="text-xs text-gray-400">E-mail cadastrado<input type="email" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} className="ui-field mt-2 h-10 w-full min-w-0 border border-gray-700 bg-black text-white" /></label>

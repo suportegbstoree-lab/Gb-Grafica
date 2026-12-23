@@ -1,3 +1,4 @@
+import type { CorporateStaffInvite } from '../lib/corporateStaff';
 import AccountNameSetup from '../components/AccountNameSetup';
 import ManualOrdersFixture from './ManualOrdersFixture';
 import { fixtureNfeAdminApi } from './nfeFixture';
@@ -372,8 +373,16 @@ function AdminFixture({ permissionOverride }: { permissionOverride?: import('../
   const fixturePermissions = permissionOverride ?? (fixtureRole === 'administrator' ? [] : DEFAULT_ROLE_PERMISSIONS[fixtureRole]);
   const rolePolicies = React.useRef(new Map<StaffRoleId, StaffRoleView>((['designer', 'product-manager'] as const).map(id => [id, { id, schemaVersion: 1, configured: true, enabled: true, revision: (id === 'designer' ? 'a' : 'b').repeat(32), permissions: [...DEFAULT_ROLE_PERMISSIONS[id]], updatedAt: '', updatedBy: '' }])));
   const members = React.useRef<StaffMember[]>([{ uid: 'fixture-admin', email: 'admin@example.com', name: 'Administrador Teste', role: 'administrator', enabled: true, canChangeRole: false }]);
+  const corporateFixture = new URLSearchParams(location.search).has('corporate-email');
+  const corporateInvites = React.useRef<CorporateStaffInvite[]>([]);
   const staffApi = React.useMemo<StaffAdministrationApi>(() => ({
-    async load() { return { roles: structuredClone([...rolePolicies.current.values()].filter(value => !value.deleted)), members: structuredClone(members.current), emailConfigured: false, truncated: false }; },
+    async load() { return { roles: structuredClone([...rolePolicies.current.values()].filter(value => !value.deleted)), members: structuredClone(members.current), emailConfigured: false, truncated: false, ...(corporateFixture ? { corporate: { enabled: true, domain: 'gblgrafica.com.br', invitationConfigured: true, invites: structuredClone(corporateInvites.current) } } : {}) }; },
+    async createCorporate(input) {
+      const invite: CorporateStaffInvite = { id: crypto.randomUUID(), email: input.localPart + '@gblgrafica.com.br', name: input.name, role: input.role, stage: 'awaiting-activation', invitation: 'accepted', createdAt: new Date().toISOString() };
+      corporateInvites.current = [...corporateInvites.current, invite]; return invite;
+    },
+    async retryCorporate(id) { return corporateInvites.current.find(item => item.id === id)!; },
+    async cancelCorporate(id) { corporateInvites.current = corporateInvites.current.filter(item => item.id !== id); },
     async deleteMember(uid) { members.current = members.current.filter(member => member.uid !== uid); },
     async deleteRole(id, expectedRevision) {
       const value = rolePolicies.current.get(id); if (!value || value.revision !== expectedRevision) throw new Error('Este cargo mudou. Atualize a lista antes de excluir.');

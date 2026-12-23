@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { UserRecord } from 'firebase-admin/auth';
+import { memoryFirestore } from '../../test/helpers/memoryFirestore.js';
+import { activateCorporateStaff, cancelCorporateStaffInvite, cancelCorporateStaffInviteForEmail, corporateStaffActivationPending, corporateInviteId, corporateStaffOverview, finishCorporateStaff, parseCorporateStaffInput, provisionCorporateStaff, type CorporateStaffDeps } from './corporateStaff.js';
+import { PurelymailError } from './purelymail.js';
+
+const input = { localPart: 'ana', name: 'Ana Teste', role: 'designer', mailboxPassword: 'MailboxLong1!234' };
+const email = 'ana@gblgrafica.com.br';
+const recordPath = '_corporateStaffInvites/' + corporateInviteId(email);
+function fixture() {
+  const { db, docs } = memoryFirestore();
+  const accounts = new Map<string, UserRecord>();
+  const calls = { mail: 0, auth: 0, invite: 0, grants: [] as string[] };
+  const missing = () => Object.assign(new Error('missing'), { code: 'auth/user-not-found' });
+  const deps: CorporateStaffDeps = {
+    db, domain: 'gblgrafica.com.br',
+    auth: {
+      async getUser(uid: string) { const account = accounts.get(uid); if (!account) throw missing(); return account; },
+      async getUserByEmail(target: string) { const account = [...accounts.values()].find(u => u.email === target); if (!account) throw missing(); return account; },
+      async createUser(properties) {
+        calls.auth++;
+        assert.equal(properties.emailVerified, false);
+        assert.notEqual(properties.password, input.mailboxPassword);
+        const account = { uid: properties.uid, email: properties.email, emailVerified: false, disabled: false } as UserRecord;
+        accounts.set(account.uid, account); return account;
+      },
+      async generatePasswordResetLink() { return 'https://example.invalid/action'; },
+    },
+    async createMailbox(localPart, password) { calls.mail++; assert.equal(localPart, input.localPart); assert.equal(password, input.mailboxPassword); },
+    async checkRole(role) { if (!['designer','administrator','none'].includes(role)) throw new Error('role unavailable'); },
+    async creatorStillAdmin() { return true; },
+    async hasExistingAccess() { return false; },
+    async grantRole(uid, role) { calls.grants.push(uid + ':' + role); },
+    async sendInvitation(target) { assert.equal(target, email); calls.invite++; return true; },
+  };
+  const identity = (verified = true) => {
+    const uid = String(docs.get(recordPath)?.uid);
+    const account = accounts.get(uid)!;
+    accounts.set(uid, { ...account, emailVerified: verified } as UserRecord);
+    return { uid, email, email_verified: verified };
+  };
+  return { deps, docs, calls, accounts, identity };
+}
+test('corporate input refuses other domains, aliases, invalid role and weak password', () => {
+  for (const change of [{ localPart: 'ana@evil.com' }, { localPart: 'ana+alias' }, { localPart: '../ana' }, { role: 'root' }, { mailboxPassword: 'weak' }, { name: 'Ana' }, { domain: 'another.com' }]) assert.throws(() => parseCorporateStaffInput({ ...input, ...change }));
+  assert.equal(parseCorporateStaffInput(input).localPart, 'ana');
+});
+test('creates mailbox and unverified Firebase user once, never persists credentials, then grants only to verified reserved UID', async () => {
+  const { deps, docs, calls, identity } = fixture();
+  const result = await provisionCorporateStaff(deps, 'creator', input);
+  assert.equal(result.stage, 'awaiting-activation'); assert.equal(result.invitation, 'accepted');
+  assert.equal(calls.mail, 1); assert.equal(calls.auth, 1); assert.equal(calls.grants.length, 0);
+  assert.ok(!JSON.stringify([...docs]).includes(input.mailboxPassword));
+  assert.ok(!JSON.stringify(result).includes(input.mailboxPassword));
+  await assert.rejects(provisionCorporateStaff(deps, 'creator', input));
+  assert.equal(await activateCorporateStaff(deps, identity(false)), false);
+  assert.equal(await activateCorporateStaff(deps, { ...identity(), uid: 'other' }), false);
+  assert.equal(await corporateStaffActivationPending(deps.db, identity()), true);
+  assert.equal(await activateCorporateStaff(deps, identity()), true);
+  assert.equal(calls.grants.length, 1);
+  assert.equal(await activateCorporateStaff(deps, identity()), false);
+  assert.equal((await corporateStaffOverview(deps.db)).invites.length, 0);
+});
+test('existing Firebase email is never adopted and invalid role has no mailbox side effects', async () => {
+  const { deps, calls, accounts } = fixture();
+  accounts.set('existing', { uid: 'existing', email, emailVerified: true } as UserRecord);
+  await assert.rejects(provisionCorporateStaff(deps, 'creator', input));
+  await assert.rejects(provisionCorporateStaff(deps, 'creator', { ...input, role: 'deleted-role' }));
+  assert.equal(calls.mail, 0);
+});
+test('provider rejection is retryable but ambiguous creation is never retried automatically', async () => {
+  const { deps, docs, calls } = fixture();
+  deps.createMailbox = async () => { throw new PurelymailError(false); };
+  await assert.rejects(provisionCorporateStaff(deps, 'creator', input));
+  assert.equal(docs.has(recordPath), false);
+  deps.createMailbox = async () => { throw new PurelymailError(true); };
+  await assert.rejects(provisionCorporateStaff(deps, 'creator', input));
+  assert.equal(docs.get(recordPath)?.stage, 'mailbox-uncertain');
+  await assert.rejects(finishCorporateStaff(deps, corporateInviteId(email)));
+  await assert.rejects(provisionCorporateStaff(deps, 'creator', input));
+  assert.equal(calls.auth, 0);
+});
+test('Firebase outage and failed delivery preserve the mailbox and support a retry without duplicating it', async () => {
+  const { deps, docs, calls } = fixture();
+  const createUser = deps.auth.createUser;
+  deps.auth.createUser = async () => { throw new Error('outage'); };
+  await assert.rejects(provisionCorporateStaff(deps, 'creator', input));
+  assert.equal(docs.get(recordPath)?.stage, 'mailbox-ready');
+  deps.auth.createUser = createUser;
+  deps.sendInvitation = async () => false;
+  assert.equal((await finishCorporateStaff(deps, corporateInviteId(email))).invitation, 'pending');
+  deps.sendInvitation = async () => true;
+  assert.equal((await finishCorporateStaff(deps, corporateInviteId(email))).invitation, 'accepted');
+  assert.equal(calls.mail, 1); assert.equal(calls.auth, 1); assert.equal(calls.grants.length, 0);
+});
+test('cancel, manual update, revocation, disabled creator and unverified Auth account prevent automatic granting', async () => {
+  for (const scenario of ['cancel', 'manual', 'revoked', 'creator', 'unverified']) {
+    const { deps, calls, docs, identity } = fixture();
+    const invite = await provisionCorporateStaff(deps, 'creator', input);
+    let user = identity();
+    if (scenario === 'cancel') await cancelCorporateStaffInvite(deps.db, invite.id);
+    if (scenario === 'manual') await cancelCorporateStaffInviteForEmail(deps.db, email);
+    if (scenario === 'revoked') deps.hasExistingAccess = async () => true;
+    if (scenario === 'creator') deps.creatorStillAdmin = async () => false;
+    if (scenario === 'unverified') { identity(false); user = { ...user, email_verified: true }; }
+    assert.equal(await activateCorporateStaff(deps, user), false);
+    assert.equal(calls.grants.length, 0);
+    assert.equal(docs.get(recordPath)?.stage, scenario === 'unverified' ? 'awaiting-activation' : 'cancelled');
+  }
+});

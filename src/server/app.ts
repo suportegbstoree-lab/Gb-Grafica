@@ -1,3 +1,5 @@
+import { corporateMailboxCreator, corporateStaffOverview, corporateStaffActivationPending, provisionCorporateStaff, finishCorporateStaff, cancelCorporateStaffInvite, cancelCorporateStaffInviteForEmail, activateCorporateStaff, sendCorporateStaffInvitation, type CorporateStaffDeps } from './corporateStaff.js';
+import { CORPORATE_DOMAIN } from '../lib/corporateStaff.js';
 import { closeCustomerAccount, CLOSED_CUSTOMER_ACCOUNTS } from './customerAccountDeletion.js';
 import { OperationsError } from '../lib/operations.js';
 import { requiresVerifiedEmail } from '../lib/accountAuthentication.js';
@@ -2220,9 +2222,94 @@ app.get('/api/payment-status/:orderId', requireAppCheck, async (req, res) => {
 	}
 });
 
+function corporateStaffDependencies(): CorporateStaffDeps {
+  const { db, auth } = getAdminServices();
+  const mail = corporateMailboxCreator(), staff = createStaffBackend(), admin = createAdminAccessBackend();
+  return {
+    db, auth, domain: mail.domain, createMailbox: mail.createMailbox,
+    async checkRole(role) {
+      if (role === 'none' || role === 'administrator') return;
+      if (!isStaffRoleId(role)) throw new StaffAccessError(422, 'Cargo inválido.');
+      const records = await Promise.all(staff.stores.map(store => store.readRole(role)));
+      if (records.every(value => !value) && Object.hasOwn(DEFAULT_ROLE_PERMISSIONS, role)) return;
+      const primary = records[0];
+      if (!primary?.enabled || primary.deleted || primary.deletionPending || records.some(value => !value?.enabled || value.deleted || value.deletionPending || value.revision !== primary.revision))
+        throw new StaffAccessError(409, 'O cargo está indisponível ou não está sincronizado. Confira as permissões.');
+    },
+    async creatorStillAdmin(uid) {
+      try {
+        const account = await auth.getUser(uid);
+        return !account.disabled && account.emailVerified && await staff.isAdmin(uid);
+      } catch (error) {
+        if ((error as { code?: string }).code === 'auth/user-not-found') return false;
+        throw error;
+      }
+    },
+    async hasExistingAccess(uid) {
+      const [staffRecords, adminRecords, profile, account] = await Promise.all([
+        Promise.all(staff.stores.map(store => store.readAccess(uid))),
+        Promise.all(admin.stores.map(store => store.read(uid))),
+        db.collection('users').doc(uid).get(), auth.getUser(uid),
+      ]);
+      return staffRecords.some(Boolean) || adminRecords.some(Boolean) || profile.data()?.role === 'admin' ||
+        account.customClaims?.admin === true || Boolean(account.customClaims?.staffRole || account.customClaims?.gbAdminEpoch || account.customClaims?.gbStaffEpoch);
+    },
+    async grantRole(uid, role, actor) {
+      if (role === 'administrator') await grantAdminAccess(admin, uid, { protected: false });
+      else if (isStaffRoleId(role)) await assignStaffRole(staff, uid, role, actor);
+    },
+    sendInvitation: email => sendCorporateStaffInvitation(auth, email),
+  };
+}
+
+app.post('/api/admin/staff/corporate/create', requireAppCheck, async (req, res) => {
+  try {
+    const actor = await requireAdminUser(req), { db } = getAdminServices();
+    enforceRateLimit(`corporate-create:${actor.uid}`, 6, 60_000);
+    await enforceDistributedRateLimit(db, `corporate-create:${actor.uid}`, 20, 60_000);
+    if (!corporateMailboxCreator().enabled) throw new HttpError(503, 'Configure o Purelymail no servidor.');
+    res.set('Cache-Control', 'private, no-store');
+    const invite = await staffMutation(req, () => provisionCorporateStaff(corporateStaffDependencies(), actor.uid, req.body));
+    res.json(invite);
+  } catch (error) { sendStaffError(res, error); }
+});
+app.post('/api/admin/staff/corporate/:id/retry', requireAppCheck, async (req, res) => {
+  try {
+    const actor = await requireAdminUser(req), { db } = getAdminServices();
+    enforceRateLimit(`corporate-retry:${actor.uid}`, 6, 60_000);
+    await enforceDistributedRateLimit(db, `corporate-retry:${actor.uid}`, 20, 60_000);
+    res.set('Cache-Control', 'private, no-store');
+    res.json(await staffMutation(req, () => finishCorporateStaff(corporateStaffDependencies(), req.params.id)));
+  } catch (error) { sendStaffError(res, error); }
+});
+app.post('/api/admin/staff/corporate/:id/cancel', requireAppCheck, async (req, res) => {
+  try {
+    const actor = await requireAdminUser(req), { db } = getAdminServices();
+    enforceRateLimit(`corporate-cancel:${actor.uid}`, 12, 60_000);
+    await staffMutation(req, () => cancelCorporateStaffInvite(db, req.params.id));
+    res.json({ cancelled: true });
+  } catch (error) { sendStaffError(res, error); }
+});
+// The authenticated employee can activate only their own server-reserved
+// invitation. No email, UID, or role is accepted from the client.
+app.post('/api/account/corporate/activate', requireAppCheck, async (req, res) => {
+  try {
+    const user = await requireFirebaseUser(req), { db } = getAdminServices();
+    enforceRateLimit(`corporate-activate:${user.uid}`, 8, 60_000);
+    res.set('Cache-Control', 'private, no-store');
+    if (!user.email_verified || !user.email?.toLowerCase().endsWith('@' + CORPORATE_DOMAIN)) { res.json({ activated: false }); return; }
+    // Only lock for a valid invite; other corporate users should not contend.
+    if (!await corporateStaffActivationPending(db, user)) { res.json({ activated: false }); return; }
+    const deps = corporateStaffDependencies();
+    const result = await withStaffManagementLock(() => activateCorporateStaff(deps, user));
+    res.json({ activated: result });
+  } catch (error) { sendStaffError(res, error); }
+});
+
 app.get('/api/admin/staff', requireAppCheck, async (req, res) => {
   try {
     const actor = await requireAdminUser(req), { db, auth } = getAdminServices();
+    res.set('Cache-Control', 'private, no-store');
     enforceRateLimit(`staff-list:${actor.uid}`, 30, 60_000);
     const storedRoles = await db.collection(STAFF_ROLES_COLLECTION).get();
     if (storedRoles.docs.filter(doc => doc.data().deleted !== true).length > 200) throw new HttpError(422, 'A loja aceita até 200 cargos.');
@@ -2265,7 +2352,7 @@ app.get('/api/admin/staff', requireAppCheck, async (req, res) => {
     }))).filter(Boolean);
     const pending = await db.collection('_staffNotifications').where('status', '==', 'pending').limit(30).get();
     const notifications = pending.docs.map(doc => ({ id: doc.id, email: textValue(doc.data().email, 254), createdAt: textValue(doc.data().createdAt, 40) }));
-    res.json({ roles, members, notifications, emailConfigured: staffEmailConfigured(), truncated: staff.length > 200 || administrators.size > 200 || active.size > 200 });
+    res.json({ roles, members, notifications, corporate: await corporateStaffOverview(db), emailConfigured: staffEmailConfigured(), truncated: staff.length > 200 || administrators.size > 200 || active.size > 200 });
   } catch (error) { sendStaffError(res, error); }
 });
 
@@ -2313,6 +2400,7 @@ app.post('/api/admin/staff/assign', requireAppCheck, async (req, res) => {
       if (role !== 'none' && (await db.collection(CLOSED_CUSTOMER_ACCOUNTS).doc(target.uid).get()).exists) throw new HttpError(409, 'Esta conta está em processo de exclusão.');
       if (role !== 'administrator' && await createStaffBackend().isProtectedAdmin(target.uid)) throw new HttpError(403, 'Administradores protegidos não podem ter sua função alterada pelo painel.');
       if (target.uid === actor.uid && role !== 'administrator') throw new HttpError(422, 'Sua própria função administrativa não pode ser removida por esta tela.');
+      if (email.endsWith('@' + CORPORATE_DOMAIN)) await cancelCorporateStaffInviteForEmail(db, email);
       if (isStaffRoleId(role)) return (await assignStaffRole(createStaffBackend(), target.uid, role, actor.uid)).changed;
       if (role === 'none') { await revokeAdminAccess(createAdminAccessBackend(), target.uid); return true; }
       const current = (await db.collection(ADMIN_ACCESS_COLLECTION).doc(target.uid).get()).data();
