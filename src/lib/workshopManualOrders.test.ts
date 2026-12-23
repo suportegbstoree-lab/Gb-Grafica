@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { manualLabelEntries, manualCategories, filterManualLabels, type ManualCategorySort } from './workshopManualOrders';
+import { manualLabelEntries, manualCategories, filteredManualCategories, filterManualLabels, type ManualCategorySort } from './workshopManualOrders';
 
 test('categorias contam etiquetas uma vez por categoria, omitem excluídas e mantêm ordem numérica e alfabética', () => {
   const header = { id: 'a'.repeat(64), revision: 'b'.repeat(32), state: 'ready', importedAt: 1 } as any;
@@ -30,4 +30,30 @@ test('busca por prazo usa datas reais, desconhecidos ficam no fim em ambos senti
   assert.deepEqual(filterManualLabels(entries, days, 'SKU1', '2026-12-31', 'name-asc').map(entry => entry.label.number), [2]);
   assert.equal(filterManualLabels(entries, days, '', '2026-12-30', 'name-asc').length, 0);
   assert.equal(entries[0].title, 'Álbum', 'Ordenar não altera a lista original');
+});
+
+test('categorias mostram só pendentes por padrão; feitos e prazos atualizam listas e contagens, inclusive sem categoria', () => {
+  const header = { id: 'a'.repeat(64), revision: 'b'.repeat(32), state: 'ready', importedAt: 1 } as any;
+  const directory = { categories: [{ id: 'one', name: 'Agendas' }, { id: 'two', name: 'Cadernos' }], assignments: { p: 'one', q: 'two' } };
+  const entries = manualLabelEntries([{ header, pages: ['p', 'p', 'q', 'q', 'unknown', 'unknown'].map((key, index) => ({
+    number: index + 1, tracking: { version: 1, barcode: '0000' + index }, products: [{ key, description: 'Pedido ' + index, sku: key, variation: '' }],
+  })) }]);
+  const statuses = {
+    '00000': { inWorksheet: false, done: false, dueDay: '2026-12-23' },
+    '00001': { inWorksheet: false, done: true, dueDay: '2026-12-24' },
+    '00002': { inWorksheet: false, done: false, dueDay: null },
+    '00003': { inWorksheet: true, done: false, dueDay: '2026-12-23' }, // automatic
+    '00004': { inWorksheet: false, done: false, dueDay: '2026-12-24' },
+    // 00005 still awaiting classification; not visible
+  };
+  const groups = (filter: Parameters<typeof filteredManualCategories>[3], range: Parameters<typeof filteredManualCategories>[4] = null) =>
+    Object.fromEntries(filteredManualCategories(directory, entries, statuses, filter, range).map(group => [group.name, group.entries.map(entry => entry.label.number)]));
+  for (const filter of ['name-asc', 'name-desc', 'count-asc', 'count-desc', 'todo'] as const)
+    assert.deepEqual(groups(filter), { Agendas: [1], Cadernos: [3], 'Sem categoria': [5] });
+  assert.deepEqual(groups('done'), { Agendas: [2], Cadernos: [] });
+  const range = { start: '2026-12-24', end: '2026-12-24' };
+  assert.deepEqual(groups('todo', range), { Agendas: [], Cadernos: [], 'Sem categoria': [5] });
+  assert.deepEqual(groups('done', range), { Agendas: [2], Cadernos: [] });
+  statuses['00000'].done = true;
+  assert.deepEqual(groups('name-asc'), { Agendas: [], Cadernos: [3], 'Sem categoria': [5] });
 });

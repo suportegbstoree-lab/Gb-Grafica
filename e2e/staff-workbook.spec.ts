@@ -232,7 +232,9 @@ test('importação centralizada separa etiquetas por base e produz somente os pr
   await area(page, 'Fazer planilha', 'csv');
   await expect(page.getByText('1 pedidos disponíveis')).toBeVisible();
   await area(page, 'Pedidos manuais', 'manual');
-  await expect(page.getByRole('button', { name: /^Pedidos não Feitos/ })).toContainText('2 etiqueta(s)');
+  await expect(page.getByRole('button', { name: /^Adesivos/ })).toContainText('1 etiqueta(s)');
+  await expect(page.getByRole('button', { name: /^2 Receitas/ })).toContainText('1 etiqueta(s)');
+  await expect(page.getByRole('button', { name: /^Cadernos com foto/ })).toContainText('0 etiqueta(s)');
   await page.getByRole('button', { name: /^Adesivos/ }).click();
   const manual = page.getByRole('region', { name: 'Etiquetas de Adesivos' });
   await expect(manual.getByText('Postar até 23/12/2026')).toBeVisible();
@@ -248,5 +250,7 @@ test('importação centralizada separa etiquetas por base e produz somente os pr
   expect(manualItem.status).toBe('ready'); expect(manualItem.productionUnits).toHaveLength(1);
   await page.getByRole('button', { name: 'Voltar à fila', exact: true }).click();
   await area(page, 'Pedidos manuais', 'manual');
-  await expect(page.getByRole('button', { name: /^Pedidos Feitos/ })).toContainText('1 etiqueta(s)');
+  await expect(page.getByRole('button', { name: /^Adesivos/ })).toContainText('0 etiqueta(s)');
+  await page.getByLabel('Ordenar categorias').selectOption('done');
+  await expect(page.getByRole('button', { name: /^Adesivos/ })).toContainText('1 etiqueta(s)');
 });

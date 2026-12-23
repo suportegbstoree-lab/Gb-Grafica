@@ -3,6 +3,7 @@ import { labelBarcode } from './staffLabelTracking.js';
 import type { LabelArchiveHeader, ImportedLabel, LabelCategoryDirectory } from './staffLabelImport.js';
 import { compareStaffPdfNames } from './staffPdf.js';
 import type { WorksheetOrder, WorksheetSelection, WorksheetRoute } from './workshopWorksheet.js';
+import { matchesDeadlineRange, type ManualDeadlineRange } from './manualDeadlineRange.js';
 import type { StaffPdfMarketplace } from './staffPdfMarketplace.js';
 
 /** The complete tracking code identifies the shipping label; SKU is never an order identifier. */
@@ -44,12 +45,23 @@ export function manualLabelEntries(imports: { header: LabelArchiveHeader; pages:
   }))).sort((a, b) => compareStaffPdfNames(a.title, b.title) || compareStaffPdfNames(a.label.tracking?.barcode ?? '', b.label.tracking?.barcode ?? '') || a.key.localeCompare(b.key));
 }
 export type ManualCategorySort = 'name-asc' | 'name-desc' | 'count-asc' | 'count-desc';
-export function manualCategories(directory: LabelCategoryDirectory, entries: ManualLabelEntry[], sort: ManualCategorySort) {
+export type ManualCategoryFilter = ManualCategorySort | 'done' | 'todo';
+export function manualCategories(directory: LabelCategoryDirectory, entries: ManualLabelEntry[], sort: ManualCategorySort, includeUncategorized = false) {
   const groups = directory.categories.map(category => ({ ...category, entries: entries.filter(entry => entry.label.products.some(product => directory.assignments[product.key] === category.id)) }));
+  if (includeUncategorized) {
+    const known = new Set(directory.categories.map(category => category.id));
+    const unclassified = entries.filter(entry => !entry.label.products.some(product => known.has(directory.assignments[product.key])));
+    if (unclassified.length) groups.push({ id: 'manual:uncategorized', name: 'Sem categoria', entries: unclassified });
+  }
   const alphabetic = (a: typeof groups[number], b: typeof groups[number]) => compareStaffPdfNames(a.name, b.name);
   return groups.sort((a, b) => sort === 'count-asc' ? a.entries.length - b.entries.length || alphabetic(a, b)
     : sort === 'count-desc' ? b.entries.length - a.entries.length || alphabetic(a, b)
     : (sort === 'name-desc' ? -1 : 1) * alphabetic(a, b));
+}
+export function filteredManualCategories(directory: LabelCategoryDirectory, entries: ManualLabelEntry[], statuses: Record<string, ManualOrderStatus>, filter: ManualCategoryFilter, range: ManualDeadlineRange | null) {
+  const stage = filter === 'done' ? 'done' : 'todo';
+  const visible = entries.filter(entry => manualOrderStage(entry, statuses) === stage && matchesDeadlineRange(statuses[entry.label.tracking?.barcode ?? '']?.dueDay, range));
+  return manualCategories(directory, visible, filter === 'done' || filter === 'todo' ? 'name-asc' : filter, true);
 }
 export const manualSearchText = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
 export type ManualLabelSort = 'name-asc' | 'deadline-asc' | 'deadline-desc';
