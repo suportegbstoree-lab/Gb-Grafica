@@ -779,3 +779,14 @@ test('bundle catalog writes must pass through the server even for an administrat
   await assertFails(db.doc('anuncios/bundle').update({ nome: 'Alteração direta' }));
   await assertFails(db.doc('anuncios/bundle').delete());
 });
+
+test('unverified password accounts cannot read their own private data or upload until verification', async () => {
+  const unverified = authenticatedContext('alice', { email_verified: false, firebase: { sign_in_provider: 'password' } });
+  const verified = authenticatedContext('alice', { email_verified: true, firebase: { sign_in_provider: 'password' } });
+  await seedDocuments([['users/alice', { uid: 'alice', email: 'alice@example.com', role: 'user' }]]);
+  await assertFails(unverified.firestore().doc('users/alice').get());
+  await assertSucceeds(verified.firestore().doc('users/alice').get());
+  const file = `artworks/alice/pending/${'a1'.repeat(16)}.pdf`;
+  await assertUploadFails(unverified.storage().ref(file).put(new Uint8Array([1]), artworkMetadata('alice', 'application/pdf')));
+  await assertUploadSucceeds(verified.storage().ref(file).put(new Uint8Array([1]), artworkMetadata('alice', 'application/pdf')));
+});

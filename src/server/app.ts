@@ -1,3 +1,4 @@
+import { requiresVerifiedEmail } from '../lib/accountAuthentication.js';
 import { createSalesAdminRouter } from './salesAdmin.js';
 import { CouponError, couponChanged, selectCoupon, reserveCoupon, markCouponProviderAttempt, settleCoupon, reviewCouponHolds } from './salesCoupons.js';
 import { discountedCheckoutItems } from '../lib/salesCoupons.js';
@@ -585,8 +586,11 @@ async function requireFirebaseUser(req: express.Request) {
 	}
 
 	try {
-		return await auth.verifyIdToken(match[1], true);
+		const claims = await auth.verifyIdToken(match[1], true);
+		if (requiresVerifiedEmail(claims)) throw new HttpError(403, 'Confirme seu e-mail antes de continuar.');
+		return claims;
 	} catch (error) {
+		if (error instanceof HttpError) throw error;
 		const code = (error as { code?: unknown })?.code;
 		if (typeof code === 'string' && new Set([
 			'auth/argument-error', 'auth/invalid-argument', 'auth/invalid-id-token',
@@ -2298,6 +2302,7 @@ app.post('/api/admin/staff/assign', requireAppCheck, async (req, res) => {
     try { target = await auth.getUserByEmail(email); }
     catch (error) { if ((error as { code?: string }).code === 'auth/user-not-found') throw new HttpError(404, 'Este e-mail ainda não possui uma conta cadastrada na loja.'); throw error; }
     if (target.disabled && role !== 'none') throw new HttpError(422, 'A conta está desativada.');
+    if (role !== 'none' && target.emailVerified !== true) throw new HttpError(422, 'O funcionário precisa confirmar o e-mail antes de receber um cargo.');
     const changed = await staffMutation(req, async () => {
       if (role !== 'administrator' && await createStaffBackend().isProtectedAdmin(target.uid)) throw new HttpError(403, 'Administradores protegidos não podem ter sua função alterada pelo painel.');
       if (target.uid === actor.uid && role !== 'administrator') throw new HttpError(422, 'Sua própria função administrativa não pode ser removida por esta tela.');

@@ -6,7 +6,7 @@ import { type StaffAccessRecord, type StaffRoleRecord, staffPermissions } from '
 import { type AdminAccessRecord } from '../lib/adminAccess.js';
 
 function fixture(roleId = 'designer') {
-  const account = { uid: 'employee', email: 'employee@example.test', disabled: false, customClaims: {
+  const account = { uid: 'employee', email: 'employee@example.test', disabled: false, emailVerified: true, customClaims: {
     admin: false, staffRole: roleId, gbStaffEpoch: 'a'.repeat(32), unrelated: 'preserved',
   } as Record<string, unknown> };
   const profile = { role: 'user', name: 'Funcionário', email: account.email };

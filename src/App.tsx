@@ -1,3 +1,4 @@
+import AccountVerification from './components/AccountVerification';
 import { prepareEmailSession } from './services/emailService';
 import { catalogPersistence } from './services/catalogManagementService';
 import { mayEnterPanel } from './lib/panelAccess';
@@ -73,6 +74,7 @@ function LegalRoute({ documentId, config }: { documentId: LegalDocumentId; confi
 
 export default function App() {
   const [user, setUser] = useState<FirebaseUser | null>(null);
+  const [verificationUser, setVerificationUser] = useState<FirebaseUser | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [staffPermissions, setStaffPermissions] = useState<StaffPermission[]>([]);
   const [staffAccessState, setStaffAccessState] = useState<StaffAccessState>(LOADING_STAFF_ACCESS);
@@ -102,7 +104,11 @@ export default function App() {
     let currentUid: string | null = null;
     let adminAllowed = false;
     let staffOrdersAllowed = false;
-    const unsubscribe = onIdTokenChanged(auth, (firebaseUser) => {
+    const unsubscribe = onIdTokenChanged(auth, (sessionUser) => {
+      const pendingVerification = sessionUser && !sessionUser.emailVerified &&
+        sessionUser.providerData.some(provider => provider.providerId === 'password') ? sessionUser : null;
+      setVerificationUser(pendingVerification);
+      const firebaseUser = pendingVerification ? null : sessionUser;
       const current = ++generation;
       stopAuthorization(); stopStaffAuthorization();
       setUser(firebaseUser);
@@ -258,7 +264,8 @@ export default function App() {
     link.href = faviconUrl;
   }, [config.logo_url]);
 
-  const storefront = isAuthReady ? (
+  const verificationGate = verificationUser ? <AccountVerification key={verificationUser.uid} user={verificationUser} onVerified={() => window.location.reload()} /> : null;
+  const storefront = verificationGate || (isAuthReady ? (
     <Home
       products={products}
       config={config}
@@ -277,7 +284,7 @@ export default function App() {
     />
   ) : (
     <LoadingScreen />
-  );
+  ));
 
   return (
     <Router>
@@ -295,7 +302,7 @@ export default function App() {
         <Route
           path="/admin/*"
           element={
-            <PanelAccessGate user={user} ready={isAuthReady && (isAdmin || staffAccessState.ready)} allowed={canAccessPanel} issue={staffAccessState.issue} diagnostic={staffAccessState.diagnostic}>
+            verificationGate || <PanelAccessGate user={user} ready={isAuthReady && (isAdmin || staffAccessState.ready)} allowed={canAccessPanel} issue={staffAccessState.issue} diagnostic={staffAccessState.diagnostic}>
               <Suspense fallback={<LoadingScreen />}>
                 <Admin
                   pdfStorageOwner={user?.uid}

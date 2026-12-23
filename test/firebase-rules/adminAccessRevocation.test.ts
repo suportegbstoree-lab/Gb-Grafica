@@ -52,7 +52,7 @@ async function cli(script: string, args: string[]) {
 
 async function account(kind: string, claims: Record<string, unknown> = { admin: true }) {
   const uid = `revocation-${kind}-${randomUUID().slice(0, 8)}`; const email = `${uid}@example.com`; const password = 'EmulatorOnly-password-123';
-  await getAuth(app).createUser({ uid, email, password });
+  await getAuth(app).createUser({ uid, email, password, emailVerified: true });
   await getAuth(app).setCustomUserClaims(uid, { ...claims, unrelated: 'preserved' });
   await adminFirestore(app, databaseId).doc(`users/${uid}`).set({ uid, email, role: 'admin' });
   return { uid, email, password };

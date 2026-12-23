@@ -8,7 +8,7 @@ const legacy = (): AdminAccessRecord => ({ schemaVersion: 1, enabled: true, epoc
 function fixture() {
   const maps = [new Map<string, AdminAccessRecord>(), new Map<string, AdminAccessRecord>()];
   const events: string[] = [];
-  const account = { uid: 'alice', email: 'alice@example.com', disabled: false, customClaims: { admin: true, unrelated: 'preserved' } as Record<string, unknown> };
+  const account = { uid: 'alice', email: 'alice@example.com', disabled: false, emailVerified: true, customClaims: { admin: true, unrelated: 'preserved' } as Record<string, unknown> };
   let role = 'admin';
   const stores: AdminAccessStore[] = maps.map((map, index) => ({
     name: index === 0 ? 'named' : '(default)',
@@ -125,7 +125,7 @@ test('failed grants close their epoch and a concurrent revocation cannot be over
 
 test('Auth failure during a grant leaves both registries closed and disabled accounts are never granted', async () => {
   const f = fixture(); f.account.disabled = true;
-  await assert.rejects(grantAdminAccess(f.backend, 'alice'), /disabled/);
+  await assert.rejects(grantAdminAccess(f.backend, 'alice'), /ativa/);
   assert.equal(f.events.length, 0);
   f.account.disabled = false;
   f.backend.setClaims = async () => { throw new Error('Auth unavailable'); };
@@ -193,4 +193,11 @@ test('CLI preserves grant syntax, defaults migration to dry-run and rejects conf
   for (const args of [['--email'], ['--email', 'not-an-email'], ['--unknown'], ['--email', 'a@b.test', '--revoke', '--revoke']]) assert.throws(() => parseAdminAccessArguments(args));
   assert.throws(() => parseAdminAccessArguments(['--apply', '--dry-run'], true));
   assert.throws(() => parseAdminAccessArguments(['--dry-run', '--apply'], true));
+});
+
+test('admin CLI grant refuses an account whose email ownership is unverified', async () => {
+  const f = fixture();
+  f.account.emailVerified = false;
+  await assert.rejects(() => grantAdminAccess(f.backend, 'alice'), /e-mail confirmado/);
+  assert.deepEqual(f.events, []);
 });

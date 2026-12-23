@@ -5,7 +5,7 @@ import { getAdminServices } from './firebaseAdmin.js';
 import { ADMIN_ACCESS_COLLECTION, ADMIN_EPOCH_CLAIM, adminAccessIsProtected, validAdminAccessRecord, type AdminAccessRecord } from '../lib/adminAccess.js';
 
 export interface AdminAccount {
-  uid: string; email?: string; disabled: boolean; customClaims?: Record<string, unknown>;
+  uid: string; email?: string; disabled: boolean; emailVerified: boolean; customClaims?: Record<string, unknown>;
 }
 export interface AdminAccessStore {
   name: string;
@@ -86,7 +86,7 @@ const accountMissing = (error: unknown) => (error as { code?: unknown })?.code =
 /** Every failed grant leaves its own epoch closed and cannot reopen a newer revocation. */
 export async function grantAdminAccess(backend: AdminAccessBackend, uid: string, options: { protected?: boolean } = {}): Promise<void> {
   const account = await backend.getAccount(uid);
-  if (account.disabled || !account.email) throw new Error('Cannot grant admin access to a disabled account or an account without email.');
+  if (account.disabled || !account.email || !account.emailVerified) throw new Error('A conta administrativa precisa estar ativa e com o e-mail confirmado.');
   const previous: Array<AdminAccessRecord | null> = [];
   for (const store of backend.stores) previous.push(await store.read(uid));
   if (options.protected === false && previous.some(value => value?.enabled && adminAccessIsProtected(value)))
@@ -96,7 +96,7 @@ export async function grantAdminAccess(backend: AdminAccessBackend, uid: string,
   try {
     for (const [index, store] of backend.stores.entries()) await store.write(uid, closed, previous[index]?.epoch ?? null);
     const current = await backend.getAccount(uid);
-    if (current.disabled) throw new Error('Account disabled during authorization.');
+    if (current.disabled || !current.emailVerified || current.email !== account.email) throw new Error('A conta mudou durante a autorização.');
     await backend.setProfile(uid, account.email, 'admin');
     const claims = { ...current.customClaims, admin: true, [ADMIN_EPOCH_CLAIM]: closed.epoch };
     delete claims[STAFF_EPOCH_CLAIM]; delete claims[STAFF_ROLE_CLAIM];

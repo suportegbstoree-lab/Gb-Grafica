@@ -39,6 +39,7 @@ test('an assigned account with an old session can find the sign-in instruction a
   await expect(page.getByRole('heading', { name: 'Entre novamente para atualizar seu acesso', exact: true })).toBeVisible();
   await expect(page.getByText('cliente@example.com', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Entrar novamente', exact: true }).click();
+  await page.getByRole('button', { name: 'Entrar com Google', exact: true }).click();
   await expect(page.getByRole('navigation', { name: 'Seções administrativas' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Pedidos', exact: true })).toHaveCount(0);
 });

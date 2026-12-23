@@ -268,6 +268,7 @@ function StoreFixture({ panelAccess, panelAccessNeedsCheck = false }: { panelAcc
   const [checkoutRedirect, setCheckoutRedirect] = React.useState('');
   const [fixtureUser, setFixtureUser] = React.useState<FirebaseUser | null>(() => new URLSearchParams(location.search).has('guest') ? null : FIXTURE_USER);
   const [signInAttempts, setSignInAttempts] = React.useState(0), [signInActivated, setSignInActivated] = React.useState(false);
+  const [emailAction, setEmailAction] = React.useState('');
   const modelBlobs = React.useRef(new Map<string, Blob>());
   const personalizationModelStorage = React.useMemo<PersonalizationModelStorage>(() => ({
     async uploadModel(model, name) {
@@ -286,7 +287,16 @@ function StoreFixture({ panelAccess, panelAccessNeedsCheck = false }: { panelAcc
       <output hidden data-testid="e2e-cart">{JSON.stringify(cart)}</output>
       <output hidden data-testid="e2e-signin-attempts">{signInAttempts}</output>
       <output hidden data-testid="e2e-signin-activated">{String(signInActivated)}</output>
+      <output hidden data-testid="e2e-email-action">{emailAction}</output>
       <Home
+        emailAuthenticationApi={{
+          async signIn(email, password) {
+            if (password !== 'SenhaTeste123') throw Object.assign(new Error('invalid'), { code: 'auth/invalid-credential' });
+            setEmailAction('login:' + email); setFixtureUser(FIXTURE_USER); return true;
+          },
+          async signUp(email) { setEmailAction('register:' + email); },
+          async reset(email) { setEmailAction('reset:' + email); },
+        }}
         onSignIn={async () => {
           setSignInAttempts(count => count + 1); setSignInActivated(navigator.userActivation.isActive);
           const code = new URLSearchParams(location.search).get('login-error');
@@ -525,7 +535,7 @@ function AdminFixtureRedirect() { const location = useLocation(); return <Naviga
 
 export default function E2EHarness() {
   const entry = useStaffEntryFixture();
-  const teamPanel = <PanelAccessGate user={entry.signedIn ? FIXTURE_USER : null} ready={entry.access.ready} allowed={mayEnterPanel(false, entry.permissions)} issue={entry.access.issue} onSignIn={entry.signIn} onSignOut={entry.signOut} onRetry={entry.retry}><AdminFixture permissionOverride={entry.permissions} /></PanelAccessGate>;
+  const teamPanel = <PanelAccessGate user={entry.signedIn ? FIXTURE_USER : null} ready={entry.access.ready} allowed={mayEnterPanel(false, entry.permissions)} issue={entry.access.issue} onSignIn={entry.signIn} emailAuthenticationApi={{ async signIn() { await entry.signIn(); return true; }, async signUp() { throw new Error('not available'); }, async reset() {} }} onSignOut={entry.signOut} onRetry={entry.retry}><AdminFixture permissionOverride={entry.permissions} /></PanelAccessGate>;
   const teamStore = <StoreFixture panelAccess={mayEnterPanel(false, entry.permissions)} panelAccessNeedsCheck={entry.access.assigned && Boolean(entry.access.issue)} />;
   const [products, setProducts] = React.useState(FIXTURE_PRODUCTS);
   const [config, setConfig] = React.useState(() => {

@@ -13,7 +13,7 @@ import { DEFAULT_ROLE_PERMISSIONS } from '../lib/staffAccess';
 const env = { NODE_ENV: 'production', APP_URL: 'https://loja.example.test', LOG_LEVEL: 'silent', FIREBASE_APP_CHECK_MODE: 'off', FIREBASE_FIRESTORE_DATABASE_ID: '(default)', FIREBASE_STORAGE_BUCKET: 'demo-staff.firebasestorage.app', RESEND_API_KEY: '', STAFF_EMAIL_FROM: '' };
 const old = new Map(Object.keys(env).map(key => [key, process.env[key]]));
 const request = globalThis.fetch;
-const docs = new Map<string, Record<string, unknown>>(), accounts = new Map<string, { uid: string; email: string; disabled: boolean; customClaims: Record<string, unknown> }>();
+const docs = new Map<string, Record<string, unknown>>(), accounts = new Map<string, { uid: string; email: string; disabled: boolean; emailVerified: boolean; customClaims: Record<string, unknown> }>();
 const tokens = new Map<string, Record<string, unknown>>();
 let firebase: App, server: Server, origin = '', count = 0, actor = '', employee = '';
 let transactionTail = Promise.resolve<unknown>(undefined);
@@ -59,8 +59,8 @@ before(async () => {
 });
 beforeEach(() => {
   count++; actor = `administrator${count}`; employee = `employee${count}`; docs.clear(); accounts.clear(); tokens.clear();
-  accounts.set(actor, { uid: actor, email: `${actor}@example.test`, disabled: false, customClaims: { admin: true } });
-  accounts.set(employee, { uid: employee, email: `${employee}@example.test`, disabled: false, customClaims: { unrelated: 'preserved' } });
+  accounts.set(actor, { uid: actor, email: `${actor}@example.test`, disabled: false, emailVerified: true, customClaims: { admin: true } });
+  accounts.set(employee, { uid: employee, email: `${employee}@example.test`, disabled: false, emailVerified: true, customClaims: { unrelated: 'preserved' } });
   tokens.set('admin', { uid: actor, admin: true }); tokens.set('buyer', { uid: employee });
   docs.set(`_adminAccess/${actor}`, { schemaVersion: 1, enabled: true, epoch: 'legacy' });
   docs.set(`users/${actor}`, { uid: actor, email: `${actor}@example.test`, role: 'admin' });
@@ -273,7 +273,7 @@ test('another administrator can demote, regrant and remove an editable administr
 test('an editable administrator can manage another editable administrator', async () => {
   assert.equal((await assign('administrator')).status, 200);
   const peer = `${actor}-editable-peer`, epoch = 'b'.repeat(32);
-  accounts.set(peer, { uid: peer, email: `${peer}@example.test`, disabled: false, customClaims: { admin: true, gbAdminEpoch: epoch } });
+  accounts.set(peer, { uid: peer, email: `${peer}@example.test`, disabled: false, emailVerified: true, customClaims: { admin: true, gbAdminEpoch: epoch } });
   docs.set(`_adminAccess/${peer}`, { schemaVersion: 1, enabled: true, epoch, protected: false });
   tokens.set('editable-peer', { uid: peer, admin: true, gbAdminEpoch: epoch });
   assert.equal((await call('/admin/staff/assign', 'editable-peer', { email: `${employee}@example.test`, role: 'none' })).status, 200);
@@ -461,4 +461,17 @@ test('removing a staff member hides the assignment and revokes panel access whil
   assert.equal(docs.get(`_staffAccess/${employee}`)?.removed, true);
   const overview = await (await call('/admin/staff')).json();
   assert.ok(!overview.members.some((member: { uid: string }) => member.uid === employee));
+});
+
+test('password accounts need verified email both for protected APIs and staff assignment', async () => {
+  const passwordClaims = { uid: actor, admin: true, firebase: { sign_in_provider: 'password' } };
+  tokens.set('unverified', { ...passwordClaims, email_verified: false });
+  tokens.set('verified-password', { ...passwordClaims, email_verified: true });
+  assert.equal((await call('/admin/staff', 'unverified')).status, 403);
+  assert.equal((await call('/admin/staff', 'verified-password')).status, 200);
+  accounts.get(employee)!.emailVerified = false;
+  assert.equal((await assign('designer')).status, 422);
+  assert.equal((await assign('administrator')).status, 422);
+  assert.equal(docs.has(`_staffAccess/${employee}`), false);
+  assert.equal(docs.has(`_adminAccess/${employee}`), false);
 });

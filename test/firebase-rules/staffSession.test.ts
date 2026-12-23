@@ -21,7 +21,7 @@ before(async () => {
 });
 beforeEach(async () => {
   await env.clearFirestore(); uid = `session-${randomUUID().slice(0, 8)}`; email = `${uid}@example.test`;
-  await getAdminAuth(admin).createUser({ uid, email, password });
+  await getAdminAuth(admin).createUser({ uid, email, password, emailVerified: true });
   await getAdminAuth(admin).setCustomUserClaims(uid, { admin: false, staffRole: 'designer', gbStaffEpoch: epoch });
   const db = getAdminFirestore(admin);
   await db.doc(`_staffAccess/${uid}`).set({ schemaVersion: 1, enabled: true, epoch, roleId: 'designer' });

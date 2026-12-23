@@ -6,7 +6,7 @@ import { staffPermissions, DEFAULT_ROLE_PERMISSIONS, type StaffAccessRecord, typ
 function fixture() {
   const access = [new Map<string, StaffAccessRecord>(), new Map<string, StaffAccessRecord>()];
   const roles = [new Map<string, StaffRoleRecord>(), new Map<string, StaffRoleRecord>()];
-  const account = { uid: 'employee', email: 'employee@example.com', disabled: false, customClaims: { unrelated: 'kept' } as Record<string, unknown> };
+  const account = { uid: 'employee', email: 'employee@example.com', disabled: false, emailVerified: true, customClaims: { unrelated: 'kept' } as Record<string, unknown> };
   let admin = false, protectedAdmin = true;
   const stores: StaffStore[] = access.map((data, index) => ({ name: String(index),
     readAccess: async uid => data.get(uid) || null,
@@ -165,7 +165,7 @@ test("removing a staff member closes and hides their assignment and allows a lat
 
 test("stale admin claims or inconsistent registries cannot label an employee administrator", () => {
   const epoch = "a".repeat(32);
-  const account = { uid: "employee", disabled: false, customClaims: { admin: true, gbAdminEpoch: epoch } };
+  const account = { uid: "employee", disabled: false, emailVerified: true, customClaims: { admin: true, gbAdminEpoch: epoch } };
   assert.equal(staffAccountIsAdministrator(account, undefined, "admin"), false);
   assert.equal(staffAccountIsAdministrator(account, { schemaVersion: 1, enabled: true, epoch: "b".repeat(32) }), false);
   assert.equal(staffAccountIsAdministrator(account, { schemaVersion: 1, enabled: true, epoch }), true);

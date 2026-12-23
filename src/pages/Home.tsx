@@ -1,3 +1,6 @@
+import { AccountLoginDialog } from '../components/AccountLogin';
+import type { EmailAuthentication } from '../services/accountAuthentication';
+import AccountPassword from '../components/AccountPassword';
 import { optionReferenceImage } from '../lib/productSales';
 import { quoteCoupon } from '../services/salesService';
 import { COUPON_CODE_MAX_LENGTH, type AppliedCoupon } from '../lib/salesCoupons';
@@ -149,6 +152,7 @@ const FIREBASE_PERSONALIZATION_MODEL_STORAGE: PersonalizationModelStorage = {
 
 interface HomeProps {
   onSignIn?: () => Promise<unknown>;
+  emailAuthenticationApi?: EmailAuthentication;
   emailApi?: EmailApi;
   customerApi?: CustomerApi;
   products: Anuncio[];
@@ -170,7 +174,7 @@ interface HomeProps {
   orderModelLoader?: typeof loadOrderPersonalizationDocument;
 }
 
-export default function Home({ emailApi, customerApi = defaultCustomerApi, onSignIn = loginWithGoogle,
+export default function Home({ emailApi, customerApi = defaultCustomerApi, onSignIn = loginWithGoogle, emailAuthenticationApi,
   products,
   config,
   categories,
@@ -714,7 +718,9 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
     };
   }, [pagbankReturnOrderId, user]);
 
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
+  const loginResolver = useRef<((success: boolean) => void) | null>(null);
+  React.useEffect(() => () => { loginResolver.current?.(false); loginResolver.current = null; }, []);
   const [logoError, setLogoError] = useState(false);
   const [fallbackError, setFallbackError] = useState(false);
 
@@ -723,29 +729,16 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
     setFallbackError(false);
   }, [config.logo_url]);
 
-  const handleLogin = async () => {
-    setIsLoggingIn(true);
-    try {
-      await onSignIn();
-      return true;
-    } catch (error: unknown) {
-      console.error('Login error:', error);
-      const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : '';
-      if (code === 'auth/popup-blocked') {
-        setNotice({ type: 'error', message: 'O navegador bloqueou o login. Permita pop-ups para este site e tente novamente.' });
-      } else if (code === 'auth/cancelled-popup-request' || code === 'auth/popup-closed-by-user') {
-        // User closed the popup, no need to alert
-      } else if (code === 'auth/unauthorized-domain') {
-        setNotice({ type: 'error', message: 'Este domínio ainda não está autorizado no Firebase Authentication.' });
-      } else if (code === 'auth/internal-error' || code === 'auth/network-request-failed') {
-        setNotice({ type: 'error', message: 'Não foi possível carregar o login do Google. Atualize a página e tente novamente.' });
-      } else {
-        setNotice({ type: 'error', message: error instanceof Error ? error.message : 'Não foi possível entrar.' });
-      }
-      return false;
-    } finally {
-      setIsLoggingIn(false);
-    }
+  const finishLogin = (success: boolean) => {
+    setLoginOpen(false);
+    loginResolver.current?.(success);
+    loginResolver.current = null;
+  };
+  const handleLogin = (): Promise<boolean> => {
+    if (loginResolver.current) return Promise.resolve(false);
+    if (mobileAccount.current?.open) closeMobileAccount(true);
+    setLoginOpen(true);
+    return new Promise(resolve => { loginResolver.current = resolve; });
   };
 
   const openOrders = async () => {
@@ -816,6 +809,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
 
   return (
     <div className="store-shell min-h-screen bg-[#fcfcfd] text-gray-900 font-sans selection:bg-pink-100 relative overflow-hidden">
+      {loginOpen && <AccountLoginDialog onClose={() => finishLogin(false)} onGoogle={onSignIn} onSuccess={finishLogin} emailApi={emailAuthenticationApi} />}
       <a
         href="#produtos"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[120] focus:rounded-full focus:bg-gray-900 focus:px-5 focus:py-3 focus:text-xs focus:font-black focus:uppercase focus:tracking-widest focus:text-white"
@@ -868,16 +862,14 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
           )}
           {user ? (
             <button type="button" onClick={handleLogout} className="hover:text-pink-100 transition-colors flex items-center gap-2 font-bold">
-              <LogOut size={14} /> Sair ({user.displayName?.split(' ')[0]})
+              <LogOut size={14} /> Sair{user.displayName ? ' (' + user.displayName.split(' ')[0] + ')' : ''}
             </button>
           ) : (
             <button
               onClick={handleLogin}
-              disabled={isLoggingIn}
               className="hover:text-pink-100 transition-colors flex items-center gap-2 font-bold disabled:opacity-50"
             >
-              {isLoggingIn ? <Loader2 size={14} className="animate-spin" /> : <LogIn size={14} />}
-              {isLoggingIn ? 'Entrando...' : 'Entrar'}
+              <LogIn size={14} /> Entrar
             </button>
           )}
         </div>
@@ -953,7 +945,7 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
                 <Link to="/minha-conta" onClick={() => closeMobileAccount()}>Minha conta</Link>
                 <button type="button" onClick={() => { closeMobileAccount(true); openOrders(); }}>Meus Pedidos</button>
                 <button type="button" onClick={() => { closeMobileAccount(true); setIsEmailPreferencesOpen(true); }}>Preferências de e-mail</button>
-              </> : <button type="button" onClick={handleLogin} disabled={isLoggingIn}>{isLoggingIn ? 'Entrando…' : 'Entrar'}</button>}
+              </> : <button type="button" onClick={handleLogin}>Entrar</button>}
               {canAccessPanel && !customerPreview && <Link to="/admin" onClick={() => closeMobileAccount()}>Área Admin</Link>}
               {!canAccessPanel && panelAccessNeedsCheck && <Link to="/admin" onClick={() => closeMobileAccount()}>Verificar acesso</Link>}
               <a href="#atendimento" onClick={() => closeMobileAccount()}>Atendimento</a>
@@ -1166,7 +1158,11 @@ export default function Home({ emailApi, customerApi = defaultCustomerApi, onSig
       {showOffers && <div className={cn(!mobileShowHighlights && 'max-md:hidden')}><FlashOffers products={products} promotions={promotions} now={promotionNow} /></div>}
       <main id="produtos" className="mx-auto max-w-[1920px] px-4 py-6 md:px-8 md:py-12 xl:px-12">
         {isProfile ? (
-          <CustomerProfile uid={user?.uid} email={user?.email} api={customerApi} onSaved={fillProfile} />
+          <>
+            <CustomerProfile uid={user?.uid} email={user?.email} api={customerApi} onSaved={fillProfile} />
+            {!user && <button type="button" className="ui-button ui-button--primary mt-4" onClick={handleLogin}>Entrar na minha conta</button>}
+            {user?.emailVerified && user.providerData?.some(provider => provider.providerId === 'google.com') && <AccountPassword key={user.uid} user={user} />}
+          </>
         ) : productId ? (
           <div className="mx-auto max-w-6xl space-y-4 md:space-y-8">
             <Link to="/" className="inline-flex min-h-11 items-center text-sm font-bold text-pink-600 md:min-h-0">
@@ -2003,6 +1999,8 @@ function Modal({ title, children, onClose, cart = false, footer }: {
     closeButtonRef.current?.focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      // A native login dialog may be above the cart or order modal.
+      if (document.querySelector('dialog[open]')) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         closeAction.current();

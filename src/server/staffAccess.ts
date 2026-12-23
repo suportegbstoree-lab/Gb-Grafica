@@ -11,7 +11,7 @@ import {
 
 export class StaffAccessError extends Error { constructor(public status: number, message: string) { super(message); } }
 const epoch = () => randomBytes(16).toString('hex');
-type Account = { uid: string; email?: string; disabled: boolean; customClaims?: Record<string, unknown> };
+type Account = { uid: string; email?: string; disabled: boolean; emailVerified: boolean; customClaims?: Record<string, unknown> };
 export interface StaffStore {
   name: string;
   readAccess(uid: string): Promise<StaffAccessRecord | null>;
@@ -171,7 +171,7 @@ export async function deleteStaffRole(backend: StaffBackend, roleId: StaffRoleId
 export async function assignStaffRole(backend: StaffBackend, uid: string, roleId: StaffRoleId, actor: string): Promise<{ changed: boolean; record: StaffAccessRecord }> {
   if (await backend.isProtectedAdmin(uid)) throw new StaffAccessError(403, 'Administradores protegidos não podem ter sua função alterada pelo painel.');
   let account = await backend.getAccount(uid);
-  if (account.disabled || !account.email) throw new StaffAccessError(422, 'A conta precisa estar ativa e possuir e-mail.');
+  if (account.disabled || !account.email || !account.emailVerified) throw new StaffAccessError(422, 'A conta precisa estar ativa e com o e-mail confirmado.');
   let role = await backend.stores[0].readRole(roleId);
   if (!role) { if (!Object.hasOwn(DEFAULT_ROLE_PERMISSIONS, roleId)) throw new StaffAccessError(422, 'Cadastre o cargo e suas permissões antes de atribuí-lo.'); role = await updateStaffRole(backend, roleId, DEFAULT_ROLE_PERMISSIONS[roleId], null, actor); }
   if (role.deleted || role.deletionPending) throw new StaffAccessError(409, 'Este cargo foi excluído ou está em exclusão. Selecione outro cargo.');
@@ -189,7 +189,7 @@ export async function assignStaffRole(backend: StaffBackend, uid: string, roleId
   try {
     for (const [i, target] of backend.stores.entries()) await target.writeAccess(uid, closed, previous[i]?.epoch ?? null);
     const current = await backend.getAccount(uid);
-    if (current.disabled) throw new StaffAccessError(422, 'Conta desativada durante a alteração.');
+    if (current.disabled || !current.emailVerified || current.email !== account.email) throw new StaffAccessError(422, 'A conta mudou durante a alteração.');
     await backend.setClaims(uid, { ...current.customClaims, admin: false, [STAFF_ROLE_CLAIM]: roleId, [STAFF_EPOCH_CLAIM]: closed.epoch });
     for (const target of backend.stores) await target.writeAccess(uid, { ...closed, enabled: true }, closed.epoch);
     return { changed: true, record: { ...closed, enabled: true } };

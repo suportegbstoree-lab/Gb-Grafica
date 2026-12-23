@@ -24,8 +24,10 @@ test('Minha conta recebe o toque mesmo quando o navegador remove o foco antes do
 test('Entrar aciona o provedor durante o gesto do usuário mesmo com blur sem próximo foco', async ({ page }) => {
   await account(page, true); await blurBeforeTap(page);
   await menu(page).getByRole('button', { name: 'Entrar', exact: true }).tap();
+  await page.getByRole('button', { name: 'Entrar com Google', exact: true }).tap();
   await expect(page.getByTestId('e2e-signin-attempts')).toHaveText('1');
   await expect(page.getByTestId('e2e-signin-activated')).toHaveText('true');
+  await menu(page).locator('summary').tap();
   await expect(menu(page).getByRole('link', { name: 'Minha conta', exact: true })).toBeVisible();
 });
 
@@ -43,6 +45,7 @@ test('uma falha do provedor mostra aviso e permite repetir o login', async ({ pa
   await page.goto('/__e2e/store?guest&login-error=auth%2Fpopup-blocked');
   await menu(page).locator('summary').tap(); await blurBeforeTap(page);
   await menu(page).getByRole('button', { name: 'Entrar', exact: true }).tap();
+  await page.getByRole('button', { name: 'Entrar com Google', exact: true }).tap();
   await expect(page.getByRole('alert')).toContainText('O navegador bloqueou o login');
-  await expect(menu(page).getByRole('button', { name: 'Entrar', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Entrar com Google', exact: true })).toBeEnabled();
 });
