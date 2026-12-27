@@ -189,7 +189,7 @@ public sealed class GBTray : Form {
   }
   GBTray(string node, string root, EventWaitHandle wake) {
     this.wake = wake; this.node = node; this.root = root;
-    Text = "Agente GB 2026.12.08.1 - Diagnostico";
+    Text = "Agente GB 2026.12.27.1 - Diagnostico";
     Size = new Size(860, 540); MinimumSize = new Size(520, 320); StartPosition = FormStartPosition.CenterScreen;
     BackColor = Color.FromArgb(22, 22, 26); ForeColor = Color.White; Icon = SystemIcons.Application;
     status = new Label { Dock = DockStyle.Top, Height = 52, Padding = new Padding(14), Text = "Iniciando agente...", ForeColor = Color.FromArgb(245, 130, 180) };

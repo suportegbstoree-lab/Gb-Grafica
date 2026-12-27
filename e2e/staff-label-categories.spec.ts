@@ -185,7 +185,7 @@ test("quantidade ilegível preserva os produtos, reutiliza a categoria e permite
     ]),
   });
   await expect(page.getByRole("article")).toHaveCount(1);
-  await expect(page.getByText("Conferir quantidades (2 etiqueta(s))",{exact:true})).toBeVisible();
+  await expect(page.getByText(/Conferir quantidades/)).toHaveCount(0);
   await expect(page.getByText(/Leitura incompleta em/)).toHaveCount(0);
   await expect(page.getByText(/3 de 3 etiqueta\(s\)/)).toBeVisible();
   await page.getByLabel("Nome da categoria").fill("Planners");
@@ -252,7 +252,7 @@ test("reprocessa erros antigos pelo Firebase e retoma uma falha de download sem 
   await expect(page.getByRole("alert")).toContainText("Não foi possível reler 1 etiqueta(s)");
   await expect(page.getByText("Leitura incompleta em 1 de 2 etiqueta(s)",{exact:true})).toBeVisible();
   await expect(page.getByText(/Faltam categorias/)).toHaveCount(0);
-  await expect(page.getByText("Conferir quantidades (1 etiqueta(s))",{exact:true})).toBeVisible();
+  await expect(page.getByText(/Conferir quantidades/)).toHaveCount(0);
   await expect(page.getByRole("button",{name:"Concluir importação"})).toBeDisabled();
   await page.unroute(failedDownload);
   await page.getByRole("button",{name:"Reprocessar leitura",exact:true}).click();
@@ -690,6 +690,8 @@ test("recupera rastreios das etiquetas antigas sem novo upload nem sobrescrever 
     for(const page of body.pages)page.label={products:[],parserVersion:1,issue:"Leitura incompleta"};
     await route.continue({postData:JSON.stringify(body)});
   });
+  // Preserve the intentionally outdated fixture until manual identification is recorded.
+  await page.route("**/__e2e/uploads/*",route=>route.fulfill({status:503,body:""}));
   await page.goto("/__e2e/imported-labels?resume&label-store="+store);
   await expect(page.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
   await page.getByLabel("PDFs de etiquetas",{exact:true}).setInputFiles({
@@ -699,7 +701,6 @@ test("recupera rastreios das etiquetas antigas sem novo upload nem sobrescrever 
   const [header]=await (await page.request.post(prefix+"/archive/list",{data:{}})).json();
   const ref={id:header.id,revision:header.revision};
   expect((await page.request.post(prefix+"/archive/identify",{data:{...ref,number:1,products:[{sku:"MANUAL",description:"Correção preservada",variation:"Rosa"}]}})).ok()).toBe(true);
-  await page.route("**/__e2e/uploads/*",route=>route.fulfill({status:503,body:""}));
   await page.goto("/__e2e/staff-pdf?resume&label-store="+store);
   await page.getByRole("button",{name:"Planilha e CSV",exact:true}).click();
   await page.getByLabel("Arquivo CSV",{exact:true}).setInputFiles({name:"pedidos.csv",mimeType:"text/csv",buffer:Buffer.from(`modelo,nome,barcode\nKit de teste,Ana,${code}`)});

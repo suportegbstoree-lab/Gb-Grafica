@@ -138,3 +138,19 @@ test('processo encerrado com sucesso sem recibo da fila permanece incerto e nunc
   await processTask(legacy.state, { api: async (action, input) => { assert.equal(action, 'finish'); assert.equal(input.outcome, 'uncertain'); return {}; }, save: async () => {} });
   for (const patch of [{ jobId: 0 }, { printer: 'Outra' }, { document: 'GB-outra-tarefa' }, { pages: 2 }, { queueStatus: 0x20 }]) assert.equal(validSpoolReceipt({ ...spool, ...patch }, job), false);
 });
+
+test('URL assinado recebido na reserva elimina a chamada intermediária sem transmitir credenciais', async () => {
+  const requests: any[] = [];
+  const api = client({ server: 'https://loja.com', token: 'segredo' }, async (url, options) => {
+    requests.push({ url, options });
+    return new Response(bytes, { headers: { 'content-type': 'application/pdf' } });
+  });
+  assert.deepEqual(await api('file', {}, true, { url: 'https://storage.googleapis.com/bucket/etiqueta.pdf?generation=123', bytes: bytes.length }), bytes);
+  assert.equal(requests.length, 1); assert.equal(requests[0].options.headers, undefined);
+  await assert.rejects(() => api('file', {}, true, { url: 'https://outro.com/arquivo', bytes: bytes.length }), /não autorizada/);
+});
+test('agente segue imediatamente à próxima tarefa depois do recibo, mas aguarda quando ocioso', async () => {
+  const stop = { requested: false }, results = ['done', 'idle', 'done'], pauses: string[] = [];
+  await runWhileActive(async () => { const result = results.shift(); if (!results.length) stop.requested = true; return result; }, stop, async result => { pauses.push(result); });
+  assert.deepEqual(pauses, ['idle']);
+});

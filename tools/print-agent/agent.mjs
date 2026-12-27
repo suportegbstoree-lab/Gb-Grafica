@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import readline from 'node:readline/promises';
 import { deflateSync } from 'node:zlib';
 const execute = promisify(execFile), MAX_PDF = 50 * 1024 * 1024;
-export const AGENT_VERSION = '2026.12.08.1';
+export const AGENT_VERSION = '2026.12.27.1';
 export const digest = value => createHash('sha256').update(value).digest('hex');
 export function serverOrigin(value, development = false) {
   const url = new URL(value);
@@ -200,12 +200,15 @@ export async function printEngine(config) {
 }
 export function client(config, fetcher = fetch) {
   const origin = serverOrigin(config.server, config.development === true);
-  return async (action, body = {}, pdf = false) => {
+  return async (action, body = {}, pdf = false, signedSource = undefined) => {
     if (!['pair', 'heartbeat', 'next', 'file', 'start', 'finish'].includes(action)) throw new Error('Operação inválida.');
-    const response = await fetcher(origin + '/api/print-agent/' + action, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(pdf ? 60000 : 20000), headers: { 'Content-Type': 'application/json', ...(config.token ? { Authorization: 'Bearer ' + config.token } : {}) }, body: JSON.stringify(body) });
-    if (!response.ok) { const error = await response.json().catch(() => ({})); throw Object.assign(new Error(error.error || 'Falha de comunicação com a loja.'), { status: response.status }); }
-    if (!pdf) return response.json();
-    const source = await response.json();
+    let source = signedSource;
+    if (!pdf || action !== 'file' || !source) {
+      const response = await fetcher(origin + '/api/print-agent/' + action, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(pdf ? 60000 : 20000), headers: { 'Content-Type': 'application/json', ...(config.token ? { Authorization: 'Bearer ' + config.token } : {}) }, body: JSON.stringify(body) });
+      if (!response.ok) { const error = await response.json().catch(() => ({})); throw Object.assign(new Error(error.error || 'Falha de comunicação com a loja.'), { status: response.status }); }
+      if (!pdf) return response.json();
+      source = await response.json();
+    }
     const url = new URL(source.url);
     if (url.protocol !== 'https:' || url.hostname !== 'storage.googleapis.com' || url.username || url.password || url.port || !Number.isSafeInteger(source.bytes) || source.bytes < 8 || source.bytes > MAX_PDF) throw new Error('Origem da etiqueta não autorizada.');
     // Never forward the station token to Storage. Signed access expires after one minute.
@@ -237,10 +240,14 @@ async function reportPrintFailure(deps, stage, error) {
 }
 /** All external operations are injectable, including the durable journal, for crash tests. */
 export async function processTask(state, deps) {
+  const timed = async (stage, action) => {
+    const start = performance.now();
+    try { return await action(); } finally { try { deps.timing?.(stage, Math.round(performance.now() - start)); } catch { /* Diagnostics only. */ } }
+  };
   const save = async patch => { Object.assign(state, patch); await deps.save(state); };
   const reply = async requested => {
     const outcome = requested === 'accepted' && !validSpoolReceipt(state.spool, state) && !validSumatraReceipt(state.submission, state) ? 'uncertain' : requested;
-    const answer = await deps.api('finish', { id: state.id, claimToken: state.claimToken, outcome, receipt: state.id + ':' + state.sha256, ...(outcome === 'accepted' ? { ...(state.spool ? { spool: state.spool } : {}), ...(state.submission ? { submission: state.submission } : {}) } : {}) });
+    const answer = await timed('recibo', () => deps.api('finish', { id: state.id, claimToken: state.claimToken, outcome, receipt: state.id + ':' + state.sha256, ...(outcome === 'accepted' ? { ...(state.spool ? { spool: state.spool } : {}), ...(state.submission ? { submission: state.submission } : {}) } : {}) }));
     await save({ phase: 'acked' }); await deps.clean?.();
     await reportPrintStatus(deps, 'Recibo confirmado: ' + ({ accepted: state.submission ? 'envio confirmado pelo SumatraPDF' : 'tarefa confirmada no spooler Windows', failed: 'falha antes da impressao', uncertain: 'impressao incerta' }[answer?.outcome ?? outcome] || answer?.outcome || outcome)); return 'done';
   };
@@ -248,7 +255,9 @@ export async function processTask(state, deps) {
   if (['submitting', 'uncertain'].includes(state.phase)) { await save({ phase: 'uncertain' }); return reply('uncertain'); }
   if (state.phase === 'failed') return reply('failed');
   if (state.phase === 'acked') return 'done';
-  const answer = await deps.api('next', { claimToken: state.claimToken });
+  const reservationStarted = performance.now();
+  const answer = await deps.api('next', { claimToken: state.claimToken, includeFile: true });
+  if (answer.job) { try { deps.timing?.('consulta e reserva', Math.round(performance.now() - reservationStarted)); } catch { /* Diagnostics only. */ } }
   if (!answer.job) return answer.blocked ? 'blocked' : 'idle';
   const job = answer.job;
   if (!/^[a-f0-9]{32}$/.test(job.id)) throw new Error('Tarefa inválida.');
@@ -260,9 +269,16 @@ export async function processTask(state, deps) {
   await reportPrintStatus(deps, 'Tarefa recebida ' + job.id.slice(0, 8) + '. Conferindo impressora e PDF.');
   let file;
   try {
-    file = await deps.preflight(job.printer);
-    const bytes = await deps.api('file', { id: job.id, claimToken: state.claimToken }, true);
-    verifyPdf(bytes, job); await deps.storePdf(file, bytes); await save({ phase: 'downloaded' });
+    const input = { id: job.id, claimToken: state.claimToken };
+    const [destination, bytes] = await Promise.all([
+      timed('verificacao da impressora', () => deps.preflight(job.printer)),
+      timed('download PDF', async () => {
+        if (answer.file) { try { return await deps.api('file', input, true, answer.file); } catch { /* Refresh expired/failed signed URL. */ } }
+        return deps.api('file', input, true);
+      }),
+    ]);
+    file = destination;
+    verifyPdf(bytes, job); await timed('limpeza e renderizacao', () => deps.storePdf(file, bytes)); await save({ phase: 'downloaded' });
     await reportPrintStatus(deps, 'PDF validado.');
   } catch (error) {
     // No OS printing call has happened in this branch. A retry can be safely authorized.
@@ -271,11 +287,11 @@ export async function processTask(state, deps) {
   }
   await save({ phase: 'authorizing' });
   // A lost start acknowledgement may be repeated: it has no printing side effect.
-  await deps.api('start', { id: job.id, claimToken: state.claimToken });
+  await timed('autorizacao', () => deps.api('start', { id: job.id, claimToken: state.claimToken }));
   await save({ phase: 'submitting' });
   await reportPrintStatus(deps, 'Enviando etiqueta ao Windows...');
   let receipt;
-  try { receipt = await deps.print(job.printer, file, job); if (!validSpoolReceipt(receipt, job) && !validSumatraReceipt(receipt, job)) throw new Error('O programa de impressao terminou sem confirmar o envio da etiqueta. O pedido permanece sem embalar.'); }
+  try { receipt = await timed('envio Windows', () => deps.print(job.printer, file, job)); if (!validSpoolReceipt(receipt, job) && !validSumatraReceipt(receipt, job)) throw new Error('O programa de impressao terminou sem confirmar o envio da etiqueta. O pedido permanece sem embalar.'); }
   catch (error) { await reportPrintFailure(deps, 'Envio ao Windows', error); await save({ phase: 'uncertain' }); return reply('uncertain'); }
   const sumatra = validSumatraReceipt(receipt, job);
   await save({ phase: 'submitted', spool: sumatra ? null : receipt, submission: sumatra ? receipt : null });
@@ -319,8 +335,8 @@ export function stopControl(input) {
   reader?.on('close', () => { requested = true; });
   return { get requested() { return requested; }, request() { requested = true; }, close() { reader?.close(); } };
 }
-export async function runWhileActive(iteration, stop, pause = () => new Promise(resolve => setTimeout(resolve, 1500))) {
-  while (!stop.requested) { await iteration(); if (!stop.requested) await pause(); }
+export async function runWhileActive(iteration, stop, pause = result => new Promise(resolve => setTimeout(resolve, result === 'idle' ? 750 : 1500))) {
+  while (!stop.requested) { const result = await iteration(); if (!stop.requested && result !== 'done') await pause(result); }
 }
 async function main() {
   if (process.platform !== 'win32') throw new Error('Este agente foi preparado para Windows.');
@@ -363,6 +379,7 @@ async function main() {
           api, save: value => atomicJson(journal, value),
           report: (stage, message) => console.error('Falha de impressao [' + stage + ']: ' + message),
           status: message => console.log(message),
+          timing: (stage, ms) => console.log('Tempo [' + stage + ']: ' + ms + ' ms'),
           preflight: async printer => {
             if (!printerList.includes(printer)) { await heartbeat(); if (!printerList.includes(printer)) throw new Error('Impressora não instalada.'); }
             await access(executable);
@@ -381,6 +398,7 @@ async function main() {
           await atomicJson(journal, { ...state, phase: 'acked' }); state.phase = 'acked'; await clean();
         }
         if (Date.now() - lastHeartbeat > 45000) console.log('Aguardando conexão com a loja…');
+        return result;
       } catch (error) {
         console.error(error.status === 401 ? 'Estação revogada. Feche o agente e faça novo pareamento.' : 'Tarefa pendente: ' + error.message);
         if (error.status === 401) { clearInterval(timer); throw error; }

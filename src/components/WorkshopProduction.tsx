@@ -64,6 +64,7 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
     ['designed', 'Designs feitos', 'Concluídos hoje, inclusive atrasados'],
     ['pendingDesign', 'Designs a fazer', 'Com prazo para hoje'],
     ['printed', 'Pedidos impressos', 'Consolidados concluídos hoje'],
+    ['pendingPack', 'Pedidos a ser embalados hoje', 'Prazo de hoje, ainda sem embalagem ou envio'],
     ['packed', 'Pedidos embalados', 'Embalagem registrada hoje'],
   ];
   const detailsButton = (label: string, description: string, metric: ProductionMetric | ManualDesignMetric, manual = false) => !presentation && <button type="button" className="admin-icon-action shrink-0" title="Ver pedidos" aria-label={'Ver pedidos: ' + label}
@@ -150,8 +151,8 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
     {error && <div role="alert" className="rounded-xl border border-red-400/40 bg-red-400/5 p-4 text-red-200">{error}<button className={button + ' ml-3'} onClick={() => setRevision(value => value + 1)}>Reconectar painel</button></div>}
     {snapshot?.pending && <p role="status" className="rounded-lg border border-amber-400/40 p-3 text-sm text-amber-200">Há registros de produção com atualização pendente. Recuperando as alterações automaticamente.</p>}
     {metrics.missingDates > 0 && <p className="rounded-lg border border-amber-400/40 p-3 text-sm text-amber-200">{metrics.missingDates} pedido(s) sem prazo válido. Corrija o prazo na planilha e importe novamente. Eles não são classificados como pedidos de hoje ou atrasados.</p>}
-    <div className="production-daily grid grid-cols-2 gap-3 xl:grid-cols-5">
-      {cards.map(([metric, label, description]) => <article key={label} aria-label={label} className={`flex min-h-40 flex-col rounded-xl border border-gray-800 bg-[#151518] p-4 sm:min-h-52 sm:p-5 ${label === 'Pedidos embalados' ? 'col-span-2 sm:col-span-1' : ''}`}>
+    <div className="production-daily grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-6">
+      {cards.map(([metric, label, description]) => <article key={label} aria-label={label} className={`flex min-h-40 flex-col rounded-xl border border-gray-800 bg-[#151518] p-4 sm:min-h-52 sm:p-5`}>
         <div className="flex items-start justify-between gap-1"><h3 className="min-h-12 text-sm font-semibold text-gray-200 sm:text-base">{label}</h3>{detailsButton(label, description, metric)}</div>
         <strong data-testid="metric-value" className="my-4 text-4xl font-bold tabular-nums tracking-tight text-pink-300 sm:text-5xl lg:text-6xl">{snapshot ? metrics[metric].toLocaleString('pt-BR') : '—'}</strong>
         <p className="mt-auto border-t border-pink-400/30 pt-3 text-xs leading-relaxed text-gray-400">{description}</p>

@@ -271,3 +271,17 @@ test('tentativa incerta já encerrada libera outros pedidos e preserva bloqueio 
   assert.equal(f.current(first.value.id).status, 'failed');
   assert.equal(f.order().packedDay, null);
 });
+
+test('hash de importação evita download redundante; agentes novos recebem URL da geração reservada', async () => {
+  const f = await checkoutFixture(true), task = await f.queued(), id = f.paired.stationId;
+  assert.equal(f.downloads, 0);
+  const result = await f.service.next(id, { claimToken, includeFile: true });
+  assert.equal(result.job?.id, task.jobId);
+  assert.ok(result.file);
+  assert.equal(result.file.sha256, result.job?.sha256);
+  assert.equal(new URL(result.file.url).searchParams.get('generation'), '123');
+  const denied = await f.service.next(id, { claimToken: 'd'.repeat(64), includeFile: true });
+  assert.equal(denied.blocked, true);
+  assert.equal(denied.file, undefined);
+  const legacy = await checkoutFixture(); await legacy.queued(); assert.equal(legacy.downloads, 1);
+});

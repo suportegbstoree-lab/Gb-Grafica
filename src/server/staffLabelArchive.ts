@@ -225,7 +225,7 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
         await file.save(pdf.output, {
           resumable: false,
           preconditionOpts: { ifGenerationMatch: 0 },
-          metadata: { contentType: "application/pdf", cacheControl: "private,no-store" },
+          metadata: { contentType: "application/pdf", cacheControl: "private,no-store", metadata: { gbPrintSha256: createHash("sha256").update(pdf.output).digest("hex") } },
         });
       } catch (e) {
         if (Number((e as any).code) !== 412) throw e;

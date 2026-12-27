@@ -162,12 +162,16 @@ export function workshopCheckoutService(deps: Dependencies) {
   async function scan(actor: WorkActor, input: any) {
     requirePermission(actor, 'checkout.operate');
     if (typeof input.code !== 'string' || !input.code.trim() || input.code.length > 120 || !uuid.test(input.requestId) || !validId(input.stationId) || typeof input.printer !== 'string') fail('Informe um rastreio, estação e impressora válidos.');
-    const station = (await stationRef(input.stationId).get()).data(); stationReady(station, input.printer);
     let ref = orderRef(productionOrderId(input.code));
-    let saved = (await ref.get()).data();
-    // Exact tracking takes precedence; order-reference lookup remains available for worksheets.
+    // Independent reads run concurrently; label/lock validation is still repeated in the transaction.
     const exactBarcode = labelBarcode(input.code);
-    let matches = exactBarcode ? (await matchLabelBarcodes(db(), [exactBarcode]))[exactBarcode] : [];
+    const [stationDoc, initial, exactMatches] = await Promise.all([
+      stationRef(input.stationId).get(), ref.get(),
+      exactBarcode ? matchLabelBarcodes(db(), [exactBarcode]) : Promise.resolve({} as Record<string, LabelReference[]>),
+    ]);
+    stationReady(stationDoc.data(), input.printer);
+    let saved = initial.data();
+    let matches = exactBarcode ? exactMatches[exactBarcode] : [];
     if (!saved && !matches.length) {
       const found = await db().collection(PRODUCTION_ORDERS).where('reference', '==', input.code.trim()).limit(2).get();
       if (found.size > 1) fail('Este número identifica mais de um pedido. Bipe o código de rastreio completo.', 409);
@@ -307,9 +311,17 @@ export function workshopCheckoutService(deps: Dependencies) {
     const refs = labelRefs(input.label);
     const file = deps.bucket().file(`staff-label-imports/${input.label.importId}/${input.label.revision}/${input.label.number}.pdf`);
     const [meta] = await file.getMetadata().catch(() => fail('Não foi possível localizar o PDF da etiqueta no Firebase.', 409));
-    if (meta.contentType !== 'application/pdf' || Number(meta.size) < 8 || Number(meta.size) > MAX_PDF || !/^\d+$/.test(String(meta.generation))) fail('O arquivo da etiqueta não é válido para impressão.', 409);
-    const [bytes] = await deps.bucket().file(file.name, { generation: String(meta.generation) }).download();
-    if (bytes.length > MAX_PDF || bytes.subarray(0, 5).toString() !== '%PDF-') fail('O arquivo da etiqueta não é um PDF válido.');
+    const size = Number(meta.size);
+    if (meta.contentType !== 'application/pdf' || !Number.isSafeInteger(size) || size < 8 || size > MAX_PDF || !/^\d+$/.test(String(meta.generation))) fail('O arquivo da etiqueta não é válido para impressão.', 409);
+    // Only the server writes these sanitized, immutable objects. The agent still verifies
+    // the generation-pinned download, size, PDF signature and SHA-256 before printing.
+    let sha256 = meta.metadata?.gbPrintSha256;
+    if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) {
+      // Older imports have no digest metadata.
+      const [bytes] = await deps.bucket().file(file.name, { generation: String(meta.generation) }).download();
+      if (bytes.length !== size || bytes.subarray(0, 5).toString() !== '%PDF-') fail('O arquivo da etiqueta não é um PDF válido.');
+      sha256 = hash(bytes);
+    }
     return db().runTransaction(async tx => {
       const value = session((await tx.get(sessionRef(input.id))).data(), actor);
       const [orderDoc, station, parent, page, existing, locked, grant, config] = await Promise.all([
@@ -333,7 +345,7 @@ export function workshopCheckoutService(deps: Dependencies) {
       if (locked.data()?.jobId || ((locked.data()?.expiresAt ?? 0) > now() && locked.data()?.sessionId !== value.id)) fail('Já existe uma conferência ou impressão pendente para este pedido.', 409);
       const key = queueKey(id);
       tx.create(jobRef(id), { id, stationId: value.stationId, printer: value.printer, sessionId: value.id, ownerId: actor.uid, orderId: value.orderId,
-        label: value.labels.find(label => sameLabel(label, input.label)), barcode: value.barcode, generation: String(meta.generation), sha256: hash(bytes), bytes: bytes.length,
+        label: value.labels.find(label => sameLabel(label, input.label)), barcode: value.barcode, generation: String(meta.generation), sha256, bytes: size,
         queueKey: key, state: 'queued', createdAt: now(), expiresAt: now() + SESSION_TTL, reprint: Boolean(input.reprint) });
       tx.create(queueRef(value.stationId, key), { jobId: id });
       tx.update(sessionRef(value.id), { status: 'printing', jobId: id, error: '', bypassed: skipped, version: value.version + 1, updatedAt: now() });
@@ -444,7 +456,7 @@ export function workshopCheckoutService(deps: Dependencies) {
     const queued = station?.activeJobId ? undefined : (await stationRef(id).collection('queue').orderBy('__name__').limit(1).get()).docs[0];
     const target = station?.activeJobId ?? queued?.data()?.jobId;
     if (!validId(target)) return { job: null };
-    return db().runTransaction(async tx => {
+    const result = await db().runTransaction(async tx => {
       const [doc, current] = await Promise.all([tx.get(jobRef(target)), tx.get(stationRef(id))]);
       const job = doc.data(), device = current.data();
       if (!device?.enabled) fail('Estação revogada.', 401);
@@ -477,6 +489,13 @@ export function workshopCheckoutService(deps: Dependencies) {
       tx.delete(queueRef(id, job.queueKey));
       return { job: { id: target, printer: job.printer, sha256: job.sha256, bytes: job.bytes, state: 'claimed' } };
     });
+    // Opt-in for newer agents. Sign only after the claim is committed; old agents
+    // retain the separate /file endpoint and its existing permission checks.
+    if (input.includeFile === true && result.job && ['claimed', 'printing'].includes(result.job.state)) {
+      try { return { ...result, file: await file(id, { id: result.job.id, claimToken: input.claimToken }) }; }
+      catch { /* The separate /file call retries and reports the actual failure. */ }
+    }
+    return { ...result, file: undefined };
   }
   async function ownedJob(id: string, input: any) {
     if (!validId(input.id) || typeof input.claimToken !== 'string') fail('Tarefa inválida.');

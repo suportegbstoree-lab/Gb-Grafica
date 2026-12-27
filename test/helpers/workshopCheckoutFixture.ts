@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { memoryFirestore } from './memoryFirestore';
 import { workshopCheckoutService } from '../../src/server/workshopCheckout';
 import { importProductionOrders, productionOrderId } from '../../src/server/workshopProduction';
@@ -8,7 +8,7 @@ export const checkoutBarcode = 'BR123456789012A';
 export const labelOnlyBarcode = 'BR000000000007X';
 export const legacyLabelBarcode = 'BR000000000008X';
 export const checkoutActor = { uid: 'admin', admin: true, permissions: [] } as any;
-export async function checkoutFixture() {
+export async function checkoutFixture(digestMetadata = false) {
   let clock = Date.now(), downloads = 0;
   const memory = memoryFirestore();
   const label = { importId: 'a'.repeat(64), revision: 'b'.repeat(32), number: 1, name: 'Semana.pdf' };
@@ -21,7 +21,7 @@ export async function checkoutFixture() {
     memory.docs.set('_staffLabelBarcodeIndex/avulsa-' + number, { ...label, number, barcode });
   }
   await importProductionOrders(memory.db, [{ barcode: checkoutBarcode, reference: 'Pedido teste', dueDay: '2026-11-30', units: [JSON.stringify(['Caderneta Azul', 0]), JSON.stringify(['Caderneta Azul', 1])] }], clock);
-  const bytes = Buffer.from('%PDF-1.7\nPDF de etiqueta para teste'), bucket = { file: (name: string, options?: any) => ({ name, getMetadata: async () => [{ size: bytes.length, contentType: 'application/pdf', generation: '123' }], getSignedUrl: async (settings: any) => ['https://storage.googleapis.com/test/' + name + '?generation=' + settings.queryParams.generation], download: async () => { downloads++; if (options?.generation !== '123') throw new Error('Generation required'); return [bytes]; } }) } as any;
+  const bytes = Buffer.from('%PDF-1.7\nPDF de etiqueta para teste'), bucket = { file: (name: string, options?: any) => ({ name, getMetadata: async () => [{ size: bytes.length, contentType: 'application/pdf', generation: '123', ...(digestMetadata ? { metadata: { gbPrintSha256: createHash('sha256').update(bytes).digest('hex') } } : {}) }], getSignedUrl: async (settings: any) => ['https://storage.googleapis.com/test/' + name + '?generation=' + settings.queryParams.generation], download: async () => { downloads++; if (options?.generation !== '123') throw new Error('Generation required'); return [bytes]; } }) } as any;
   const deps = { db: () => memory.db, bucket: () => bucket, now: () => clock };
   const service = workshopCheckoutService(deps);
   const pair = await service.pair(checkoutActor, { name: 'Embalagem 1' });

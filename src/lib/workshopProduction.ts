@@ -105,6 +105,7 @@ export function productionMetricOrders(orders: ProductionOrder[], day: string) {
   return {
     today: due, designed: produced, printed: produced,
     pendingDesign: due.filter(order => !order.productionComplete),
+    pendingPack: due.filter(order => !order.packedDay && !order.shippedDay),
     packed: tracked.filter(order => order.packedDay === day),
     overdue: active.filter(order => order.dueDay && order.dueDay < day && !order.shippedDay),
     shippedYesterday: tracked.filter(order => order.shippedDay === yesterday),

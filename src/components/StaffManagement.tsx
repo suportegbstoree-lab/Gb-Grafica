@@ -12,6 +12,9 @@ export default function StaffManagement({ api = staffAdministrationApi, view }: 
   api?: StaffAdministrationApi;
   view?: 'members' | 'roles';
 }) {
+  const [search, setSearch] = React.useState('');
+  const normalizeSearch = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
+  const matches = (item: { name?: string; email: string }) => [item.name || '', item.email].some(value => normalizeSearch(value).includes(normalizeSearch(search.trim())));
   const [cancelDeletion, setCancelDeletion] = React.useState<CorporateStaffDeletion | null>(null);
   const [memberToDelete, setMemberToDelete] = React.useState<StaffMember | null>(null);
   const [pendingDelete, setPendingDelete] = React.useState<StaffRoleView | null>(null);
@@ -94,9 +97,10 @@ export default function StaffManagement({ api = staffAdministrationApi, view }: 
         <label className="text-xs text-gray-400">Função<select aria-label="Função" value={role} onChange={event => setRole(event.target.value as AssignedRole)} className="ui-field mt-2 h-10 w-full min-w-0 border border-gray-700 bg-black text-white">{[['administrator', 'Administrador'], ...overview.roles.filter(item => !item.deletionPending).map(item => [item.id, staffRoleName(item.id, item)]), ['none', 'Sem acesso ao painel']].map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
         <button type="submit" disabled={dirtyRoles.current.size > 0} className="admin-primary-action h-10 self-end">{busy ? 'Atualizando...' : 'Aplicar função'}</button>
       </form>
-      {!!overview.corporateDeletions?.length && <section className="space-y-3 rounded-xl border border-amber-500/30 p-4">
-        <h3 className="font-bold">Exclusões programadas · {overview.corporateDeletions.length}</h3>
-        {overview.corporateDeletions.map(item => <article key={item.uid} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-800 p-3 text-sm">
+      <label className="block text-sm">Pesquisar funcionários<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Nome ou e-mail" className="ui-field mt-2 w-full border border-gray-700 bg-black" /></label>
+      {!!overview.corporateDeletions?.length && <details className="group rounded-xl border border-gray-800 px-4 py-3">
+        <summary className="flex cursor-pointer list-none items-center justify-between text-sm text-gray-300"><h3 className="font-medium">Exclusões programadas · {overview.corporateDeletions.filter(matches).length}</h3><ChevronDown size={16} aria-hidden="true" className="transition-transform group-open:rotate-180" /></summary>
+        <div className="mt-3 space-y-2">{overview.corporateDeletions.filter(matches).map(item => <article key={item.uid} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-800 p-3 text-sm">
           <div className="min-w-0 flex-1"><p className="font-medium [overflow-wrap:anywhere]">{item.name} · {item.email}</p>
             <p className="text-xs text-amber-300">{item.stage === 'preparing' ? 'Revogação pendente' : item.stage === 'deleting' ? 'Exclusão definitiva em andamento' : `Exclusão a partir de ${new Date(item.deleteAt).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`}</p>
             {item.issue && <p className="mt-1 text-xs text-red-300 break-words">{item.issue}</p>}
@@ -105,16 +109,16 @@ export default function StaffManagement({ api = staffAdministrationApi, view }: 
             {item.stage === 'preparing' && <button type="button" onClick={() => void run(async () => { await api.deleteMember(item.uid); await reload(); setMessage('Exclusão programada.'); })} className="ui-button ui-button--secondary text-xs">Retomar exclusão</button>}
             {(item.stage === 'preparing' || item.stage === 'scheduled' && Date.parse(item.deleteAt) > Date.now()) && api.cancelMemberDeletion && <button type="button" onClick={() => setCancelDeletion(item)} className="ui-button ui-button--secondary text-xs">Cancelar exclusão</button>}
           </div>
-        </article>)}
-      </section>}
-      <div className="space-y-3"><h3 className="font-bold">Contas da equipe</h3>{overview.members.map(member => <article aria-label={`Funcionário ${member.email}`} key={member.uid} className="staff-member-row grid min-w-0 gap-4 rounded-xl border border-gray-800 p-4 text-sm md:grid-cols-[minmax(0,1fr)_14rem_4.25rem]">
+        </article>)}{!overview.corporateDeletions.some(matches) && <p className="text-xs text-gray-400">Nenhuma exclusão corresponde à pesquisa.</p>}</div>
+      </details>}
+      <div className="space-y-3"><h3 className="font-bold">Contas da equipe</h3>{overview.members.filter(matches).map(member => <article aria-label={`Funcionário ${member.email}`} key={member.uid} className="staff-member-row grid min-w-0 gap-4 rounded-xl border border-gray-800 p-4 text-sm md:grid-cols-[minmax(0,1fr)_14rem_4.25rem]">
         <div className="min-w-0 space-y-2"><label className="block text-xs text-gray-400">Nome<input aria-label={`Nome de ${member.email}`} maxLength={120} value={member.name || ''} onChange={event => setOverview(current => current && ({ ...current, members: current.members.map(item => item.uid === member.uid ? { ...item, name: event.target.value } : item) }))} className="ui-field mt-1 h-10 w-full min-w-0 border border-gray-700 bg-black text-white" /></label><span className="block break-words text-xs text-gray-400 [overflow-wrap:anywhere]">{member.email}{!member.enabled && <span className="ml-2 text-amber-400">Conta desativada</span>}</span></div>
         <label className="block min-w-0 text-xs text-gray-400">Função<select disabled={!(member.canChangeRole ?? member.role !== 'administrator') || dirtyRoles.current.size > 0} aria-label={`Função de ${member.email}`} value={member.role} onChange={event => void assign(member.email, event.target.value as AssignedRole)} className="ui-field mt-1 h-10 w-full min-w-0 border border-gray-700 bg-black text-white">{[['administrator', 'Administrador'], ...overview.roles.filter(item => !item.deletionPending).map(item => [item.id, staffRoleName(item.id, item)]), ['none', 'Sem acesso ao painel']].map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
         <div aria-label={`Ações de ${member.email}`} className="flex min-h-10 items-center gap-1 md:mt-5">
           <AdminActionButton icon={Save} label={`Salvar nome de ${member.email}`} onClick={() => void run(async () => { if (!api.saveName) throw new Error('Atualize o painel para editar o nome.'); await api.saveName(member.uid, member.name || ''); await reload(); setMessage('Nome do funcionário atualizado.'); })} />
           {(member.canChangeRole ?? member.role !== 'administrator') && <AdminActionButton icon={Trash2} danger label={`Excluir funcionário ${member.email}`} onClick={() => setMemberToDelete(member)} />}
         </div>
-      </article>)}{overview.truncated && <p className="text-xs text-amber-300">A lista mostra até 200 contas. Use o e-mail cadastrado para alterar outra conta.</p>}</div>
+      </article>)}{!overview.members.some(matches) && <p className="text-sm text-gray-400">Nenhum funcionário encontrado.</p>}{overview.truncated && <p className="text-xs text-amber-300">A lista mostra até 200 contas. Use o e-mail cadastrado para alterar outra conta.</p>}</div>
       </div>
       <div hidden={view === 'members'} className="space-y-6">
       <form className="flex flex-wrap items-end gap-3 rounded-xl border border-gray-700 p-5" onSubmit={event => { event.preventDefault(); void run(async () => { const id = `role-${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`; await api.saveRole(id, [], null, newRole); setNewRole(''); await reload(); setMessage('Cargo criado. Selecione as permissões e salve antes de atribuí-lo.'); }); }}>

@@ -8,7 +8,7 @@ Windows 10/11 de 64 bits, impressora instalada pelo driver Windows (USB ou rede)
 2. Extraia o ZIP completo e feche o agente antigo. Execute **Instalar.cmd**. Não apague config.json nem journal.json. Uma pendência não impede a atualização com o agente fechado: o diário é preservado e nenhuma impressão antiga é repetida automaticamente.
 3. O instalador baixa Node 22 e SumatraPDF portátil oficial 3.6.1 x64, verificando SHA-256. Ghostscript x64 10.08 ou superior somente prepara o arquivo preto e branco. Se necessário, o instalador baixa/verifica o instalador oficial e abre sua janela; conclua a instalação. O ZIP do agente não contém executáveis de terceiros.
 4. Pareamento existente é preservado. Na primeira instalação, gere uma estação no site e informe o código de uso único (10 minutos). Não precisa chave Firebase nem certificado QZ.
-5. O instalador abre o diagnóstico. Confirme **Agente GB 2026.12.08.1** e **SumatraPDF + limpeza P&B** no registro. O atalho Iniciar Agente GB serve para as próximas vezes. Minimizar ou fechar o diagnóstico mantém o agente na bandeja do Windows.
+5. O instalador abre o diagnóstico. Confirme **Agente GB 2026.12.27.1** e **SumatraPDF + limpeza P&B** no registro. O atalho Iniciar Agente GB serve para as próximas vezes. Minimizar ou fechar o diagnóstico mantém o agente na bandeja do Windows.
 6. No driver Windows, configure o tamanho real da etiqueta e a orientação. No site, escolha a estação e a impressora corretas, por exemplo ZDesigner ZD220-203dpi ZPL. Confira uma etiqueta de teste antes de imprimir o restante.
 
 O site publicado oferece esse mesmo pacote atualizado. Atualizar o site não substitui automaticamente o agente instalado no computador.
@@ -78,3 +78,7 @@ Para revogar, use o site. Não apague o diário pendente. Para desinstalar, use 
 
 - SumatraPDF: https://www.sumatrapdfreader.org/download-free-pdf-viewer ; argumentos: https://www.sumatrapdfreader.org/docs/Command-line-arguments . ZIP oficial 3.6.1 x64: SHA-256 98b33a518d42986856d225064b0cd2d3643ecf78cbf84ab873d26cc51877a544.
 - Ghostscript: https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/tag/gs10080 . Instalador 10.08 x64: SHA-256 52a91b8bf09298788d7a57b9206127026c23eacd75405f0a131e26dc381dce50. A janela de instalação oficial é necessária: https://artifex.com/blog/ghostscript-10.01.0-disabling-silent-install-option .
+
+### Desempenho do checkout
+
+A fila não aguarda o próximo bip. O agente consulta novas tarefas a cada 750 ms quando ocioso e segue imediatamente para a próxima após concluir o recibo. No diagnóstico, os tempos de consulta/reserva, download, limpeza/renderização, autorização, envio ao Windows e recibo aparecem em milissegundos (não incluem o tempo físico do papel). O novo servidor permite obter a URL do PDF junto da reserva; o agente continua compatível com o endpoint anterior.

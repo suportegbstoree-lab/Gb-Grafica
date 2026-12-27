@@ -201,6 +201,11 @@ test('detalha os pedidos dos cartões fora da apresentação, incluindo rastreio
   await modal.getByLabel('Buscar pedido ou rastreio').fill('inexistente');
   await expect(modal).toContainText('Nenhum pedido neste filtro.');
   await page.keyboard.press('Escape'); await expect(modal).toBeHidden();
+  await expect(metric(page, 'Pedidos a ser embalados hoje')).toHaveText('1');
+  await page.getByRole('button', { name: 'Ver pedidos: Pedidos a ser embalados hoje', exact: true }).click();
+  const packing = page.getByRole('dialog', { name: 'Pedidos a ser embalados hoje', exact: true });
+  await expect(packing).toContainText('P-HOJE'); await expect(packing).not.toContainText(other);
+  await packing.getByRole('button', { name: 'Fechar', exact: true }).click();
   await page.getByRole('button', { name: 'Ver pedidos: Designs manuais atrasados', exact: true }).click();
   const manual = page.getByRole('dialog', { name: 'Designs manuais atrasados' });
   await expect(manual).toContainText('0123456789012345');

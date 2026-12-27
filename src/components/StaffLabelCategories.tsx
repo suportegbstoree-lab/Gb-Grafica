@@ -199,7 +199,6 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
   const assignments = directory.assignments;
   const missing = current ? missingLabelCategories(current.pages, assignments) : 0;
   const unread = activePages.filter(incompleteLabelReading);
-  const warnings = activePages.filter(page => !incompleteLabelReading(page) && (page.warning || page.products.some(product => product.quantity === undefined)));
   const pending = React.useMemo(() => pendingProducts(activePages, assignments), [current, assignments]);
   const names = new Map(directory.categories.map((c) => [c.id, c.name]));
   const busy = Boolean(working) || !loaded;
@@ -719,25 +718,6 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                   ),
               )}
             </section>
-          )}
-          {!!warnings.length && (
-            <details className="rounded-lg border border-gray-700 p-3 text-sm">
-              <summary className="cursor-pointer">Conferir quantidades ({warnings.length} etiqueta(s))</summary>
-              <p className="my-2 text-gray-300">
-                Releia os PDFs para recuperar as quantidades. A categorização continua disponível, mas a impressão no checkout exige quantidades válidas.
-              </p>
-              {header?.state === "ready" && onlineReady && <button className={button} disabled={busy} onClick={() => void reprocess(warnings)}>Reler quantidades dos PDFs</button>}
-              <ul className="space-y-2">
-                {warnings.map(page => (
-                  <li key={page.number}>
-                    Página {page.number} · {page.warning || "Quantidade não identificada"}{" "}
-                    <button className={button} disabled={busy} onClick={() => showPages([page.number!])}>
-                      Conferir página no PDF
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </details>
           )}
           {header?.state==="ready" && onlineReady && (
             <StaffLabelBaseLinks pages={current.pages} api={api.baseBindings} library={library}/>

@@ -9,6 +9,8 @@ async function start(page: Page, store: string, role = 'admin') {
   return seed;
 }
 async function scan(page: Page, code: string) { await page.getByLabel('Código de rastreio ou número do pedido').fill(code); await page.getByLabel('Código de rastreio ou número do pedido').press('Enter'); }
+const scannerInput = (page: Page) => page.getByLabel('Código de rastreio ou número do pedido');
+const packedStatus = (page: Page) => page.getByRole('region', { name: 'Fila de impressão' }).getByText(/Pedido embalado\. Confira/);
 const state = async (page: Page, store: string) => (await page.request.post('/__e2e/checkout-api/' + store + '/state')).json();
 
 for (const units of [1, 2]) test(`tentativa liberada com 0/${units} unidades permite confirmar e reenviar após expirar, sem nova importação`, async ({ page }) => {
@@ -40,7 +42,7 @@ for (const units of [1, 2]) test(`tentativa liberada com 0/${units} unidades per
   await expect(page.getByText('Aguardando o agente de impressão. Não envie outra cópia.')).toBeVisible();
   expect((await state(page, store)).jobCount).toBe(2);
   await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: {} });
-  await expect(page.getByRole('button', { name: 'Próximo pedido', exact: true })).toBeVisible();
+  await expect(packedStatus(page)).toBeVisible(); await expect(scannerInput(page)).toBeEnabled();
   expect((await state(page, store)).orders.filter(order => order.packedDay)).toHaveLength(1);
 });
 
@@ -81,12 +83,13 @@ test('pular conferência requer senha e liberação exposta; reimprimir é expl�
   await expect(page.getByText('Aguardando o agente de impressão. Não envie outra cópia.')).toBeVisible();
   expect((await state(page, store)).sessions[0].confirmed).toHaveLength(0);
   await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: {} });
+  await page.getByRole('button', { name: 'Ver pedido', exact: true }).click();
   await page.getByRole('button', { name: 'Reimprimir etiqueta' }).click();
   expect((await state(page, store)).jobCount).toBe(1);
   await page.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
   await expect.poll(async () => (await state(page, store)).jobCount).toBe(2);
   await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: {} });
-  await expect(page.getByRole('button', { name: 'Próximo pedido' })).toBeVisible();
+  await expect(packedStatus(page)).toBeVisible();
   expect((await state(page, store)).orders.filter(order => order.packedDay)).toHaveLength(1);
 });
 
@@ -96,6 +99,7 @@ test('falha e impressão incerta não embalam automaticamente; responsável reso
   for (const n of [1, 2]) await page.getByRole('button', { name: /Conferir mais uma unidade:/ }).click();
   await expect.poll(async () => (await state(page, store)).jobCount).toBe(1);
   await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: { outcome: 'failed' } });
+  await page.getByRole('button', { name: 'Ver falha', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Tentar imprimir novamente' })).toBeVisible();
   expect((await state(page, store)).orders[0].packedDay).toBeNull();
   await page.getByRole('button', { name: 'Tentar imprimir novamente' }).click();
@@ -104,10 +108,11 @@ test('falha e impressão incerta não embalam automaticamente; responsável reso
   await expect(page.getByText('Impressões que precisam de um responsável', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Tentar imprimir novamente' })).toBeHidden();
   expect((await state(page, store)).orders[0].packedDay).toBeNull();
+  await page.getByRole('button', { name: 'Conferir impressão pendente', exact: true }).click();
   await page.getByLabel('Registro da conferência física').fill('Conferi na impressora e a etiqueta saiu');
   await page.getByRole('button', { name: 'Etiqueta foi impressa', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Próximo pedido' })).toBeVisible();
+  await expect(packedStatus(page)).toBeVisible();
 });
 
 test('operador não tem gestão nem bypass e a conferência cabe na tela do celular', async ({ page }) => {
@@ -132,7 +137,6 @@ test('etiqueta avulsa sem CSV embala no painel e fica no histórico compartilhad
   expect((await state(page, store)).orders.find(order => order.barcode === seed.labelOnlyBarcode).packedDay).toBeNull();
   await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: {} });
   await expect(viewer.getByRole('region', { name: 'Histórico de embalados' })).toContainText(seed.labelOnlyBarcode);
-  await page.getByRole('button', { name: 'Próximo pedido' }).click();
   await page.getByRole('button', { name: 'Embalados', exact: true }).click();
   await page.reload();
   await page.getByRole('button', { name: 'Embalados', exact: true }).click();
@@ -215,6 +219,7 @@ test('agente sem recibo de envio não marca embalado mesmo retornando sucesso', 
   await expect.poll(async () => (await state(page, store)).jobCount).toBe(1);
   await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: { outcome: 'accepted', withoutSpool: true } });
   await expect(page.getByText('Impressões que precisam de um responsável', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Conferir impressão pendente', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Conferência do pedido' })).toContainText('não confirmou o envio');
   expect((await state(page, store)).orders[0].packedDay).toBeNull();
   await expect(page.getByRole('button', { name: 'Tentar imprimir novamente', exact: true })).toBeHidden();
@@ -227,8 +232,7 @@ test('pendência antiga permite continuar bipando, imprimir outro pedido e depoi
   await expect.poll(async () => (await state(page, store)).jobCount).toBe(1);
   await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: { withoutSpool: true } });
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Continuar bipando outros pedidos', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Continuar bipando outros pedidos', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Conferir impressão pendente', exact: true })).toBeVisible();
   const scanner = page.getByLabel('Código de rastreio ou número do pedido');
   await expect(scanner).toBeEnabled(); await expect(scanner).toBeFocused();
   await page.keyboard.type(seed.labelOnlyBarcode + '\n');
@@ -236,11 +240,10 @@ test('pendência antiga permite continuar bipando, imprimir outro pedido e depoi
   for (const n of [1, 2]) await page.getByRole('button', { name: /Conferir mais uma unidade:/ }).click();
   await expect.poll(async () => (await state(page, store)).jobCount).toBe(2);
   await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: {} });
-  await expect(page.getByRole('button', { name: 'Próximo pedido', exact: true })).toBeVisible();
+  await expect(packedStatus(page)).toBeVisible(); await expect(scannerInput(page)).toBeEnabled();
   let snapshot = await state(page, store);
   expect(snapshot.orders.find(order => order.barcode === seed.labelOnlyBarcode).packedDay).toBeTruthy();
   expect(snapshot.orders.find(order => order.barcode === seed.barcode).packedDay).toBeNull();
-  await page.getByRole('button', { name: 'Próximo pedido', exact: true }).click();
   await scan(page, seed.barcode);
   await expect(page.getByRole('button', { name: 'Tentar imprimir novamente', exact: true })).toBeHidden();
   expect((await state(page, store)).jobCount).toBe(2);
@@ -283,15 +286,40 @@ test('etiqueta de uma única unidade imprime ao bipar sem confirmação manual',
   const seed = await start(page, store, 'operator');
   await scan(page, seed.labelOnlyBarcode);
   await expect(page.getByText('Aguardando o agente de impressão. Não envie outra cópia.')).toBeVisible();
-  const modal = page.getByRole('dialog', { name: 'Conferência do pedido' });
-  await expect(modal.getByTestId('expected-quantity')).toHaveText('× 1');
-  await expect(modal.getByRole('button', { name: /Conferir mais uma unidade:/ })).toHaveCount(0);
-  await expect(modal.getByRole('textbox', { name: /Quantidade conferida:/ })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Conferência do pedido' })).toHaveCount(0);
+  await expect(scannerInput(page)).toBeFocused();
   expect((await state(page, store)).jobCount).toBe(1);
   expect((await state(page, store)).sessions[0].confirmed).toHaveLength(0);
   await page.reload();
   await expect(page.getByText('Aguardando o agente de impressão. Não envie outra cópia.')).toBeVisible();
   expect((await state(page, store)).jobCount).toBe(1);
   await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: {} });
-  await expect(page.getByRole('button', { name: 'Próximo pedido' })).toBeVisible();
+  await expect(packedStatus(page)).toBeVisible();
+});
+
+test('bipagem contínua enfileira dois pedidos sem aguardar o agente e nunca duplica o mesmo rastreio', async ({ page }) => {
+  const store = randomUUID();
+  await page.request.post('/__e2e/checkout-api/' + store + '/seed', { data: { units: 1 } });
+  const seed = await start(page, store, 'operator');
+  await scan(page, seed.labelOnlyBarcode);
+  await expect(scannerInput(page)).toBeFocused();
+  await expect.poll(async () => (await state(page, store)).jobCount).toBe(1);
+  await scan(page, seed.labelOnlyBarcode);
+  await expect(scannerInput(page)).toBeFocused();
+  expect((await state(page, store)).jobCount).toBe(1);
+  await scan(page, seed.barcode);
+  for (const n of [1, 2]) await page.getByRole('button', { name: /Conferir mais uma unidade:/ }).click();
+  await expect(scannerInput(page)).toBeFocused();
+  await expect.poll(async () => (await state(page, store)).jobCount).toBe(2);
+  await expect(page.getByRole('region', { name: 'Fila de impressão' }).getByText(/Aguardando o agente de impressão/)).toHaveCount(2);
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Fila de impressão' }).getByText(/Aguardando o agente de impressão/)).toHaveCount(2);
+  await expect(scannerInput(page)).toBeEnabled();
+  await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: {} });
+  await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: {} });
+  await expect(packedStatus(page)).toHaveCount(2);
+  expect((await state(page, store)).orders.filter(order => order.packedDay)).toHaveLength(2);
+  await scan(page, seed.labelOnlyBarcode);
+  await expect(page.getByText(/Pedido já embalado/)).toBeVisible();
+  expect((await state(page, store)).jobCount).toBe(2);
 });

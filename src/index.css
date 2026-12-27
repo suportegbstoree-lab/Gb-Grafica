@@ -660,7 +660,7 @@ label:has(input[type="checkbox"]:enabled) { cursor: pointer; }
 .workshop-production-presentation .production-daily strong { margin-block: auto; padding-block: .5rem; font-size: clamp(2.5rem, 6vh, 6rem); }
 .workshop-production-presentation .production-manual strong { font-size: clamp(2rem, 4.5vh, 4.5rem); }
 @media (min-width: 1000px) {
-  .workshop-production-presentation .production-daily { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .workshop-production-presentation .production-daily { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 @media (max-width: 699px), (max-height: 640px) {
   .workshop-production-presentation .production-daily,

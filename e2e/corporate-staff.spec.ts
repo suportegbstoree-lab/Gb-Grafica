@@ -46,12 +46,20 @@ test('corporate creation form fits a phone viewport', async ({ page }) => {
 test('corporate removal schedules a 30-day deletion and can be cancelled', async ({ page }) => {
   await page.goto('/__e2e/admin?corporate-email');
   await page.getByRole('button', { name: 'Funcionários', exact: true }).click();
+  const search = page.getByLabel('Pesquisar funcionários');
+  await search.fill('equipe teste');
+  await expect(page.getByRole('article', { name: 'Funcionário equipe@gblgrafica.com.br' })).toBeVisible();
+  await search.fill('nao-existe');
+  await expect(page.getByText('Nenhum funcionário encontrado.')).toBeVisible();
+  await search.fill('EQUIPE@GBLGRAFICA.COM.BR');
   await page.getByRole('button', { name: 'Excluir funcionário equipe@gblgrafica.com.br' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('após 30 dias');
   await dialog.getByRole('button', { name: 'Excluir funcionário', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Exclusões programadas · 1' })).toBeVisible();
   await expect(page.getByRole('article', { name: 'Funcionário equipe@gblgrafica.com.br' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Cancelar exclusão', exact: true })).toBeHidden();
+  await page.getByRole('heading', { name: 'Exclusões programadas · 1' }).click();
   await page.getByRole('button', { name: 'Cancelar exclusão', exact: true }).click();
   await expect(dialog).toContainText('Nenhum cargo será restaurado automaticamente');
   await dialog.getByRole('button', { name: 'Cancelar exclusão', exact: true }).click();

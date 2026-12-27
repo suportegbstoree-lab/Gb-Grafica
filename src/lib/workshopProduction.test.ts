@@ -42,7 +42,7 @@ test('um pedido produzido hoje continua atrasado até o envio; pedidos únicos e
   const data = [order(), order({ dueDay: '2026-11-30', productionComplete: false, producedAt: null }),
     order({ dueDay: '2026-11-30', producedAt: Date.parse('2026-11-29T15:00Z'), packedDay: '2026-11-30', shippedDay: '2026-11-30' }),
     order({ dueDay: null, producedAt: null }), order({ cancelled: true }), order({ imported: false })];
-  assert.deepEqual(productionMetrics(data, '2026-11-30'), { today: 2, designed: 1, printed: 1, pendingDesign: 1, packed: 1, overdue: 1, shippedYesterday: 0, week: 1, month: 1, missingDates: 1 });
+  assert.deepEqual(productionMetrics(data, '2026-11-30'), { today: 2, designed: 1, printed: 1, pendingDesign: 1, pendingPack: 1, packed: 1, overdue: 1, shippedYesterday: 0, week: 1, month: 1, missingDates: 1 });
   assert.equal(productionMetrics([order({ shippedDay: '2026-11-30' })], '2026-11-30').overdue, 0);
   assert.equal(productionMetrics(data, '2026-12-01').designed, 0);
 });
@@ -72,4 +72,10 @@ test('a consulta inclui ontem em viradas de mês, semana, ano e fevereiro bissex
     assert.equal(metrics.month, 0);
     if (day === '2024-01-01' || day === '2026-06-01') assert.equal(metrics.week, 0);
   }
+});
+
+test('embalagens de hoje contam pedidos únicos com prazo de hoje e excluem embalados, enviados e cancelados', () => {
+  const day = '2026-12-27';
+  const order = (change: Partial<ProductionOrder> = {}) => ({ imported: true, dueDay: day, cancelled: false, packedDay: null, shippedDay: null, producedAt: null, ...change } as ProductionOrder);
+  assert.equal(productionMetrics([order(), order({ productionComplete: true }), order({ packedDay: '2026-12-26' }), order({ shippedDay: day }), order({ cancelled: true }), order({ dueDay: '2026-12-26' }), order({ dueDay: null })], day).pendingPack, 2);
 });
