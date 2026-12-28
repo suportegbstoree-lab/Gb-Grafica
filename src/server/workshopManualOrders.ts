@@ -51,11 +51,17 @@ export async function manualOrderStatus(db: Firestore, barcode: string, tx?: Tra
   const fallbackDone = Number.isFinite(verified?.lotCompletedAt) && !(knownOrder?.required?.length);
   const completedAt = manualDone ? verified!.completedAt : productionDone ? knownOrder!.producedAt : fallbackDone ? verified!.lotCompletedAt : undefined;
   const inWorksheet = typeof verified?.worksheetMatch === 'boolean' || knownOrder?.imported === true;
+  const manualBatch = pendingManualBatch(verified as StoredWorksheet | undefined);
   const inBatch = Boolean(verified?.reviewBatchId && (!Number.isFinite(verified.reviewBatchExpiresAt) || verified.reviewBatchExpiresAt > Date.now()) ||
-    pendingManualBatch(verified as StoredWorksheet | undefined) || Number.isFinite(verified?.completedAt));
-  return { inWorksheet, ...(route ? { route } : {}),
+    manualBatch || Number.isFinite(verified?.completedAt));
+  const done = Number.isFinite(completedAt);
+  // A generic review batch is not proof of manual work (CSV uses it too).
+  // Preserve an actual manual batch in the pending list until consolidation.
+  const manualPending = !done && !knownOrder?.cancelled && !knownOrder?.shippedDay && !knownOrder?.productionComplete &&
+    (manualBatch || Number.isFinite(verified?.completedAt) || (!inBatch && (route ? route === 'manual' : !inWorksheet && !Object.keys(knownOrder?.completed ?? {}).length)));
+  return { inWorksheet, manualPending, ...(route ? { route } : {}),
     ...(isStaffPdfMarketplace(marketplace) ? { marketplace } : {}),
-    done: Number.isFinite(completedAt),
+    done,
     ...(inBatch ? { inBatch: true } : {}),
     review: Boolean(inWorksheet || inBatch || Object.keys(knownOrder?.completed ?? {}).length),
     dueDay: verified && 'dueDay' in verified ? validDay(verified.dueDay) ? verified.dueDay : null : validDay(knownOrder?.dueDay) ? knownOrder.dueDay : null,
@@ -65,7 +71,7 @@ export async function checkManualOrder(db: Firestore, barcode: string, tx?: Tran
   const status = await manualOrderStatus(db, barcode, tx);
   if (status.inBatch && !status.done) throw new OperationsError('Este pedido já está vinculado a um lote. Conclua ou recupere o lote existente.', 409);
   if (status.route && (status.done || status.route !== 'manual')) throw new OperationsError('Este pedido já foi feito, está na planilha ou precisa de revisão. Atualize os pedidos manuais.', 409);
-  if (!status.route && status.inWorksheet && !status.done) throw new OperationsError('Esta etiqueta já corresponde a um pedido da planilha. Atualize os pedidos manuais para evitar duplicação.', 409);
+  if (!status.route && !status.done && !status.manualPending) throw new OperationsError('Esta etiqueta já corresponde a um pedido da planilha ou não está disponível para produção manual. Atualize os pedidos manuais para evitar duplicação.', 409);
 }
 export async function recordManualWorksheet(db: Firestore, sourceId: unknown, input: unknown, actor: WorkActor, now: number) {
   if (typeof sourceId !== 'string' || !/^[a-f0-9-]{36}$/.test(sourceId) || !Array.isArray(input) || input.length < 1 || input.length > 25)

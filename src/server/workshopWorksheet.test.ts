@@ -55,6 +55,8 @@ test('500 etiquetas e pedidos: 350 automáticos, 150 manuais; sem duplicar por r
   result = await f.list(); assert.equal(result.length, 500);
   assert.equal((await readManualDesignMetrics(f.db, '2026-12-22')).pending, 150);
   assert.equal((await manualOrderStatus(f.db, orders[499].barcode)).route, 'manual');
+  assert.equal((await manualOrderStatus(f.db, orders[499].barcode)).manualPending, true);
+  assert.equal((await manualOrderStatus(f.db, orders[0].barcode)).manualPending, false);
   await checkManualOrder(f.db, orders[499].barcode);
   await assert.rejects(checkManualOrder(f.db, orders[0].barcode), /planilha/);
 });
@@ -70,7 +72,15 @@ test('importação em qualquer ordem, vínculo tardio, base tardia, pedido misto
   const by = async (barcode: string) => (await f.list()).find(o => o.barcode === barcode)!;
   assert.equal((await by(a.barcode)).route, 'automatic'); assert.equal((await by(b.barcode)).route, 'manual');
   assert.equal((await by(mixed.barcode)).route, 'manual');
+  assert.equal((await manualOrderStatus(f.db, b.barcode)).manualPending, true);
   f.base('Foto', 'd'.repeat(32), 'e'.repeat(32)); assert.equal((await by(mixed.barcode)).items.length, 3);
+  assert.equal((await manualOrderStatus(f.db, b.barcode)).manualPending, false, 'O vínculo resolve a classificação na leitura sem reimportar');
+  // The manual batch retains its own identity even when a base is subsequently available.
+  const bPath = manualOrderRef(f.db, b.barcode).path;
+  f.docs.set(bPath, { ...f.docs.get(bPath), pendingManualBatchId: 'manual-lote' });
+  const pending = await manualOrderStatus(f.db, b.barcode);
+  assert.equal(pending.route, 'review'); assert.equal(pending.manualPending, true);
+  assert.equal(pending.done, false);
   f.docs.set(aPage, { ...f.docs.get(aPage), excluded: true }); assert.equal((await by(a.barcode)).route, 'automatic'); assert.equal((await by(a.barcode)).labelLinked, false);
 });
 

@@ -57,14 +57,16 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 
       for (const code of ['0001234567890001', '0001234567890002']) {
         result.orders[code] = { ...result.orders[code], done: completed, completedAt: Date.parse('2026-12-22T10:00:00-03:00') };
       }
-      result.orders['0001234567890003'].inWorksheet = true;
-      result.orders['0001234567890003'].route = 'automatic';
+      result.orders['0001234567890003'] = { ...result.orders['0001234567890003'], inWorksheet: true, route: completed ? 'finished' : 'automatic',
+        manualPending: false, done: completed, dueDay: '2026-12-06' };
       await route.fulfill({ response, json: result });
     });
     await open(page);
     const sort = page.getByLabel('Ordenar categorias');
     const cadernos = page.getByRole('button', { name: /^Cadernos com foto/ });
     const adesivos = page.getByRole('button', { name: /^Adesivos/ });
+    const receitas = page.getByRole('button', { name: /^2 Receitas/ });
+    await expect(receitas).toContainText('0 etiqueta(s)');
     await cadernos.click();
     const category = page.getByRole('region', { name: 'Etiquetas de Cadernos com foto' });
     await expect(category.locator('ol button > span:first-child')).toHaveText(['Caderno 2', 'Caderno 10']);
@@ -75,6 +77,7 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 
     await expect(adesivos).toContainText('0 etiqueta(s)');
     await expect(category.locator('ol button > span:first-child')).toHaveText(['Caderno 10']);
     await sort.selectOption('done');
+    await expect(receitas).toContainText('1 etiqueta(s)');
     await expect(cadernos).toContainText('1 etiqueta(s)');
     await expect(adesivos).toContainText('1 etiqueta(s)');
     await expect(category.locator('ol button > span:first-child')).toHaveText(['Caderno 2']);

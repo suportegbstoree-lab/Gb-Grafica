@@ -4,7 +4,7 @@ import { staffPdfOutputName } from '../lib/staffPdf';
 import type { StaffPdfApi } from '../services/staffPdfService';
 import type { FreePdfProject } from '../lib/freePdf';
 import type { LabelCategoryDirectory, LabelArchiveHeader } from '../lib/staffLabelImport';
-import { manualLabelEntries, filteredManualCategories, manualOrderStage, type ManualOrderStatus, filterManualLabels, type ManualLabelSort, type ManualLabelEntry, type ManualLabelLink, type ManualCategoryFilter } from '../lib/workshopManualOrders';
+import { manualLabelEntries, filteredManualCategories, manualOrderStage, isManualPending, type ManualOrderStatus, filterManualLabels, type ManualLabelSort, type ManualLabelEntry, type ManualLabelLink, type ManualCategoryFilter } from '../lib/workshopManualOrders';
 import { defaultFreePdfProject, withManualTracking } from '../services/freePdfDefault';
 import { labelPdfFile } from '../services/staffLabelArchive';
 import { staffPdfPreviewPage } from '../services/pdfPreview';
@@ -46,7 +46,7 @@ function LabelPreview({ entry, api, onClose, onEdit, canEdit }: { entry: ManualL
   </EditorModal>;
 }
 
-export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queuedBarcodes = [], active = true }: { active?: boolean; api: StaffPdfApi; fonts: PersonalizationFont[]; owner?: string; onQueue(manual: PreparedManualPdf, marketplace?: StaffPdfMarketplace): Promise<string>; queuedBarcodes?: string[] }) {
+export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queuedBarcodes = [], automaticQueuedBarcodes = [], active = true }: { active?: boolean; api: StaffPdfApi; fonts: PersonalizationFont[]; owner?: string; onQueue(manual: PreparedManualPdf, marketplace?: StaffPdfMarketplace): Promise<string>; queuedBarcodes?: string[]; automaticQueuedBarcodes?: string[] }) {
   const [entries, setEntries] = React.useState<ManualLabelEntry[]>([]), [directory, setDirectory] = React.useState<LabelCategoryDirectory>({ categories: [], assignments: {} });
   const [editorBusy, setEditorBusy] = React.useState(false);
   const [busy, setBusy] = React.useState(false), [error, setError] = React.useState(''), [progress, setProgress] = React.useState(''), [revision, setRevision] = React.useState(0);
@@ -92,16 +92,19 @@ export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queue
     return () => { live = false; };
   }, [api, entries, active, routingRevision]);
   React.useEffect(() => {
-    const refresh = () => { if (active) setRoutingRevision(n => n + 1); };
+    if (!active) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = () => { clearTimeout(timer); timer = setTimeout(() => setRoutingRevision(n => n + 1), 250); };
+    const stop = api.manualOrders?.watchWorksheetChanges?.(refresh);
     window.addEventListener('focus', refresh); window.addEventListener('gb:manual-orders-updated', refresh);
-    return () => { window.removeEventListener('focus', refresh); window.removeEventListener('gb:manual-orders-updated', refresh); };
-  }, [active]);
+    return () => { clearTimeout(timer); stop?.(); window.removeEventListener('focus', refresh); window.removeEventListener('gb:manual-orders-updated', refresh); };
+  }, [active, api]);
   const queued = new Set(queuedBarcodes);
   function canEdit(entry: ManualLabelEntry) {
     const code = entry.label.tracking?.barcode;
     const status = code ? statuses[code] : undefined;
     return Boolean(code && status && !status.done && !status.inBatch && !queued.has(code) &&
-      (status.route ? status.route === 'manual' : !status.inWorksheet) && !routingBusy && !routingError);
+      isManualPending(status) && !routingBusy && !routingError);
   }
   async function edit(entry: ManualLabelEntry) {
     if (locked.current || !entry.label.tracking?.barcode || !canEdit(entry)) return;
@@ -121,10 +124,11 @@ export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queue
     setEditing(undefined); return message;
   }
   if (!api.labelCategories) return <p className="text-sm text-gray-400">A importação de etiquetas não está disponível nesta sessão.</p>;
-  const seen = new Set<string>();
+  const seen = new Set<string>(), automaticQueued = new Set(automaticQueuedBarcodes);
   const available = entries.filter(entry => !entry.header.closedAt && (!file || file === entry.header.id)).filter(entry => {
     const code = entry.label.tracking?.barcode;
     if (!code) return true;
+    if (sort !== 'done' && automaticQueued.has(code)) return false;
     if (seen.has(code)) return false;
     seen.add(code); return true;
   });
@@ -134,7 +138,7 @@ export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queue
   const uncategorized = groups.find(group => group.id === 'manual:uncategorized')?.entries.length ?? 0;
   const files = [...new Map<string, LabelArchiveHeader>((entries as ManualLabelEntry[]).map(entry => [entry.header.id, entry.header])).values()].sort((a, b) => b.importedAt - a.importedAt);
   return <section aria-label="Pedidos manuais" className="min-w-0 space-y-4">
-    <header className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-xl font-bold">Pedidos manuais</h3><p className="mt-1 max-w-3xl text-sm text-gray-400">Pedidos vinculados ficam em revisão até a conclusão do lote, independentemente da origem.</p></div><button className={button} disabled={busy} onClick={() => setRevision(n => n + 1)}>Atualizar pedidos manuais</button></header>
+    <header className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-xl font-bold">Pedidos manuais</h3><p className="mt-1 max-w-3xl text-sm text-gray-400">Somente pedidos manuais pendentes. O filtro Pedidos Feitos inclui os pedidos concluídos de todas as origens.</p></div><button className={button} disabled={busy} onClick={() => setRevision(n => n + 1)}>Atualizar pedidos manuais</button></header>
     {error && <p role="alert" className="rounded-lg border border-red-500/40 p-3 text-red-200">{error}</p>}
     {progress && <p role="status" className="text-sm text-pink-200">{progress}</p>}
     {routingBusy && <p role="status" className="text-sm text-pink-200">Verificando pedidos da planilha…</p>}

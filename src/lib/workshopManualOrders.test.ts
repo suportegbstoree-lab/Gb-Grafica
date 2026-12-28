@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { manualOrderStage, manualLabelEntries, manualCategories, filteredManualCategories, filterManualLabels, type ManualCategorySort } from './workshopManualOrders';
+import { manualOrderStage, manualLabelEntries, manualCategories, filteredManualCategories, filterManualLabels, type ManualCategorySort, type ManualOrderStatus } from './workshopManualOrders';
 
 test('categorias contam etiquetas uma vez por categoria, omitem excluídas e mantêm ordem numérica e alfabética', () => {
   const header = { id: 'a'.repeat(64), revision: 'b'.repeat(32), state: 'ready', importedAt: 1 } as any;
@@ -32,30 +32,38 @@ test('busca por prazo usa datas reais, desconhecidos ficam no fim em ambos senti
   assert.equal(entries[0].title, 'Álbum', 'Ordenar não altera a lista original');
 });
 
-test('categorias mostram só pendentes por padrão; feitos e prazos atualizam listas e contagens, inclusive sem categoria', () => {
+test('categorias mostram só manuais pendentes por padrão; feitos incluem todas as origens e respeitam prazos', () => {
   const header = { id: 'a'.repeat(64), revision: 'b'.repeat(32), state: 'ready', importedAt: 1 } as any;
   const directory = { categories: [{ id: 'one', name: 'Agendas' }, { id: 'two', name: 'Cadernos' }], assignments: { p: 'one', q: 'two' } };
-  const entries = manualLabelEntries([{ header, pages: ['p', 'p', 'q', 'q', 'unknown', 'unknown'].map((key, index) => ({
+  const entries = manualLabelEntries([{ header, pages: ['p', 'p', 'q', 'q', 'unknown', 'unknown', 'q', 'p', 'q', 'q', 'q', 'q'].map((key, index) => ({
     number: index + 1, tracking: { version: 1, barcode: '0000' + index }, products: [{ key, description: 'Pedido ' + index, sku: key, variation: '' }],
   })) }]);
-  const statuses = {
+  const statuses: Record<string, ManualOrderStatus> = {
     '00000': { inWorksheet: false, done: false, dueDay: '2026-12-23' },
-    '00001': { inWorksheet: false, done: true, dueDay: '2026-12-24' },
+    '00001': { inWorksheet: true, route: 'finished', done: true, manualPending: false, dueDay: '2026-12-24' },
     '00002': { inWorksheet: false, done: false, dueDay: null },
-    '00003': { inWorksheet: true, done: false, dueDay: '2026-12-23' }, // revisão da planilha
+    '00003': { inWorksheet: true, route: 'review', inBatch: true, done: false, manualPending: true, dueDay: '2026-12-23' }, // lote manual aberto
     '00004': { inWorksheet: false, done: false, dueDay: '2026-12-24' },
     // 00005 still awaiting classification; not visible
+    '00006': { inWorksheet: true, route: 'automatic', done: false, manualPending: false, review: true, dueDay: '2026-12-23' },
+    '00007': { inWorksheet: false, done: true, manualPending: false, dueDay: '2026-12-24' }, // manual concluído
+    '00008': { inWorksheet: true, route: 'review', inBatch: true, done: false, manualPending: false, dueDay: '2026-12-23' },
+    '00009': { inWorksheet: true, done: false, dueDay: '2026-12-23' }, // importação antiga (CSV)
+    '000010': { inWorksheet: true, route: 'manual', done: false, manualPending: true, dueDay: '2026-12-23' },
+    '000011': { inWorksheet: true, route: 'finished', done: false, manualPending: false, dueDay: '2026-12-23' },
   };
   const groups = (filter: Parameters<typeof filteredManualCategories>[3], range: Parameters<typeof filteredManualCategories>[4] = null) =>
     Object.fromEntries(filteredManualCategories(directory, entries, statuses, filter, range).map(group => [group.name, group.entries.map(entry => entry.label.number)]));
   for (const filter of ['name-asc', 'name-desc', 'count-asc', 'count-desc', 'todo'] as const)
-    assert.deepEqual(groups(filter), { Agendas: [1], Cadernos: [3, 4], 'Sem categoria': [5] });
+    assert.deepEqual(groups(filter), { Agendas: [1], Cadernos: [3, 4, 11], 'Sem categoria': [5] });
   assert.equal(manualOrderStage(entries.find(entry => entry.label.number === 4)!, statuses), 'review');
   assert.equal(manualOrderStage(entries.find(entry => entry.label.number === 1)!, statuses, new Set(['00000'])), 'review');
-  assert.deepEqual(groups('done'), { Agendas: [2], Cadernos: [] });
+  for (const number of [7, 9, 10, 12])
+    assert.equal(manualOrderStage(entries.find(entry => entry.label.number === number)!, statuses, new Set(['00006'])), 'excluded');
+  assert.deepEqual(groups('done'), { Agendas: [2, 8], Cadernos: [] });
   const range = { start: '2026-12-24', end: '2026-12-24' };
   assert.deepEqual(groups('todo', range), { Agendas: [], Cadernos: [], 'Sem categoria': [5] });
-  assert.deepEqual(groups('done', range), { Agendas: [2], Cadernos: [] });
+  assert.deepEqual(groups('done', range), { Agendas: [2, 8], Cadernos: [] });
   statuses['00000'].done = true;
-  assert.deepEqual(groups('name-asc'), { Agendas: [], Cadernos: [3, 4], 'Sem categoria': [5] });
+  assert.deepEqual(groups('name-asc'), { Agendas: [], Cadernos: [3, 4, 11], 'Sem categoria': [5] });
 });

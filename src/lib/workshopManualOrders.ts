@@ -20,6 +20,8 @@ export interface ManualLabelEntry { key: string; header: LabelArchiveHeader; lab
 export interface ManualOrderStatus {
   marketplace?: StaffPdfMarketplace;
   route?: WorksheetRoute;
+  /** Manual work eligible for the pending list, including an open manual batch. */
+  manualPending?: boolean;
   inWorksheet: boolean; done: boolean; review?: boolean; inBatch?: boolean; dueDay: string | null;
   completedAt?: number; batchId?: string; documentId?: string;
 }
@@ -33,11 +35,16 @@ export interface StaffManualOrdersApi {
   clearSharedWorksheet?(orders: WorksheetClearTarget[]): Promise<WorksheetClearResult>;
   recordWorksheet(sourceId: string, orders: ManualWorksheetOrder[]): Promise<void>;
 }
-export function manualOrderStage(entry: ManualLabelEntry, statuses: Record<string, ManualOrderStatus>, queued: ReadonlySet<string> = new Set()): 'todo' | 'done' | 'review' | 'unknown' {
+export function isManualPending(status: ManualOrderStatus): boolean {
+  return !status.done && (status.manualPending ?? (status.route ? status.route === 'manual' : !status.inWorksheet && !status.inBatch));
+}
+export function manualOrderStage(entry: ManualLabelEntry, statuses: Record<string, ManualOrderStatus>, queued: ReadonlySet<string> = new Set()): 'todo' | 'done' | 'review' | 'unknown' | 'excluded' {
   const code = entry.label.tracking?.barcode;
-  if (!code) return 'todo';
+  if (!code) return 'unknown';
   const status = statuses[code]; if (!status) return 'unknown';
-  return status.done ? 'done' : status.review || status.inWorksheet || queued.has(code) || (status.route && status.route !== 'manual') ? 'review' : 'todo';
+  if (status.done) return 'done';
+  if (!isManualPending(status)) return 'excluded';
+  return status.review || status.inWorksheet || status.inBatch || queued.has(code) ? 'review' : 'todo';
 }
 export const manualLabelKey = (importId: string, revision: string, number: number) => JSON.stringify([importId, revision, number]);
 export function manualLabelEntries(imports: { header: LabelArchiveHeader; pages: ImportedLabel[] }[]): ManualLabelEntry[] {
