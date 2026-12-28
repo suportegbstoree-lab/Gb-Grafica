@@ -41,6 +41,7 @@ export interface StaffPdfLibrary {
   pendingUploads?: Array<{ id: string; name: string }>;
   barcodeDefault?: StaffBarcodeSize;
   compoundMarker?: StaffPdfCompoundMarker;
+  packingMarker?: StaffPdfCompoundMarker;
 }
 export interface StaffPdfApi {
   manualOrders?: StaffManualOrdersApi;
@@ -51,6 +52,7 @@ export interface StaffPdfApi {
   batches?: StaffPdfBatchApi;
   list(): Promise<StaffPdfLibrary>;
   saveCompoundMarker(marker: StaffPdfCompoundMarker): Promise<void>;
+  savePackingMarker(marker: StaffPdfCompoundMarker): Promise<void>;
   saveBarcodeDefault(size: StaffBarcodeSize): Promise<StaffBarcodeSize>;
   baseFile(id: string): Promise<Blob>;
   prepareProductCopy(
@@ -197,6 +199,7 @@ export const staffPdfApi: StaffPdfApi = {
   production: workshopProductionApi,
   labelCategories: labelCategoryClient(staffPdfRequest, () => workshopProductionApi.reconcile()),
   saveCompoundMarker: (marker) => staffPdfRequest("/compound-marker", { marker }),
+  savePackingMarker: (marker) => staffPdfRequest("/packing-marker", { marker }),
   batches: staffPdfBatchApi,
   list: () => staffPdfRequest(""),
   saveBarcodeDefault: async (size) =>

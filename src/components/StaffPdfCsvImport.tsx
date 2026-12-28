@@ -16,6 +16,7 @@ import {
   staffPdfNameColumn,
   staffPdfDeadlineColumn,
   staffPdfObservationColumn,
+  staffPdfBuyerNoteColumn,
   staffPdfMarketplaceColumn,
   staffPdfDeadline,
   staffPdfQuantityColumn,
@@ -424,7 +425,7 @@ export default function StaffPdfCsvImport({
     ...observations.filter(order => order.sourceId === source?.id).map(order => ({ index: order.index, row: order.cells })),
   ].sort((a, b) => a.index - b.index), {
     reference: columns.reference, template: columns.template, marketplace: marketplaceColumn,
-    deadline: staffPdfDeadlineColumn(headers),
+    deadline: staffPdfDeadlineColumn(headers), buyerNote: staffPdfBuyerNoteColumn(headers),
   }, getBarcode, source?.productionUnits), [source, imported, columns, marketplaceColumn, barcodeIndex, codes, observations]);
   const productionSignature = JSON.stringify(productionData.orders);
   const worksheetRouting = React.useMemo(() => productionData.orders.map(order => ({

@@ -1,5 +1,5 @@
 import React from 'react';
-import { ScanBarcode, Printer, ShieldCheck } from 'lucide-react';
+import { ScanBarcode, Printer, ShieldCheck, MessageSquare } from 'lucide-react';
 import type { CheckoutApi, CheckoutGrant, CheckoutSession, CheckoutSettings, PrintStationView } from '../lib/workshopCheckout';
 import CheckoutVerificationTable from './CheckoutVerificationTable';
 import CheckoutLabelPreview from './CheckoutLabelPreview';
@@ -11,6 +11,12 @@ import { useCheckoutPrintQueue } from './useCheckoutPrintQueue';
 const button = 'ui-button border border-gray-700 hover:border-pink-400 disabled:opacity-40';
 const primary = button + ' ui-button--primary';
 const field = 'ui-field min-w-0 w-full border border-gray-700 bg-black';
+function BuyerNote({ note }: { note?: string }) {
+  return note?.trim() ? <aside className="min-w-0 rounded-lg border border-amber-400/30 bg-amber-400/5 px-3 py-2">
+    <p className="flex items-center gap-2 text-sm font-medium text-amber-200"><MessageSquare size={15} aria-hidden="true" />Notas do comprador</p>
+    <p className="mt-1 whitespace-pre-wrap break-words text-sm text-white">{note}</p>
+  </aside> : null;
+}
 const labelKey = (label: CheckoutSession['labels'][number]) => `${label.importId}:${label.revision}:${label.number}`;
 export default function WorkshopCheckout({ api, owner = 'current', canManage = false, canBypass = false }: {
   api?: CheckoutApi; owner?: string; canManage?: boolean; canBypass?: boolean;
@@ -197,6 +203,7 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
         <p className={`text-xs ${value.status === 'packed' ? 'text-emerald-300' : value.status === 'uncertain' || value.status === 'failed' ? 'text-amber-300' : 'text-gray-400'}`}>
           {value.status === 'printing' ? 'Aguardando o agente de impressão. Não envie outra cópia.' : value.status === 'packed' ? 'Pedido embalado. Confira se a etiqueta saiu corretamente antes de colar na embalagem.' : value.status === 'failed' ? 'Falha de impressão · confira e tente novamente.' : value.status === 'uncertain' ? 'Impressão incerta · requer conferência física.' : 'Conferência cancelada.'}
         </p></div>
+        {value.buyerNote && <div className="order-last w-full"><BuyerNote note={value.buyerNote} /></div>}
         {value.status !== 'printing' && value.status !== 'cancelled' && <button className={button} disabled={busy || Boolean(activeId && activeId !== value.id && !['packed', 'cancelled'].includes(session?.status || ''))} onClick={() => {
           if (value.status === 'packed') void scan(value.barcode, true);
           else activate(value);
@@ -219,6 +226,7 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
       {needsReview && <p role="alert" className="rounded-lg border border-amber-400/40 p-4 text-sm text-amber-200">A quantidade não foi lida com segurança no PDF. Em Importar e classificar etiquetas, abra Conferir etiquetas e use Reler quantidade do PDF. Depois abra uma nova conferência. A impressão fica bloqueada até a leitura ser válida.</p>}
       {session.status === 'failed' && !singleUnit && !allConfirmed && !enabledGrant && <p role="status" className="text-sm text-pink-200">A tentativa foi liberada. Confirme as unidades pendentes abaixo para reenviar a etiqueta.</p>}
       {session.units.length > 0 && <CheckoutVerificationTable key={session.id} session={session} singleUnit={singleUnit} disabled={busy || needsReview || !['checking', 'failed'].includes(session.status)} onChange={(id, quantity) => void verifyQuantity(id, quantity)} />}
+      <BuyerNote note={session.buyerNote} />
       {readyLabels.length > 1 && <label className="grid gap-2 text-sm">Etiqueta para imprimir<select aria-label="Etiqueta para imprimir" className={field} value={selectedLabel} disabled={busy || ['printing', 'uncertain'].includes(session.status)} onChange={event => setSelectedLabel(event.target.value)}><option value="">Há várias etiquetas para o rastreio. Selecione uma.</option>{readyLabels.map(label => <option key={labelKey(label)} value={labelKey(label)}>{label.name} · Página {label.number}</option>)}</select></label>}
       {chosen && <button className={button} disabled={busy} onClick={() => setPreview({ id: session.id, label: chosen })}>Visualizar etiqueta aqui</button>}
       {session.error && <p role="alert" className="text-amber-200">{session.error.startsWith('O agente nao confirmou uma tarefa na fila do Windows.') ? 'Esta tentativa antiga ficou sem confirmação de envio. Confira se a etiqueta saiu e registre abaixo. Atualizar o agente não reenvia essa tentativa. Você pode continuar bipando outros pedidos.' : session.error}</p>}

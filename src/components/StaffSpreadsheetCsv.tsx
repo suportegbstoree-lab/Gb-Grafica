@@ -10,6 +10,7 @@ import {
 import {
   staffOrderColumn,
   staffPdfMarketplaceColumn,
+  staffPdfBuyerNoteColumn,
   staffSheetColumn,
   STAFF_SHEET_FIELDS,
   type StaffSheetField,
@@ -20,7 +21,7 @@ import { downloadPersonalization } from "../services/personalizationExport";
 
 const field =
   "ui-field mt-1 block w-full border border-gray-700 bg-black";
-type Mapping = Record<StaffSheetField, string>;
+type Mapping = Record<Exclude<StaffSheetField, "notas_do_comprador">, string> & Partial<Record<StaffSheetField, string>>;
 export interface StaffWorkbookDraft {
   id: string;
   book: StaffWorkbook;
@@ -60,6 +61,9 @@ export default function StaffSpreadsheetCsv({
       : originColumn >= 0 ? excelColumn(originColumn) : ""
   );
 
+  const buyerNoteColumn = staffPdfBuyerNoteColumn(header);
+  const buyerNoteMapping = draft?.mapping.notas_do_comprador ?? (buyerNoteColumn >= 0 ? excelColumn(buyerNoteColumn) : "");
+
   function sheetSettings(workbook: StaffWorkbook, index: number) {
     const header = workbook.sheets[index].rows[0] ?? [];
     return {
@@ -75,7 +79,7 @@ export default function StaffSpreadsheetCsv({
               .toLowerCase()
               .replace(/[^a-z0-9]+/g, "_")
               .replace(/^_|_$/g, "");
-          const found = key === "origem" ? staffPdfMarketplaceColumn(header) : header.findIndex((value) =>
+          const found = key === "origem" ? staffPdfMarketplaceColumn(header) : key === "notas_do_comprador" ? staffPdfBuyerNoteColumn(header) : header.findIndex((value) =>
             aliases.some((alias) => alias === normalize(value ?? "")),
           );
           return [key, found < 0 ? "" : excelColumn(found)];
@@ -115,7 +119,7 @@ export default function StaffSpreadsheetCsv({
       const header = current.rows[0] ?? [];
       const orderIndex = staffOrderColumn(header);
       const entries = STAFF_SHEET_FIELDS.map(({ key, label }) => {
-        const column = key === "origem" ? originMapping : mapping[key] ?? "";
+        const column = key === "origem" ? originMapping : key === "notas_do_comprador" ? buyerNoteMapping : mapping[key] ?? "";
         const index = staffSheetColumn(column, current.columns, header);
         if (
           (column.trim() || key === "modelo" || (shared && review && key === "barcode")) && index < 0
@@ -127,7 +131,7 @@ export default function StaffSpreadsheetCsv({
         StaffSheetField,
         number
       >;
-      const mapped = [orderIndex, ...Object.values(columns)].filter(
+      const mapped = [orderIndex, ...Object.entries(columns).filter(([key]) => key !== "notas_do_comprador").map(([, index]) => index)].filter(
         (index) => index >= 0,
       );
       if (new Set(mapped).size !== mapped.length)
@@ -207,7 +211,7 @@ export default function StaffSpreadsheetCsv({
                 <input
                   className={field}
                   placeholder="Letra ou nome da coluna"
-                  value={key === "origem" ? originMapping : draft.mapping[key] ?? ""}
+                  value={key === "origem" ? originMapping : key === "notas_do_comprador" ? buyerNoteMapping : draft.mapping[key] ?? ""}
                   onChange={(e) => {
                     const value = e.target.value;
                     void save((previous) => previous && {

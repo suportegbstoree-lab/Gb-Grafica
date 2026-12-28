@@ -82,3 +82,10 @@ test('rascunho antigo recupera as linhas filtradas sem sobrescrever revisões, o
   assert.equal(restored.id, 'source'); assert.equal(restored.manualRows, undefined); assert.equal(source.rows[1], null);
   assert.equal(restoreWorkbookRows(restored), restored);
 });
+
+test('notas do comprador permanecem independentes do nome e são preservadas nas unidades expandidas', () => {
+  const result = convertStaffWorkbook({ ...settings, columns: { ...settings.columns, notas_do_comprador: 7 }, rows: [[...row('Floral'), 'Eva\nCom carinho']] });
+  assert.equal(result.rows[0].at(-1), 'notas_do_comprador');
+  assert.equal(result.rows[1].at(-1), 'Eva\nCom carinho');
+  assert.equal(result.rows[1][3], row('Floral')[3]);
+});

@@ -1647,3 +1647,23 @@ test("manual marketplace selection works without an origin column and one pendin
   const csv = parseStaffPdfCsv(await readFile((await (await download).path())!, "utf8"));
   expect(csv.map(row => row.at(-1))).toEqual(["origem", "Shopee", "TikTok"]);
 });
+
+test("identificador de embalagem tem prévia térmica e ajustes independentes da origem", async ({ page }) => {
+  await page.goto("/__e2e/staff-pdf");
+  await page.getByRole("button", { name: "Bases e moldes", exact: true }).click();
+  await page.getByRole("button", { name: "Identificador de embalagem", exact: true }).click();
+  const marker = page.getByRole("dialog", { name: "Identificador de embalagem" });
+  await expect(marker.getByLabel("Posição horizontal (%)")).toHaveValue("50");
+  await expect(marker.getByLabel("Posição vertical (%)")).toHaveValue("97.5");
+  await expect(marker.getByLabel("Orientação")).toHaveValue("0");
+  await expect(marker.getByLabel("Prévia do PDF interno")).toBeVisible();
+  await marker.getByLabel("Posição vertical (%)").fill("95");
+  await marker.getByRole("button", { name: "Salvar identificador" }).click();
+  await expect(marker).toBeHidden();
+  await page.getByRole("button", { name: "Identificador visual", exact: true }).click();
+  const old = page.getByRole("dialog", { name: "Identificador visual" });
+  await expect(old.getByLabel("Posição vertical (%)")).toHaveValue("49");
+  await old.getByRole("button", { name: "Voltar", exact: true }).click();
+  await page.getByRole("button", { name: "Identificador de embalagem", exact: true }).click();
+  await expect(marker.getByLabel("Posição vertical (%)")).toHaveValue("95");
+});

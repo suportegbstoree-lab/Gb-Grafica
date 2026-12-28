@@ -199,3 +199,28 @@ test('limpeza seletiva preserva etiquetas e vínculos de lotes, rejeita versões
   await assert.rejects(f.db.runTransaction(tx => prepareWorksheetBatch(f.db, tx, job, binding, undefined, 1)), /atualizado/);
   await f.db.runTransaction(tx => prepareWorksheetBatch(f.db, tx, job, binding, undefined, 3));
 });
+
+test('notas distintas são reunidas por rastreio, mantidas no CSV e atualizadas sem refazer unidades', async () => {
+  const f = fixture();
+  const data = { rows: [
+    ['123', 'Kit', '0000000123', 'Ana', '2026-12-23', '2', 'Shopee', 'Eva'],
+    ['123', 'Kit', '0000000123', 'Maria', '2026-12-23', '1', 'Shopee', 'Com carinho'],
+  ], columns: { modelo: 1, barcode: 2, nome: 3, prazo_envio: 4, quantidade_itens: 5, origem: 6, notas_do_comprador: 7 }, orderColumn: 0, firstRow: 2, name: 'Lote', workbookId: 'book', sheet: 0, sourceId, bases: [], layouts: [] };
+  const orders = worksheetOrders(convertStaffWorkbook(data));
+  assert.equal(orders[0].buyerNote, 'Eva\n\nCom carinho');
+  assert.equal(orders[0].items.length, 3);
+  await f.save(orders);
+  const stored = f.docs.get(PRODUCTION_ORDERS + '/' + productionOrderId(orders[0].barcode))!;
+  assert.equal(stored.buyerNote, 'Eva\n\nCom carinho');
+  const before = (await f.list())[0];
+  const rows = worksheetCsvRows([before]);
+  assert.equal(rows[0].at(-1), 'notas_do_comprador');
+  assert.equal(rows[1].at(-1), stored.buyerNote);
+  const { buyerNote, ...withoutNote } = orders[0];
+  await f.save([withoutNote]);
+  assert.equal((await f.list())[0].buyerNote, buyerNote);
+  await f.save([{ ...orders[0], buyerNote: '' }]);
+  const after = (await f.list())[0];
+  assert.equal(after.buyerNote, '');
+  assert.equal(after.version, before.version);
+});

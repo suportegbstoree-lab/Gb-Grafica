@@ -23,6 +23,8 @@ export function mountE2EWorkshopCheckout(app: express.Express) {
       if (req.path === '/state') { res.json(snapshot()); return; }
       if (req.path === '/expire-retry') { f.advance(16 * 60000); void f.service.heartbeat(f.paired.stationId, { printers: ['Térmica USB'] }).then(() => res.json(snapshot())).catch(next); return; }
       if (req.path === '/seed') {
+        if (typeof req.body.buyerNote === 'string') f.order().buyerNote = req.body.buyerNote;
+        if (req.body.singleWorksheet) f.order().required = f.order().required.slice(0, 1);
         if (req.body.units === 30 || req.body.units === 1) (f.docs.get(`_staffLabelImports/${f.label.importId}/versions/${f.label.revision}/pages/2`)!.label as any).products[0].quantity = req.body.units;
         if (req.body.unconfirmedRetry) {
           void (async () => {

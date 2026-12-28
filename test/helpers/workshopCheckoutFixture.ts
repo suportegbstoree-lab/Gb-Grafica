@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { memoryFirestore } from './memoryFirestore';
 import { workshopCheckoutService } from '../../src/server/workshopCheckout';
 import { importProductionOrders, productionOrderId } from '../../src/server/workshopProduction';
@@ -10,7 +11,7 @@ export const legacyLabelBarcode = 'BR000000000008X';
 export const checkoutActor = { uid: 'admin', admin: true, permissions: [] } as any;
 export async function checkoutFixture(digestMetadata = false) {
   let clock = Date.now(), downloads = 0;
-  const memory = memoryFirestore();
+  const memory = memoryFirestore([['_staffProfiles/admin', { name: 'João Teste' }], ['_staffProfiles/operador', { name: 'Maria Operadora' }], ['_staffProfiles/operator', { name: 'João Teste' }]]);
   const label = { importId: 'a'.repeat(64), revision: 'b'.repeat(32), number: 1, name: 'Semana.pdf' };
   const pagePath = `_staffLabelImports/${label.importId}/versions/${label.revision}/pages/1`;
   memory.docs.set('_staffLabelImports/' + label.importId, { state: 'ready', revision: label.revision, name: label.name });
@@ -21,7 +22,30 @@ export async function checkoutFixture(digestMetadata = false) {
     memory.docs.set('_staffLabelBarcodeIndex/avulsa-' + number, { ...label, number, barcode });
   }
   await importProductionOrders(memory.db, [{ barcode: checkoutBarcode, reference: 'Pedido teste', dueDay: '2026-11-30', units: [JSON.stringify(['Caderneta Azul', 0]), JSON.stringify(['Caderneta Azul', 1])] }], clock);
-  const bytes = Buffer.from('%PDF-1.7\nPDF de etiqueta para teste'), bucket = { file: (name: string, options?: any) => ({ name, getMetadata: async () => [{ size: bytes.length, contentType: 'application/pdf', generation: '123', ...(digestMetadata ? { metadata: { gbPrintSha256: createHash('sha256').update(bytes).digest('hex') } } : {}) }], getSignedUrl: async (settings: any) => ['https://storage.googleapis.com/test/' + name + '?generation=' + settings.queryParams.generation], download: async () => { downloads++; if (options?.generation !== '123') throw new Error('Generation required'); return [bytes]; } }) } as any;
+  const document = await PDFDocument.create();
+  const page = document.addPage([283.46, 425.2]);
+  page.drawText('Etiqueta original', { x: 20, y: 400, font: await document.embedFont(StandardFonts.Helvetica), size: 10 });
+  const bytes = Buffer.from(await document.save());
+  const objects = new Map<string, { bytes: Buffer; metadata: any }>();
+  for (const number of [1, 2, 3, 4]) objects.set(`staff-label-imports/${label.importId}/${label.revision}/${number}.pdf`, {
+    bytes, metadata: { size: bytes.length, contentType: 'application/pdf', generation: '123',
+      ...(digestMetadata ? { metadata: { gbPrintSha256: createHash('sha256').update(bytes).digest('hex') } } : {}) },
+  });
+  let gen = 123;
+  const bucket = { file: (name: string, options?: any) => ({
+    name,
+    getMetadata: async () => { const object = objects.get(name); if (!object) throw new Error('Missing PDF'); return [object.metadata]; },
+    getSignedUrl: async (settings: any) => {
+      if (options?.generation && objects.get(name)?.metadata.generation !== options.generation) throw new Error('Generation mismatch');
+      return ['https://storage.googleapis.com/test/' + name + '?generation=' + settings.queryParams.generation];
+    },
+    download: async () => { downloads++; const object = objects.get(name); if (!object || options?.generation !== object.metadata.generation) throw new Error('Generation required'); return [object.bytes]; },
+    save: async (data: Buffer, settings: any) => {
+      if (objects.has(name)) throw new Error('Cannot replace a PDF');
+      objects.set(name, { bytes: data, metadata: { ...settings.metadata, size: data.length, generation: String(++gen) } });
+    },
+    delete: async () => { if (!options?.generation || objects.get(name)?.metadata.generation === options.generation) objects.delete(name); },
+  }) } as any;
   const deps = { db: () => memory.db, bucket: () => bucket, now: () => clock };
   const service = workshopCheckoutService(deps);
   const pair = await service.pair(checkoutActor, { name: 'Embalagem 1' });
@@ -31,7 +55,7 @@ export async function checkoutFixture(digestMetadata = false) {
   const order = () => memory.docs.get(PRODUCTION_ORDERS + '/' + productionOrderId(checkoutBarcode)) as any;
   async function verified(actor = checkoutActor) { const value = await scan(actor); for (const unit of value.units) await service.confirm(actor, { id: value.id, unitId: unit.id }); return current(value.id); }
   async function queued() { const value = await verified(); const requestId = randomUUID(); const job = await service.print(checkoutActor, { id: value.id, requestId, label }); return { value, requestId, ...job }; }
-  return { ...memory, deps, service, label, pagePath, paired, pair, scan, current, order, verified, queued, advance: (ms: number) => { clock += ms; }, get downloads() { return downloads; } };
+  return { ...memory, objects, originalBytes: bytes, deps, service, label, pagePath, paired, pair, scan, current, order, verified, queued, advance: (ms: number) => { clock += ms; }, get downloads() { return downloads; } };
 }
 
 export const testSpoolReceipt = (id: string, printer = 'Térmica USB') => ({ version: 1, jobId: 123, printer, document: 'GB-' + id, pages: 1, queueStatus: 0 });

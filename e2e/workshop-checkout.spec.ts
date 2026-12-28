@@ -323,3 +323,20 @@ test('bipagem contínua enfileira dois pedidos sem aguardar o agente e nunca dup
   await expect(page.getByText(/Pedido já embalado/)).toBeVisible();
   expect((await state(page, store)).jobCount).toBe(2);
 });
+
+for (const single of [false, true]) test(`nota do comprador permanece visível no checkout ${single ? 'automático' : 'com conferência'}`, async ({ page }) => {
+  const store = randomUUID();
+  await page.request.post('/__e2e/checkout-api/' + store + '/seed', { data: { buyerNote: 'Eva — entregar embrulhado', singleWorksheet: single } });
+  const seed = await start(page, store);
+  await scan(page, seed.barcode);
+  if (!single) {
+    const dialog = page.getByRole('dialog', { name: 'Conferência do pedido' });
+    await expect(dialog.getByText('Notas do comprador', { exact: true })).toBeVisible();
+    await expect(dialog.getByText('Eva — entregar embrulhado', { exact: true })).toBeVisible();
+    for (let n = 0; n < 2; n++) await dialog.getByRole('button', { name: /Conferir mais uma unidade:/ }).click();
+  }
+  const queue = page.getByRole('region', { name: 'Fila de impressão' });
+  await expect(queue.getByText('Eva — entregar embrulhado', { exact: true })).toBeVisible();
+  await expect(scannerInput(page)).toBeEnabled();
+  await expect.poll(async () => (await state(page, store)).jobCount).toBe(1);
+});

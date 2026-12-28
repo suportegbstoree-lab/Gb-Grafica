@@ -53,7 +53,7 @@ export function useCheckoutPrintQueue(api: CheckoutApi | undefined, key: string,
   React.useEffect(() => {
     const remaining = idsRef.current.filter(id => !rows[id] || !terminal(rows[id]));
     if (remaining.length !== idsRef.current.length) rememberIds(remaining);
-    const finished = Object.values(rows).filter(terminal);
+    const finished = (Object.values(rows) as CheckoutSession[]).filter(terminal);
     if (finished.length > 10) {
       const drop = new Set(finished.slice(0, -10).map(value => value.id));
       setRows(current => Object.fromEntries(Object.entries(current).filter(([id]) => !drop.has(id) || !terminal(current[id]))));
@@ -69,7 +69,7 @@ export function useCheckoutPrintQueue(api: CheckoutApi | undefined, key: string,
   // Keep internal status until all listeners acknowledge it; hide older completed
   // rows when a new attempt for the same order appears.
   const seen = new Set<string>();
-  const visible = Object.values(rows).reverse().filter(value => {
+  const visible = (Object.values(rows) as CheckoutSession[]).reverse().filter(value => {
     const older = seen.has(value.orderId);
     seen.add(value.orderId);
     return !older || !terminal(value);

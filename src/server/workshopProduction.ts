@@ -7,7 +7,7 @@ import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { OperationsError, validDay } from '../lib/operations.js';
 import { labelBarcode, type LabelReference } from '../lib/staffLabelTracking.js';
 import { isStaffPdfMarketplace } from '../lib/staffPdfMarketplace.js';
-import { PRODUCTION_ORDERS, PRODUCTION_EVENTS, productionDay, validProductionUnit, type ProductionOrder, type ProductionImportOrder } from '../lib/workshopProduction.js';
+import { PRODUCTION_ORDERS, PRODUCTION_EVENTS, productionDay, validProductionUnit, validBuyerNote, type ProductionOrder, type ProductionImportOrder } from '../lib/workshopProduction.js';
 import { matchLabelBarcodes } from './staffLabelTracking.js';
 import type { WorkActor } from './workRouter.js';
 
@@ -37,6 +37,7 @@ export async function importProductionOrders(db: Firestore, input: unknown, now 
   const orders = input as ProductionImportOrder[];
   if (orders.some(order => !order || typeof order.barcode !== 'string' || labelBarcode(order.barcode) !== order.barcode || !order.barcode ||
     typeof order.reference !== 'string' || order.reference.length > 120 ||
+    (order.buyerNote !== undefined && !validBuyerNote(order.buyerNote)) ||
     !(order.dueDay === null || validDay(order.dueDay)) ||
     !(order.marketplace === undefined || isStaffPdfMarketplace(order.marketplace)) ||
     !Array.isArray(order.units) || !order.units.length || order.units.length > 1000 || new Set(order.units).size !== order.units.length ||
@@ -57,6 +58,7 @@ export async function importProductionOrders(db: Firestore, input: unknown, now 
       }
       const order = { ...(old ?? initialOrder(input.barcode, now)), reference: input.reference,
         unitTitles,
+        ...(input.buyerNote === undefined ? {} : { buyerNote: input.buyerNote }),
         dueDay: input.dueDay, imported: true,
         required: [...new Set([...(old?.required ?? []), ...input.units.map(hash)])],
         ...(input.marketplace ? { marketplace: input.marketplace } : {}),
@@ -69,7 +71,7 @@ export async function importProductionOrders(db: Firestore, input: unknown, now 
 
       if (labels[input.barcode].length) { order.labels = labels[input.barcode]; order.cancelled = false; }
       if (old?.imported && old.reference === order.reference && old.dueDay === order.dueDay &&
-        old.marketplace === order.marketplace && old.cancelled === order.cancelled &&
+        old.marketplace === order.marketplace && old.buyerNote === order.buyerNote && old.cancelled === order.cancelled &&
         JSON.stringify(old.required) === JSON.stringify(order.required) && JSON.stringify(old.completed) === JSON.stringify(order.completed) && JSON.stringify(old.labels) === JSON.stringify(order.labels) &&
         JSON.stringify(old.unitTitles ?? {}) === JSON.stringify(unitTitles)) return;
       changed = true;

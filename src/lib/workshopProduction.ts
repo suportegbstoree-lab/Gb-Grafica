@@ -9,12 +9,13 @@ export const PRODUCTION_EVENTS = '_workshopProductionEvents';
 export interface ProductionUnit { barcode: string; unitKey: string; worksheetVersion?: number }
 export interface ProductionImportOrder {
   barcode: string; reference: string; marketplace?: StaffPdfMarketplace;
-  dueDay: string | null; units: string[];
+  dueDay: string | null; units: string[]; buyerNote?: string;
 }
 export interface ProductionOrder {
   id: string; barcode: string; reference: string; marketplace?: StaffPdfMarketplace;
   dueDay: string | null; required: string[]; completed: Record<string, number>;
   unitTitles?: Record<string, string>;
+  buyerNote?: string;
   labelCheckout?: LabelCheckout;
   imported: boolean; productionComplete: boolean; producedAt: number | null;
   packedDay: string | null; shippedDay: string | null;
@@ -49,9 +50,13 @@ export function validProductionUnit(value: unknown): value is ProductionUnit {
     typeof row.unitKey === 'string' && row.unitKey.length > 0 && row.unitKey.length <= 2200 &&
     (row.worksheetVersion === undefined || Number.isSafeInteger(row.worksheetVersion) && row.worksheetVersion >= 1));
 }
+export const BUYER_NOTE_MAX_LENGTH = 4000;
+export function validBuyerNote(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= BUYER_NOTE_MAX_LENGTH;
+}
 export function readProductionCsv(
   rows: { index: number; row: string[] }[],
-  columns: { reference: number; template: number; marketplace: number; deadline: number },
+  columns: { reference: number; template: number; marketplace: number; deadline: number; buyerNote?: number },
   barcode: (row: string[], index: number) => string,
   previous: Record<number, ProductionUnit> = {},
 ) {
@@ -63,6 +68,7 @@ export function readProductionCsv(
     } catch { /* Invalid old keys are rebuilt below. */ }
   }
   const units: Record<number, ProductionUnit> = {}, assigned = new Set<string>();
+  const notes = new Map<string, Set<string>>();
   let missingBarcode = 0, missingDeadline = 0;
   for (const { row, index } of rows) {
     const code = labelBarcode(barcode(row, index));
@@ -90,6 +96,13 @@ export function readProductionCsv(
     };
     // Conflicting/missing dates must not silently place an order on the wrong day.
     if (order.dueDay !== dueDay) order.dueDay = null;
+    if (columns.buyerNote !== undefined && columns.buyerNote >= 0) {
+      const note = (row[columns.buyerNote] ?? '').trim().replace(/\r\n?/g, '\n');
+      const unique = notes.get(code) ?? new Set<string>();
+      if (note) unique.add(note);
+      notes.set(code, unique);
+      order.buyerNote = [...unique].join('\n\n');
+    }
     order.units.push(unitKey);
     orders.set(code, order);
   }

@@ -11,6 +11,14 @@ export const DEFAULT_STAFF_PDF_COMPOUND_MARKER: StaffPdfCompoundMarker = {
   x: 94.3, y: 49, size: 10, color: "#000000", font: "courier", angle: 90,
 };
 
+export const DEFAULT_STAFF_PDF_PACKING_MARKER: StaffPdfCompoundMarker = {
+  x: 50, y: 97.5, size: 9, color: "#000000", font: "helvetica", angle: 0,
+};
+export const STAFF_PDF_PACKING_MARKER_DOC = "packing-marker";
+export function packingMarkerText(name: string, count: number) {
+  return `Embalado por ${name.trim()} • ${count} ${count === 1 ? "Item" : "Itens"}`;
+}
+
 export function normalizeStaffPdfCompoundMarker(value: unknown): StaffPdfCompoundMarker {
   const marker = value as Partial<StaffPdfCompoundMarker> | undefined;
   const within = (number: unknown, min: number, max: number): number is number =>

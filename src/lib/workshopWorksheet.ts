@@ -1,4 +1,4 @@
-import { createStaffSkuMatcher, resolveStaffPdfCsvModel } from './staffPdfCsv.js';
+import { createStaffSkuMatcher, resolveStaffPdfCsvModel, staffPdfBuyerNoteColumn } from './staffPdfCsv.js';
 import { UNCATEGORIZED_PDFS } from './staffPdfCategory.js';
 import type { StaffPdfBase, StaffPdfLayoutView } from './staffPdf.js';
 import type { StaffWorkbookConversion } from './staffWorkbookConversion.js';
@@ -21,10 +21,11 @@ export interface WorksheetSelection extends Omit<WorksheetRecord, 'items'> {
 export interface WorksheetClearTarget { barcode: string; version: number }
 export interface WorksheetClearResult { removed: string[]; skipped: { barcode: string; reason: string }[] }
 export function worksheetCsvRows(orders: WorksheetSelection[]): string[][] {
+  const hasNotes = orders.some(order => order.buyerNote !== undefined);
   return [
-    ['pedido_plataforma', 'barcode', 'af_clean', 'nome', 'prazo_envio', 'quantidade_itens', 'origem'],
+    ['pedido_plataforma', 'barcode', 'af_clean', 'nome', 'prazo_envio', 'quantidade_itens', 'origem', ...(hasNotes ? ['notas_do_comprador'] : [])],
     ...orders.filter(order => order.route !== 'finished').flatMap(order =>
-      (order.csvItems ?? order.items).map(item => [order.reference, order.barcode, item.sku, item.text, order.dueDay ?? '', '1', order.marketplace ?? ''])),
+      (order.csvItems ?? order.items).map(item => [order.reference, order.barcode, item.sku, item.text, order.dueDay ?? '', '1', order.marketplace ?? '', ...(hasNotes ? [order.buyerNote ?? ''] : [])])),
   ];
 }
 export function worksheetOrders(conversion: StaffWorkbookConversion): WorksheetOrder[] {
@@ -32,7 +33,7 @@ export function worksheetOrders(conversion: StaffWorkbookConversion): WorksheetO
   // Keep the actual SKU, independent of the library and its aliases at import time.
   for (const { row, index } of rows) row[2] = conversion.originalSkus?.[index] ?? row[2];
   const headers = conversion.rows[0];
-  const parsed = readProductionCsv(rows, { reference: 0, template: 2, marketplace: headers.indexOf('origem'), deadline: headers.indexOf('prazo_envio') }, row => row[1] ?? '');
+  const parsed = readProductionCsv(rows, { reference: 0, template: 2, marketplace: headers.indexOf('origem'), deadline: headers.indexOf('prazo_envio'), buyerNote: staffPdfBuyerNoteColumn(headers) }, row => row[1] ?? '');
   if (parsed.missingBarcode) throw new Error(`${parsed.missingBarcode} unidade(s) sem rastreio válido. Corrija a coluna de rastreio antes de importar; nenhuma linha será descartada.`);
   const grouped = new Map<string, WorksheetUnit[]>();
   const channels = new Map<string, Set<string>>();

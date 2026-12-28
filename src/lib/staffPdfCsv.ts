@@ -335,8 +335,25 @@ export const STAFF_SHEET_FIELDS = [
     label: "Nome para personalização (opcional)",
     aliases: ["nome_para_personalizacao", "nome_personalizado"],
   },
+  {
+    key: "notas_do_comprador",
+    label: "Notas do comprador (opcional)",
+    aliases: ["notas_do_comprador"],
+  },
 ] as const;
 export type StaffSheetField = (typeof STAFF_SHEET_FIELDS)[number]["key"];
+
+// Keep buyer messages separate from the name used to personalize the artwork.
+const buyerNoteHeaders = [
+  "notas_do_comprador", "nota_do_comprador", "observacoes_do_comprador", "observacao_do_comprador",
+  "mensagem_do_comprador", "mensagens_do_comprador", "observacoes_do_cliente", "observacao_do_cliente",
+  "nota_do_cliente", "notas_do_cliente", "buyer_note", "buyer_notes", "buyer_message", "buyer_remark",
+  "observacoes", "observacao",
+] as const;
+export function staffPdfBuyerNoteColumn(headers: string[]) {
+  const names = headers.map(key);
+  return buyerNoteHeaders.map(alias => names.indexOf(alias)).find(index => index >= 0) ?? -1;
+}
 export function staffPdfObservationColumn(headers: string[]) {
   return headers.findIndex(header => ["observacao", "observacoes"].includes(key(header)));
 }

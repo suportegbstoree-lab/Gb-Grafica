@@ -1,4 +1,4 @@
-import { DEFAULT_STAFF_PDF_COMPOUND_MARKER, normalizeStaffPdfCompoundMarker } from "../lib/staffPdfCompound.js";
+import { DEFAULT_STAFF_PDF_COMPOUND_MARKER, DEFAULT_STAFF_PDF_PACKING_MARKER, STAFF_PDF_PACKING_MARKER_DOC, normalizeStaffPdfCompoundMarker } from "../lib/staffPdfCompound.js";
 import {
   prepareCatalogRetention,
   scheduleCatalogAssetRemoval,
@@ -192,6 +192,13 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
     await markerSettings().set(marker);
     res.json({ compoundMarker: marker });
   }));
+  const packingMarkerSettings = () => services().db.collection("_staffPdfSettings").doc(STAFF_PDF_PACKING_MARKER_DOC);
+  router.post("/packing-marker", action(async (req, res) => {
+    manage(res);
+    const marker = input(() => normalizeStaffPdfCompoundMarker(req.body?.marker));
+    await packingMarkerSettings().set(marker);
+    res.json({ packingMarker: marker });
+  }));
   const barcodeSettings = () => services().db.collection("_staffPdfSettings").doc("barcode");
   router.post("/barcode-default", action(async (req, res) => {
     const actor = res.locals.user as WorkActor;
@@ -208,8 +215,8 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
   router.get(
     "/",
     action(async (_req, res) => {
-      const [library, barcode, marker] = await Promise.all([
-        readWorksheetLibrary(services().db), barcodeSettings().get(), markerSettings().get(),
+      const [library, barcode, marker, packingMarker] = await Promise.all([
+        readWorksheetLibrary(services().db), barcodeSettings().get(), markerSettings().get(), packingMarkerSettings().get(),
       ]);
       const actor = res.locals.user as WorkActor,
         pending =
@@ -224,6 +231,7 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
       res.json({
         barcodeDefault: barcode.data() ?? STAFF_PDF_BARCODE_DEFAULT,
         compoundMarker: marker.data() ?? DEFAULT_STAFF_PDF_COMPOUND_MARKER,
+        packingMarker: packingMarker.data() ?? DEFAULT_STAFF_PDF_PACKING_MARKER,
         ...library,
         pendingUploads:
           pending?.docs.map((d) => ({ id: d.id, name: d.data().name })) || [],

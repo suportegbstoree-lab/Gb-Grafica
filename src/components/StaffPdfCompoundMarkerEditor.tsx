@@ -1,10 +1,11 @@
 import React from "react";
 import { PDFDocument } from "pdf-lib";
 import {
-  DEFAULT_STAFF_PDF_COMPOUND_MARKER, normalizeStaffPdfCompoundMarker, type StaffPdfCompoundMarker,
+  DEFAULT_STAFF_PDF_COMPOUND_MARKER, DEFAULT_STAFF_PDF_PACKING_MARKER, packingMarkerText, normalizeStaffPdfCompoundMarker, type StaffPdfCompoundMarker,
 } from "../lib/staffPdfCompound";
 import { compareStaffPdfNames, type StaffPdfBase } from "../lib/staffPdf";
 import { UNCATEGORIZED_PDFS } from "../lib/staffPdfCategory";
+import { drawStaffPdfMarker } from "../lib/staffPdfMarkerRender";
 import { addStaffPdfSourcePage, drawStaffPdfCompoundMarker } from "../services/staffPdfRender";
 import type { StaffPdfApi } from "../services/staffPdfService";
 import EditorModal from "./EditorModal";
@@ -13,20 +14,23 @@ import { StaffPdfTextColor } from "./StaffPdfTextControls";
 
 const input = "ui-field mt-1 block w-full border border-gray-700 bg-black";
 export default function StaffPdfCompoundMarkerEditor({
-  value, bases, readBase, onClose, onSave,
+  value, bases, readBase, onClose, onSave, packing = false,
 }: {
   value?: StaffPdfCompoundMarker;
+  packing?: boolean;
   bases: StaffPdfBase[];
   readBase: StaffPdfApi["baseFile"];
   onClose: () => void;
   onSave: (value: StaffPdfCompoundMarker) => Promise<void>;
 }) {
-  const [marker, setMarker] = React.useState(value ?? DEFAULT_STAFF_PDF_COMPOUND_MARKER);
+  const defaults = packing ? DEFAULT_STAFF_PDF_PACKING_MARKER : DEFAULT_STAFF_PDF_COMPOUND_MARKER;
+  const [sample, setSample] = React.useState<File>();
+  const [marker, setMarker] = React.useState(value ?? defaults);
   const sortedBases = React.useMemo(() => [...bases].sort((a, b) => compareStaffPdfNames(a.name, b.name)), [bases]);
   const [baseId, setBaseId] = React.useState("");
   const base = sortedBases.find(row => row.id === baseId) ?? sortedBases[0];
-  const selectedId = base?.id;
-  const sourceKey = base ? `${base.id}/${base.revision}` : "";
+  const selectedId = packing ? "packing" : base?.id;
+  const sourceKey = packing ? sample ? `sample/${sample.name}/${sample.size}/${sample.lastModified}` : "thermal-sample" : base ? `${base.id}/${base.revision}` : "";
   const source = React.useRef<{ key: string; pdf: PDFDocument }>(undefined);
   const [previewSettings, setPreviewSettings] = React.useState(marker);
   const [preview, setPreview] = React.useState<{ key: string; blob: Blob }>();
@@ -43,15 +47,16 @@ export default function StaffPdfCompoundMarkerEditor({
     async function render(id: string) {
       try {
         const settings = normalizeStaffPdfCompoundMarker(previewSettings);
-        const original = source.current?.key === sourceKey
-          ? source.current.pdf
-          : await PDFDocument.load(await (await readBase(id)).arrayBuffer(), { updateMetadata: false });
-        if (!active) return;
-        if (!original.getPageCount()) throw new Error("O PDF precisa ter ao menos uma página.");
-        source.current = { key: sourceKey, pdf: original };
         const document = await PDFDocument.create();
-        const page = await addStaffPdfSourcePage(document, original.getPage(0));
-        await drawStaffPdfCompoundMarker(document, page, "BR264666798641W", settings, "tiktok");
+        const original = packing && !sample ? undefined : source.current?.key === sourceKey
+          ? source.current.pdf
+          : await PDFDocument.load(await (packing ? sample! : await readBase(id)).arrayBuffer(), { updateMetadata: false });
+        if (!active) return;
+        if (original && !original.getPageCount()) throw new Error("O PDF precisa ter ao menos uma página.");
+        if (original) source.current = { key: sourceKey, pdf: original };
+        const page = original ? await addStaffPdfSourcePage(document, original.getPage(0)) : document.addPage([100 * 72 / 25.4, 150 * 72 / 25.4]);
+        if (packing) await drawStaffPdfMarker(document, page, packingMarkerText("João Teste", 2), settings);
+        else await drawStaffPdfCompoundMarker(document, page, "BR264666798641W", settings, "tiktok");
         const bytes = await document.save();
         if (active) setPreview({
           key: sourceKey,
@@ -65,7 +70,7 @@ export default function StaffPdfCompoundMarkerEditor({
     }
     void render(selectedId);
     return () => { active = false; };
-  }, [readBase, previewSettings, selectedId, sourceKey]);
+  }, [readBase, previewSettings, selectedId, sourceKey, packing, sample]);
   async function save() {
     setBusy(true);
     setError("");
@@ -74,10 +79,10 @@ export default function StaffPdfCompoundMarkerEditor({
     finally { setBusy(false); }
   }
   return (
-    <EditorModal wide title="Identificador visual" busy={busy} onClose={onClose} closeLabel="Fechar identificador visual" doneLabel="Voltar" footerText=""
+    <EditorModal wide title={packing ? "Identificador de embalagem" : "Identificador visual"} busy={busy} onClose={onClose} closeLabel={packing ? "Fechar identificador de embalagem" : "Fechar identificador visual"} doneLabel="Voltar" footerText=""
       footerActions={<button type="button" disabled={busy}
         className="ui-button ui-button--primary disabled:opacity-40" onClick={() => void save()}>Salvar identificador</button>}>
-      <p className="mb-3 text-sm text-gray-300">O identificador fica na primeira página e mostra a origem do pedido quando informada. Se o rastreio se repetir no mesmo lote, ele também marca o pedido como composto. Use uma base de exemplo para conferir a posição.</p>
+      <p className="mb-3 text-sm text-gray-300">{packing ? "O nome cadastrado do funcionário e o total de itens são adicionados à etiqueta no checkout, antes da impressão. Ajuste a posição sem cobrir códigos de barras ou outros dados da etiqueta." : "O identificador fica na primeira página e mostra a origem do pedido quando informada. Se o rastreio se repetir no mesmo lote, ele também marca o pedido como composto. Use uma base de exemplo para conferir a posição."}</p>
       {error && <p role="alert" className="mb-3 text-red-300">{error}</p>}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
         <fieldset disabled={busy} className="min-w-0 space-y-3">
@@ -99,7 +104,14 @@ export default function StaffPdfCompoundMarkerEditor({
             </label>
             <div className="grid justify-items-start gap-1">Cor<StaffPdfTextColor label="Cor do identificador" value={marker.color} onChange={color => update({ color })} /></div>
           </div>
-          <label className="block">Base PDF para a prévia
+          {packing ? <label className="block">Etiqueta PDF para a prévia (opcional)
+            <input type="file" accept=".pdf,application/pdf" className={input} onChange={event => {
+              const file = event.target.files?.[0];
+              if (file && (file.size > 50 * 1024 * 1024 || !/\.pdf$/i.test(file.name))) { setError("Escolha um PDF de até 50 MB."); return; }
+              setError(""); setSample(file); setPreviewSettings({ ...marker });
+            }} />
+            <span className="mt-1 block text-xs text-gray-400">Sem arquivo: exemplo de etiqueta de 100 × 150 mm.</span>
+          </label> : <label className="block">Base PDF para a prévia
             <select className={input} value={selectedId ?? ""} disabled={!sortedBases.length} onChange={event => {
               setBaseId(event.target.value);
               setPreviewSettings({ ...marker });
@@ -109,13 +121,13 @@ export default function StaffPdfCompoundMarkerEditor({
                 {row.name} · {row.category || (row.source === "catalog" ? "Produtos" : UNCATEGORIZED_PDFS)}
               </option>)}
             </select>
-          </label>
+          </label>}
           <div className="flex flex-wrap gap-2">
             <button type="button" className="ui-button ui-button--secondary disabled:opacity-40" disabled={!selectedId || checking}
               onClick={() => setPreviewSettings({ ...marker })}>Atualizar prévia</button>
             <button type="button" className="ui-button ui-button--secondary" onClick={() => {
-              setMarker(DEFAULT_STAFF_PDF_COMPOUND_MARKER);
-              setPreviewSettings({ ...DEFAULT_STAFF_PDF_COMPOUND_MARKER });
+              setMarker(defaults);
+              setPreviewSettings({ ...defaults });
             }}>Restaurar padrão</button>
           </div>
         </fieldset>

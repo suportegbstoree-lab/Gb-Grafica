@@ -291,3 +291,11 @@ test('espaços após aspas são tolerados, conteúdo extra e aspas incompletas c
   assert.throws(() => parseStaffPdfCsv('pedido,nome\n0001,"Ana"extra'), /fora das aspas/);
   assert.throws(() => parseStaffPdfCsv('"pedido","nome"\n"0001","Ana'), /aspas de fechamento/);
 });
+
+test("identifica notas do comprador sem confundir com nome e observações internas", async () => {
+  const { staffPdfBuyerNoteColumn } = await import("./staffPdfCsv");
+  assert.equal(staffPdfBuyerNoteColumn(["Nome", "Observações", "Notas do Comprador"]), 2);
+  assert.equal(staffPdfBuyerNoteColumn(["SKU", "Observação do Comprador"]), 1);
+  assert.equal(staffPdfBuyerNoteColumn(["Nome", "Observações"]), 1);
+  assert.equal(staffPdfBuyerNoteColumn(["Nome", "SKU"]), -1);
+});

@@ -3,7 +3,7 @@ import { OperationsError, validDay } from '../lib/operations.js';
 import { labelBarcode } from '../lib/staffLabelTracking.js';
 import { isStaffPdfMarketplace } from '../lib/staffPdfMarketplace.js';
 import { MANUAL_ORDERS } from '../lib/workshopManualOrders.js';
-import { PRODUCTION_ORDERS, validProductionUnit, type ProductionOrder } from '../lib/workshopProduction.js';
+import { PRODUCTION_ORDERS, validProductionUnit, validBuyerNote, type ProductionOrder } from '../lib/workshopProduction.js';
 import { worksheetResolver, type WorksheetOrder, type WorksheetRecord, type WorksheetRoute, type WorksheetSelection, type WorksheetClearTarget, type WorksheetClearResult } from '../lib/workshopWorksheet.js';
 import { finishOrder, initialOrder, productionBinding, productionOrderId, type ProductionBinding } from './workshopProduction.js';
 import { matchLabelBarcodes } from './staffLabelTracking.js';
@@ -62,7 +62,7 @@ function validate(sourceId: unknown, value: unknown): asserts value is Worksheet
   if (typeof sourceId !== 'string' || !/^[a-f0-9-]{36}$/.test(sourceId) || !Array.isArray(value) || !value.length || value.length > 25)
     throw new OperationsError('Planilha inválida.');
   if (value.some((o: WorksheetOrder) => !o || typeof o.barcode !== 'string' || !o.barcode || labelBarcode(o.barcode) !== o.barcode ||
-    typeof o.reference !== 'string' || o.reference.length > 120 || !(o.dueDay === null || validDay(o.dueDay)) ||
+    typeof o.reference !== 'string' || o.reference.length > 120 || (o.buyerNote !== undefined && !validBuyerNote(o.buyerNote)) || !(o.dueDay === null || validDay(o.dueDay)) ||
     (o.marketplace !== undefined && !isStaffPdfMarketplace(o.marketplace)) || (o.marketplacePending !== undefined && (o.marketplacePending !== true || o.marketplace !== undefined)) || !Array.isArray(o.items) || !o.items.length || o.items.length > 1000 ||
     new Set(o.items.map(i => i?.unitKey)).size !== o.items.length || o.items.some(i => !i || !validProductionUnit({ barcode: o.barcode, unitKey: i.unitKey }) ||
       typeof i.sku !== 'string' || i.sku.length > 1000 || typeof i.text !== 'string' || i.text.length > 2000) ||
@@ -87,7 +87,8 @@ export async function recordSharedWorksheet(db: Firestore, sourceId: unknown, va
       if (started && old?.worksheet) {
         if (canonicalItems(items) !== canonicalItems(input.items)) throw new OperationsError(`O pedido ${input.barcode} já foi iniciado e a planilha alterou seus itens. Confira o lote existente antes de corrigir este pedido.`, 409);
       }
-      const worksheet: WorksheetRecord = { barcode: input.barcode, reference: input.reference, dueDay: input.dueDay,
+      const buyerNote = input.buyerNote ?? old?.worksheet?.buyerNote ?? production?.buyerNote;
+      const worksheet: WorksheetRecord = { ...(buyerNote !== undefined ? { buyerNote } : {}), barcode: input.barcode, reference: input.reference, dueDay: input.dueDay,
         ...(input.marketplace ? { marketplace: input.marketplace } : {}), ...(input.marketplacePending ? { marketplacePending: true as const } : {}), items, sourceId: old?.worksheet?.sourceId ?? sourceId as string };
       const previous = production ?? initialOrder(input.barcode, now);
       const ids = items.map(item => unitId(input.barcode, item.unitKey));
@@ -100,14 +101,15 @@ export async function recordSharedWorksheet(db: Firestore, sourceId: unknown, va
       const marketplace = worksheet.marketplace ?? (!worksheet.marketplacePending || started ? oldMarketplace : undefined);
       const order = { ...previousFields, reference: worksheet.reference, dueDay: worksheet.dueDay, imported: true, required, completed,
         unitTitles: { ...(started ? previous.unitTitles : {}), ...unitTitles },
+        ...(buyerNote !== undefined ? { buyerNote } : {}),
         ...(marketplace ? { marketplace } : {}),
         ...(labels[input.barcode].length ? { labels: labels[input.barcode], cancelled: false } : {}),
       };
       const pending = !Number.isFinite(old?.completedAt) && !previous.productionComplete &&
         (pendingManualBatch(old, now) || !required.every(key => old?.worksheetReady?.[key] || Number.isFinite(completed[key])));
       const same = sameWorksheet(old?.worksheet, worksheet);
-      if (same && old?.worksheetPending === pending && production?.imported && production.reference === order.reference && production.dueDay === order.dueDay &&
-        production.marketplace === order.marketplace && production.cancelled === order.cancelled &&
+      if (same && old?.worksheet?.buyerNote === worksheet.buyerNote && old?.worksheetPending === pending && production?.imported && production.reference === order.reference && production.dueDay === order.dueDay &&
+        production.marketplace === order.marketplace && production.buyerNote === order.buyerNote && production.cancelled === order.cancelled &&
         JSON.stringify(production.required) === JSON.stringify(order.required) &&
         JSON.stringify(production.completed) === JSON.stringify(order.completed) &&
         JSON.stringify(production.labels) === JSON.stringify(order.labels)) return;

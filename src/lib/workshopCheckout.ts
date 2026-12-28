@@ -12,6 +12,7 @@ export interface PrintStationView {
 export interface CheckoutSession {
   id: string; ownerId: string; orderId: string; reference: string; barcode: string;
   stationId: string; printer: string; units: CheckoutUnit[]; confirmed: string[];
+  buyerNote?: string;
   source?: 'worksheet' | 'label'; quantityReview?: CheckoutQuantityItem[]; labelItems?: CheckoutQuantityItem[];
   labels: LabelReference[]; status: CheckoutState; expiresAt: number; version: number;
   jobId?: string; error?: string; bypassed?: boolean; previouslyPacked?: boolean;

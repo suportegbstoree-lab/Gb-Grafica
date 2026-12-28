@@ -17,14 +17,14 @@ export interface StaffWorkbookConversion {
 }
 
 export function convertStaffWorkbook(input: {
-  rows: string[][]; columns: Record<StaffSheetField, number>; orderColumn: number; firstRow: number;
+  rows: string[][]; columns: Record<Exclude<StaffSheetField, "notas_do_comprador">, number> & Partial<Record<StaffSheetField, number>>; orderColumn: number; firstRow: number;
   name: string; workbookId: string; sheet: number; sourceId: string; bases: StaffPdfBase[]; layouts: StaffPdfLayoutView[]; truncated?: boolean; now?: number;
 }): StaffWorkbookConversion {
   const { columns, bases, layouts } = input, cleanSku = createStaffSkuMatcher(layouts);
   const byId = new Map(bases.map(base => [base.id, base]));
   const expanded = expandStaffPdfQuantities(input.rows, columns.quantidade_itens, input.firstRow);
   const sourceId = input.sourceId;
-  const optional = (['prazo_envio', 'quantidade_itens', 'origem'] as const).filter(key => columns[key] >= 0);
+  const optional = (['prazo_envio', 'quantidade_itens', 'origem', 'notas_do_comprador'] as const).filter(key => (columns[key] ?? -1) >= 0);
   const rows = [['pedido_plataforma', 'barcode', 'af_clean', 'nome', ...optional]];
   const models: StaffWorkbookConversion['models'] = {}, unresolved: StaffWorkbookConversion['unresolved'] = [];
   const categories = new Map<string, { category: string; quantity: number }>();
@@ -40,7 +40,7 @@ export function convertStaffWorkbook(input: {
       const row = expanded[position++], index = rows.length;
       originalSkus[index] = row[columns.modelo] ?? '';
       const sku = cleanSku(originalSkus[index]);
-      rows.push([row[input.orderColumn] ?? '', row[columns.barcode] ?? '', sku, row[columns.nome] ?? '', ...optional.map(key => row[columns[key]] ?? '')]);
+      rows.push([row[input.orderColumn] ?? '', row[columns.barcode] ?? '', sku, row[columns.nome] ?? '', ...optional.map(key => row[columns[key]!] ?? '')]);
       if (!resolved.has(sku)) resolved.set(sku, input.truncated ? undefined : resolveStaffPdfCsvModel(sku, bases, layouts));
       const model = resolved.get(sku), base = model && byId.get(model.baseId);
       if (!model || !base) { unresolved.push({ index, id: `${sourceId}:${input.firstRow + originalIndex}:${unit}` }); continue; }

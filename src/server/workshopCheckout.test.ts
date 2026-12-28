@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import type { PDFArray } from 'pdf-lib';
+import type { PackingPrintCopy } from './workshopPackingLabel.js';
 import express from 'express';
 import { createServer } from 'node:http';
 import { checkoutFixture, checkoutActor as actor, testSpoolReceipt, labelOnlyBarcode } from '../../test/helpers/workshopCheckoutFixture';
@@ -69,7 +71,7 @@ test('aceite do agente atualiza embalados uma vez, preserva envio e reimpressão
   assert.equal((await f.service.next(id, { claimToken: 'd'.repeat(64) })).blocked, true);
   const input = { id: task.jobId, claimToken, outcome: 'accepted', spool: testSpoolReceipt(task.jobId) };
   await assert.rejects(() => f.service.finish(id, input), /não foi iniciada/);
-  const source = await f.service.file(id, input); assert.equal(new URL(source.url).hostname, 'storage.googleapis.com'); assert.equal(new URL(source.url).searchParams.get('generation'), '123');
+  const source = await f.service.file(id, input); assert.equal(new URL(source.url).hostname, 'storage.googleapis.com'); assert.equal(new URL(source.url).searchParams.get('generation'), (f.docs.get('_workshopPrintJobs/' + task.jobId)!.printCopy as PackingPrintCopy).generation);
   await f.service.start(id, input); await f.service.finish(id, input);
   const version = f.order().version, packedDay = f.order().packedDay;
   await f.service.finish(id, input); assert.equal(f.order().version, version);
@@ -195,7 +197,7 @@ test('agente completa o protocolo HTTP real e somente o recibo posterior à impr
   const base = 'http://127.0.0.1:' + (server.address() as any).port;
   // The agent normally talks to /api/print-agent; mount the same prefix in this isolated server.
   const realFetch = async (url: string, options?: any) => {
-    if (url.startsWith('https://storage.googleapis.com/')) { assert.equal(options.headers, undefined); return new Response(Buffer.from('%PDF-1.7\nPDF de etiqueta para teste'), { headers: { 'content-type': 'application/pdf' } }); }
+    if (url.startsWith('https://storage.googleapis.com/')) { assert.equal(options.headers, undefined); return new Response(new Uint8Array(f.objects.get(new URL(url).pathname.replace(/^\/test\//, ''))!.bytes), { headers: { 'content-type': 'application/pdf' } }); }
     return fetch(url.replace('/api/print-agent/', '/'), options);
   };
   const api = client({ server: base, development: true, token: f.paired.token }, realFetch);
@@ -272,16 +274,73 @@ test('tentativa incerta já encerrada libera outros pedidos e preserva bloqueio 
   assert.equal(f.order().packedDay, null);
 });
 
-test('hash de importação evita download redundante; agentes novos recebem URL da geração reservada', async () => {
+test('a cópia carimbada requer uma leitura do original; agentes novos recebem URL da geração reservada', async () => {
   const f = await checkoutFixture(true), task = await f.queued(), id = f.paired.stationId;
-  assert.equal(f.downloads, 0);
+  assert.equal(f.downloads, 1);
   const result = await f.service.next(id, { claimToken, includeFile: true });
   assert.equal(result.job?.id, task.jobId);
   assert.ok(result.file);
   assert.equal(result.file.sha256, result.job?.sha256);
-  assert.equal(new URL(result.file.url).searchParams.get('generation'), '123');
+  assert.equal(new URL(result.file.url).searchParams.get('generation'), (f.docs.get('_workshopPrintJobs/' + task.jobId)!.printCopy as PackingPrintCopy).generation);
   const denied = await f.service.next(id, { claimToken: 'd'.repeat(64), includeFile: true });
   assert.equal(denied.blocked, true);
   assert.equal(denied.file, undefined);
   const legacy = await checkoutFixture(); await legacy.queued(); assert.equal(legacy.downloads, 1);
+});
+
+test('notas da planilha chegam à conferência por rastreio; importação sem coluna preserva a nota', async () => {
+  const { importProductionOrders } = await import('./workshopProduction');
+  const { checkoutBarcode } = await import('../../test/helpers/workshopCheckoutFixture');
+  const f = await checkoutFixture();
+  const order = { barcode: checkoutBarcode, reference: 'Pedido teste', dueDay: '2026-11-30', units: ['["Caderneta Azul",0]', '["Caderneta Azul",1]'] };
+  await importProductionOrders(f.db, [{ ...order, buyerNote: 'Eva\nCom carinho' }]);
+  await importProductionOrders(f.db, [order]);
+  const session = await f.scan();
+  assert.equal(session.buyerNote, 'Eva\nCom carinho');
+  await f.service.cancel(actor, { id: session.id });
+  await importProductionOrders(f.db, [{ ...order, buyerNote: '' }]);
+  assert.equal((await f.scan()).buyerNote, undefined);
+});
+
+test('cópia de impressão tem nome oficial, total e SHA próprios; original não muda e reimpressão refaz o rodapé', async () => {
+  const { PDFDocument, PDFRawStream, decodePDFRawStream, StandardFonts } = await import('pdf-lib');
+  const { createHash } = await import('node:crypto');
+  const f = await checkoutFixture(true);
+  const contents = async (bytes: Buffer, name: string, count: number) => {
+    const pdf = await PDFDocument.load(bytes);
+    const page = pdf.getPage(0);
+    assert.equal(pdf.getPageCount(), 1);
+    assert.deepEqual(page.getSize(), { width: 283.46, height: 425.2 });
+    const streams = page.node.Contents() as PDFArray;
+    const content = Array.from({ length: streams.size() }, (_, index) => Buffer.from(decodePDFRawStream(streams.lookup(index, PDFRawStream)).decode()).toString()).join('\n');
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    assert.ok(content.includes(font.encodeText('Etiqueta original').toString()));
+    assert.ok(content.includes(font.encodeText(`Embalado por ${name} • ${count} Itens`).toString()));
+  };
+  const task = await f.queued(), job = f.docs.get('_workshopPrintJobs/' + task.jobId)!;
+  const generated = f.objects.get((job.printCopy as PackingPrintCopy).path)!.bytes;
+  assert.equal(job.packerName, 'João Teste');
+  assert.equal(job.itemCount, 2);
+  assert.equal(job.sha256, createHash('sha256').update(generated).digest('hex'));
+  assert.equal(job.bytes, generated.length);
+  await contents(generated, 'João Teste', 2);
+  const sourcePath = `staff-label-imports/${f.label.importId}/${f.label.revision}/1.pdf`;
+  assert.deepEqual(f.objects.get(sourcePath)!.bytes, f.originalBytes);
+  await f.service.next(f.paired.stationId, { claimToken });
+  await f.service.start(f.paired.stationId, { id: task.jobId, claimToken });
+  await f.service.finish(f.paired.stationId, { id: task.jobId, claimToken, outcome: 'accepted', spool: testSpoolReceipt(task.jobId) });
+  assert.equal(f.objects.has((job.printCopy as PackingPrintCopy).path), false);
+  f.docs.set('_staffProfiles/admin', { name: 'Maria Souza' });
+  const retry = await f.service.print(actor, { id: task.value.id, requestId: randomUUID(), label: f.label, reprint: true, packerName: 'Nome adulterado', itemCount: 99 });
+  const retryJob = f.docs.get('_workshopPrintJobs/' + retry.jobId)!;
+  await contents(f.objects.get((retryJob.printCopy as PackingPrintCopy).path)!.bytes, 'Maria Souza', 2);
+  assert.deepEqual(f.objects.get(sourcePath)!.bytes, f.originalBytes);
+});
+
+test('sem nome cadastrado não envia etiqueta sem identificação', async () => {
+  const f = await checkoutFixture(), value = await f.verified();
+  f.docs.delete('_staffProfiles/admin');
+  await assert.rejects(() => f.service.print(actor, { id: value.id, requestId: randomUUID(), label: f.label }), /Cadastre o nome/);
+  assert.equal(f.order().packedDay, null);
+  assert.equal([...f.docs.keys()].filter(key => key.startsWith('_workshopPrintJobs/')).length, 0);
 });

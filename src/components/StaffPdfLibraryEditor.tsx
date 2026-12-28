@@ -57,7 +57,7 @@ export default function StaffPdfLibraryEditor({
 }) {
   const compact = useCompactLayout();
   const [mobileMoldPanel, setMobileMoldPanel] = React.useState<'settings' | 'preview'>('settings');
-  const [markerEditor, setMarkerEditor] = React.useState(false);
+  const [markerEditor, setMarkerEditor] = React.useState<"compound" | "packing">();
   const [basePicker, setBasePicker] = React.useState(false);
   const baseImportInput = React.useRef<HTMLInputElement>(null);
   const baseImportButton = React.useRef<HTMLButtonElement>(null);
@@ -618,15 +618,19 @@ export default function StaffPdfLibraryEditor({
           {message}
         </p>
       )}
-      <section className="rounded-xl border border-gray-700 p-4">
+      <section className="flex flex-wrap gap-2 rounded-xl border border-gray-700 p-4">
         <button type="button" className="ui-button ui-button--secondary" disabled={busy}
-          onClick={() => setMarkerEditor(true)}>Identificador visual</button>
+          onClick={() => setMarkerEditor("compound")}>Identificador visual</button>
+        <button type="button" className="ui-button ui-button--secondary" disabled={busy}
+          onClick={() => setMarkerEditor("packing")}>Identificador de embalagem</button>
       </section>
-      {markerEditor && <StaffPdfCompoundMarkerEditor value={data.compoundMarker} bases={data.bases} readBase={api.baseFile}
-        onClose={() => setMarkerEditor(false)} onSave={async value => {
-          await api.saveCompoundMarker(value);
+      {markerEditor && <StaffPdfCompoundMarkerEditor packing={markerEditor === "packing"}
+        value={markerEditor === "packing" ? data.packingMarker : data.compoundMarker} bases={data.bases} readBase={api.baseFile}
+        onClose={() => setMarkerEditor(undefined)} onSave={async value => {
+          if (markerEditor === "packing") await api.savePackingMarker(value);
+          else await api.saveCompoundMarker(value);
           await reload();
-          setMessage("Identificador visual atualizado.");
+          setMessage(markerEditor === "packing" ? "Identificador de embalagem atualizado." : "Identificador visual atualizado.");
         }} />}
       {editing && (
         <EditorModal

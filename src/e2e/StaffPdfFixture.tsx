@@ -82,7 +82,7 @@ export function useStaffPdfFixture(batchesEnabled: boolean, smallPdf = false, re
       saved = new Map<string, StaffDocumentView>();
     const baseUploadRequests = new Map<string, string>();
     let loseBaseResponse = new URLSearchParams(location.search).has("base-upload-retry");
-    let compoundMarker: StaffPdfCompoundMarker | undefined;
+    let compoundMarker: StaffPdfCompoundMarker | undefined, packingMarker: StaffPdfCompoundMarker | undefined;
     let barcodeDefault: StaffBarcodeSize | undefined;
     const store = new URLSearchParams(location.search).get("label-store") || "fixture";
     const productionStore = new URLSearchParams(location.search).get('production-store');
@@ -101,9 +101,10 @@ export function useStaffPdfFixture(batchesEnabled: boolean, smallPdf = false, re
         layouts: structuredClone(layouts),
         truncated: false,
         barcodeDefault,
-        compoundMarker,
+        compoundMarker, packingMarker,
       }),
       saveCompoundMarker: async (value) => { compoundMarker = value; },
+      savePackingMarker: async (value) => { packingMarker = value; },
       saveBarcodeDefault: async (size) => {
         barcodeDefault = { ...size };
         return barcodeDefault;
