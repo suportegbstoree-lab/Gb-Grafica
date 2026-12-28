@@ -22,6 +22,9 @@ export interface ProductionOrder {
   cancelled: boolean; labels: LabelReference[]; excludedLabels: string[];
   open: boolean; lastEventDay: string; version: number;
 }
+export function hasActiveProductionLabel(order: ProductionOrder) {
+  return Boolean(order.labels?.some(label => !order.excludedLabels?.includes(JSON.stringify([label.importId, label.revision, label.number]))));
+}
 export type ProductionStage = 'packed' | 'shipped';
 export interface ProductionSnapshot { orders: ProductionOrder[]; pending: boolean; fromCache: boolean }
 export interface WorkshopProductionApi {
@@ -112,9 +115,9 @@ export function readProductionCsv(
 export function productionMetricOrders(orders: ProductionOrder[], day: string) {
   const { week, month, yesterday } = productionPeriod(day);
   const tracked = orders.filter(order => (order.imported || order.labelCheckout) && !order.cancelled);
-  const active = tracked.filter(order => order.imported);
+  const active = tracked.filter(order => order.imported && hasActiveProductionLabel(order));
   const due = active.filter(order => order.dueDay === day);
-  const produced = active.filter(order => order.producedAt !== null && productionDay(order.producedAt) === day);
+  const produced = tracked.filter(order => order.imported && order.producedAt !== null && productionDay(order.producedAt) === day);
   return {
     today: due, designed: produced, printed: produced,
     pendingDesign: due.filter(order => !order.productionComplete),

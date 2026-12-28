@@ -7,18 +7,22 @@ import { staffPdfRequest } from './staffPdfRequest';
 
 export function manualOrdersClient(request = staffPdfRequest): StaffManualOrdersApi {
   return {
-    ...(request === staffPdfRequest ? { watchWorksheetChanges(refresh: () => void) {
-      let revision: unknown, initialized = false;
+    ...(request === staffPdfRequest ? { watchWorksheetChanges(refresh: (change?: { labels: boolean; library: boolean }) => void) {
+      let revision: unknown, labels: unknown, library: unknown, initialized = false;
       return onSnapshot(doc(db, PRODUCTION_EVENTS, MANUAL_DESIGN_SIGNAL), { includeMetadataChanges: true }, snapshot => {
         if (snapshot.metadata.fromCache) return;
-        const next = snapshot.data()?.revision;
-        if (initialized && revision !== next) refresh();
-        revision = next; initialized = true;
-      }, () => { /* Focus and the unified refresh remain available offline or if denied. */ });
+        const data = snapshot.data(), next = data?.revision;
+        if (initialized && revision !== next) refresh({ labels: labels !== data?.labelsRevision, library: library !== data?.libraryRevision });
+        revision = next; labels = data?.labelsRevision; library = data?.libraryRevision; initialized = true;
+      }, () => { /* The unified refresh remain available offline or if denied. */ });
     } } : {}),
     async lookup(barcodes) {
       const codes = [...new Set(barcodes)]; let orders = {};
-      for (let start = 0; start < codes.length; start += 100) orders = { ...orders, ...(await request('/manual-orders/lookup', { barcodes: codes.slice(start, start + 100) })).orders };
+      for (let start = 0; start < codes.length; start += 300) {
+        const group = codes.slice(start, start + 300);
+        const batches = Array.from({length: Math.ceil(group.length / 100)}, (_, i) => group.slice(i * 100, i * 100 + 100));
+        orders = Object.assign(orders, ...await Promise.all(batches.map(async barcodes => (await request('/manual-orders/lookup', { barcodes })).orders)));
+      }
       return orders;
     },
     async importSharedWorksheet(sourceId, orders, progress) {

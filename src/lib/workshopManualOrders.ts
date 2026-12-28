@@ -30,7 +30,7 @@ export interface ManualWorksheetOrder { barcode: string; matched: boolean; dueDa
 export interface StaffManualOrdersApi {
   lookup(barcodes: string[]): Promise<Record<string, ManualOrderStatus>>;
   importSharedWorksheet?(sourceId: string, orders: WorksheetOrder[], progress?: (completed: number) => void): Promise<void>;
-  watchWorksheetChanges?(refresh: () => void): () => void;
+  watchWorksheetChanges?(refresh: (change?: { labels: boolean; library: boolean }) => void): () => void;
   listSharedWorksheet?(): Promise<WorksheetSelection[]>;
   clearSharedWorksheet?(orders: WorksheetClearTarget[]): Promise<WorksheetClearResult>;
   recordWorksheet(sourceId: string, orders: ManualWorksheetOrder[]): Promise<void>;
@@ -44,11 +44,11 @@ export function manualOrderStage(entry: ManualLabelEntry, statuses: Record<strin
   const status = statuses[code]; if (!status) return 'unknown';
   if (status.done) return 'done';
   if (!isManualPending(status)) return 'excluded';
-  return status.review || status.inWorksheet || status.inBatch || queued.has(code) ? 'review' : 'todo';
+  return status.inBatch || queued.has(code) || (status.manualPending === undefined && (status.review || status.inWorksheet)) ? 'review' : 'todo';
 }
 export const manualLabelKey = (importId: string, revision: string, number: number) => JSON.stringify([importId, revision, number]);
 export function manualLabelEntries(imports: { header: LabelArchiveHeader; pages: ImportedLabel[] }[]): ManualLabelEntry[] {
-  return imports.flatMap(({ header, pages }) => header.state !== 'ready' ? [] : pages.filter(page => !page.excluded && Number.isSafeInteger(page.number)).map(label => ({
+  return imports.flatMap(({ header, pages }) => header.state !== 'ready' || header.closedAt ? [] : pages.filter(page => !page.excluded && Number.isSafeInteger(page.number)).map(label => ({
     key: manualLabelKey(header.id, header.revision, label.number!), header, label,
     title: label.products.map(p => [p.description || p.sku, p.variation].filter(Boolean).join(' · ')).join(' / ') || `Etiqueta ${label.number}`,
   }))).sort((a, b) => compareStaffPdfNames(a.title, b.title) || compareStaffPdfNames(a.label.tracking?.barcode ?? '', b.label.tracking?.barcode ?? '') || a.key.localeCompare(b.key));

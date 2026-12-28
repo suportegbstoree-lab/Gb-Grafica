@@ -239,12 +239,12 @@ export default function StaffSpreadsheetCsv({
             >
               {shared ? "Importar pedidos da planilha" : "Converter e revisar pedidos"}
             </button>
-            <button
+            {!shared && <button
               className="ui-button ui-button--secondary"
               onClick={() => void convert(false)}
             >
               Baixar CSV selecionado
-            </button>
+            </button>}
           </div>
         </fieldset>
       )}

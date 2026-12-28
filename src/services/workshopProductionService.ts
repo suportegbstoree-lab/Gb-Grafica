@@ -1,3 +1,4 @@
+import type { LabelMatches } from '../lib/staffLabelTracking';
 import { MANUAL_DESIGN_SIGNAL } from '../lib/workshopManualMetrics';
 import { collection, doc, onSnapshot, query, where, limit } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -46,7 +47,7 @@ export const workshopProductionApi: WorkshopProductionApi = {
     const source = collection(db, PRODUCTION_ORDERS), { start } = productionPeriod(day);
     const queries = [query(source, where('open', '==', true)), query(source, where('lastEventDay', '>=', start)), query(source, where('dueDay', '==', day))];
     const parts = new Map<number, { orders: ProductionOrder[]; cached: boolean }>();
-    let syncing = false, linkOffset = 0;
+    let activeLabels: LabelMatches | undefined, labelsRevision: unknown, labelRequest = 0, initialized = false;
     let live = true, pending = false, running = false, retry: ReturnType<typeof setTimeout> | undefined;
     const failed = (failure: { code?: string }) => {
       if (live) error(new Error(failure.code === 'permission-denied'
@@ -54,26 +55,27 @@ export const workshopProductionApi: WorkshopProductionApi = {
         : 'Não foi possível acompanhar a produção. Confira a conexão e tente reconectar o painel.'));
     };
     const publish = () => {
-      if (!live || parts.size !== queries.length) return;
+      if (!live || parts.size !== queries.length || !activeLabels) return;
       const merged = new Map<string, ProductionOrder>();
       for (const part of parts.values()) for (const order of part.orders)
         if (!merged.has(order.id) || order.version > merged.get(order.id)!.version) merged.set(order.id, order);
-      const orders = [...merged.values()];
+      const orders = [...merged.values()].map(order => ({ ...order, labels: activeLabels![order.barcode] ?? [] }));
       next({ orders, pending, fromCache: [...parts.values()].some(part => part.cached) });
     };
-    const syncLinks = async () => {
-      if (!live || syncing || parts.size !== queries.length) return;
-      syncing = true;
+    const refreshLabels = async () => {
+      const request = ++labelRequest;
       try {
-        const barcodes = [...new Set([...parts.values()].flatMap(part => part.orders.map(order => order.barcode)))];
-        if (linkOffset >= barcodes.length) linkOffset = 0;
-        const selection = barcodes.slice(linkOffset, linkOffset + 100); linkOffset += selection.length;
-        for (let i = 0; live && i < selection.length; i += 25) await workshopProductionApi.syncLabels!({ barcodes: selection.slice(i, i + 25) });
-      } catch { /* The explicit repair button reports failures and can retry. */ }
-      finally { syncing = false; }
+        const { matches } = await staffPdfRequest('/production/active-labels', {});
+        if (live && request === labelRequest) { activeLabels = matches; publish(); }
+      } catch { if (live && request === labelRequest) failed({}); }
     };
-    const firstSync = setTimeout(() => void syncLinks(), 1500);
-    const linksTimer = setInterval(() => void syncLinks(), 60000);
+    const stopLabels = onSnapshot(doc(db, PRODUCTION_EVENTS, MANUAL_DESIGN_SIGNAL), { includeMetadataChanges: true }, snapshot => {
+      if (snapshot.metadata.fromCache) return;
+      const next = snapshot.data()?.labelsRevision;
+      if (!initialized || labelsRevision !== next) { initialized = true; labelsRevision = next; void refreshLabels(); }
+    }, failed);
+    const reconnectLabels = () => void refreshLabels();
+    window.addEventListener('online', reconnectLabels);
     const recover = async () => {
       if (!live || running || !pending) return;
       running = true;
@@ -95,6 +97,6 @@ export const workshopProductionApi: WorkshopProductionApi = {
       if (retry) { clearTimeout(retry); retry = undefined; }
       void recover();
     }, failed));
-    return () => { live = false; clearTimeout(firstSync); clearInterval(linksTimer); if (retry) clearTimeout(retry); stops.forEach(stop => stop()); };
+    return () => { live = false; stopLabels(); window.removeEventListener('online', reconnectLabels); if (retry) clearTimeout(retry); stops.forEach(stop => stop()); };
   },
 };

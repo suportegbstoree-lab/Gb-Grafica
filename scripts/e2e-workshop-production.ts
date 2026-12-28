@@ -1,3 +1,4 @@
+import { readActiveLabelIndex } from '../src/server/workshopActiveLabels.js';
 import { recordManualWorksheet, manualOrderRef, prepareManualCompletion } from '../src/server/workshopManualOrders.js';
 import { touchManualDesigns } from '../src/server/workshopManualSignals.js';
 import { randomUUID } from 'node:crypto';
@@ -15,8 +16,9 @@ export function mountE2EWorkshopProduction(app: express.Express) {
     const memory = stores.get(id)!;
     const role = req.get('x-e2e-production-role') || String(req.query.role || 'admin');
     res.locals.user = { uid: role, admin: role === 'admin', permissions: role === 'view' ? ['production.view'] : role === 'pack' ? ['production.view', 'production.manage'] : role === 'generate' ? ['documents.generate'] : [] };
-    const publish = () => {
-      const orders = [...memory.docs].filter(([path]) => path.startsWith(PRODUCTION_ORDERS + '/')).map(([path, value]) => ({ ...value, id: path.split('/').at(-1) }));
+    const publish = async () => {
+      const active = await readActiveLabelIndex(memory.db);
+      const orders = [...memory.docs].filter(([path]) => path.startsWith(PRODUCTION_ORDERS + '/')).map(([path, value]) => ({ ...value, labels: active.matches[String(value.barcode)] ?? [], id: path.split('/').at(-1) }));
       const pending = [...memory.docs].some(([path, value]) => path.startsWith(PRODUCTION_EVENTS + '/') && value.state === 'pending');
       const body = 'data: ' + JSON.stringify({ orders, pending, fromCache: false }) + '\n\n';
       for (const listener of memory.listeners) listener.write(body);
@@ -44,11 +46,11 @@ export function mountE2EWorkshopProduction(app: express.Express) {
     }
     if (req.path === '/seed-label') {
       if (role !== 'admin') { res.sendStatus(403); return; }
-      const importId = 'a'.repeat(64), revision = 'b'.repeat(32), barcode = String(req.body.barcode);
+      const barcode = String(req.body.barcode), importId = createHash('sha256').update(barcode).digest('hex'), revision = 'b'.repeat(32);
       memory.docs.set('_staffLabelImports/' + importId, { state: 'ready', revision, name: 'Anterior.pdf' });
       memory.docs.set(`_staffLabelImports/${importId}/versions/${revision}/pages/1`, { state: 'ready', label: { tracking: { barcode } } });
-      memory.docs.set('_staffLabelBarcodeIndex/active', { importId, revision, number: 1, barcode });
-      res.json({ ok: true }); return;
+      memory.docs.set('_staffLabelBarcodeIndex/' + importId, { importId, revision, number: 1, barcode });
+      void memory.db.runTransaction(async tx => { touchManualDesigns(memory.db, tx, true); }).then(() => res.json({ ok: true })).catch(next); return;
     }
     if (req.path === '/consolidate') {
       if (!['admin', 'generate'].includes(role)) { res.sendStatus(403); return; }

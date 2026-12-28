@@ -1,6 +1,7 @@
 import { createStaffSkuMatcher, resolveStaffPdfCsvModel, staffPdfBuyerNoteColumn } from './staffPdfCsv.js';
 import { UNCATEGORIZED_PDFS } from './staffPdfCategory.js';
 import { staffPdfSourceName, type StaffPdfBase, type StaffPdfLayoutView } from './staffPdf.js';
+import type { LabelReference } from './staffLabelTracking.js';
 import { labelBaseIdentity, labelProductIdentity, type LabelProduct } from './staffLabelImport.js';
 import type { StaffWorkbookConversion } from './staffWorkbookConversion.js';
 import { staffPdfMarketplace } from './staffPdfMarketplace.js';
@@ -9,26 +10,25 @@ import { readProductionCsv, type ProductionImportOrder, type ProductionUnit } fr
 export interface WorksheetUnit { unitKey: string; sku: string; text: string; variation?: string }
 export interface WorksheetOrder extends Omit<ProductionImportOrder, 'units'> { items: WorksheetUnit[]; marketplacePending?: true }
 export interface WorksheetRecord extends WorksheetOrder { sourceId: string }
-export type WorksheetLibrary = { bases: StaffPdfBase[]; layouts: StaffPdfLayoutView[]; truncated: boolean; bindings?: Record<string, string> };
+export type WorksheetLibrary = { bases: StaffPdfBase[]; layouts: StaffPdfLayoutView[]; truncated: boolean; bindings?: Record<string, string | null> };
 export type WorksheetRoute = 'automatic' | 'manual' | 'review' | 'finished';
 export interface WorksheetJob extends WorksheetUnit { baseId: string; layoutId: string; category: string; modelName?: string }
 export interface WorksheetSelection extends Omit<WorksheetRecord, 'items'> {
   version: number; route: WorksheetRoute | 'unlinked'; items: WorksheetJob[];
-  /** Pending source rows are exportable even when a PDF recipe or shipping label is missing. */
+  /** Source metadata for cleanup and diagnostics only; export uses resolved automatic jobs. */
   csvItems?: (WorksheetUnit & { resolutionIssue?: string })[];
   labelLinked?: boolean;
+  labelMatches?: LabelReference[];
   clearable?: boolean;
 }
 export interface WorksheetClearTarget { barcode: string; version: number }
 export interface WorksheetClearResult { removed: string[]; skipped: { barcode: string; reason: string }[] }
 export function worksheetCsvRows(orders: WorksheetSelection[]): string[][] {
-  const hasNotes = orders.some(order => order.buyerNote !== undefined);
+  const automatic = orders.filter(order => order.route === 'automatic' && order.items.length);
+  const hasNotes = automatic.some(order => order.buyerNote !== undefined);
   return [
     ['pedido_plataforma', 'barcode', 'af_clean', 'nome', 'prazo_envio', 'quantidade_itens', 'origem', ...(hasNotes ? ['notas_do_comprador'] : [])],
-    ...orders.filter(order => order.route !== 'finished').flatMap(order => {
-      const recipes = new Map(order.items.map(item => [item.unitKey, item]));
-      return (order.csvItems ?? order.items).map(item => [order.reference, order.barcode, recipes.get(item.unitKey)?.modelName || item.variation?.trim() || item.sku, item.text, order.dueDay ?? '', '1', order.marketplace ?? '', ...(hasNotes ? [order.buyerNote ?? ''] : [])]);
-    }),
+    ...automatic.flatMap(order => order.items.map(item => [order.reference, order.barcode, item.modelName || item.variation?.trim() || item.sku, item.text, order.dueDay ?? '', '1', order.marketplace ?? '', ...(hasNotes ? [order.buyerNote ?? ''] : [])])),
   ];
 }
 export function worksheetOrders(conversion: StaffWorkbookConversion): WorksheetOrder[] {
@@ -70,7 +70,10 @@ export function worksheetVariation(item: WorksheetUnit, products: readonly Label
   if (candidates.size === 1) return candidates.values().next().value;
 }
 
+const resolverCache = new WeakMap<WorksheetLibrary, (sku: string, variation?: string, requireBinding?: boolean, description?: string) => Omit<WorksheetJob, keyof WorksheetUnit> | undefined>();
 export function worksheetResolver(library: WorksheetLibrary) {
+  const existing = resolverCache.get(library);
+  if (existing) return existing;
   const cache = new Map<string, Omit<WorksheetJob, keyof WorksheetUnit> | undefined>();
   const clean = createStaffSkuMatcher(library.layouts);
   const bases = new Map(library.bases.map(base => [base.id, base]));
@@ -80,19 +83,20 @@ export function worksheetResolver(library: WorksheetLibrary) {
   }));
   const byName = (name: string, allowed = library.bases) =>
     resolveStaffPdfCsvModel(name, allowed, library.layouts) ?? resolveStaffPdfCsvModel(clean(name), allowed, library.layouts);
-  return (sku: string, variation?: string) => {
-    if (library.truncated || (!sku.trim() && !variation?.trim())) return;
-    const product = { sku, description: '', variation: variation ?? '' };
-    const key = JSON.stringify([sku, variation]);
+  const resolve = (sku: string, variation?: string, requireBinding = false, description = '') => {
+    if (library.truncated || (!sku.trim() && !variation?.trim() && !description.trim())) return;
+    const product = { sku, description, variation: variation ?? '' };
+    const identity = labelBaseIdentity(product);
+    const key = JSON.stringify([sku, variation, requireBinding, description]);
     if (!cache.has(key)) {
-      const bound = variation !== undefined && sku.trim() ? bindings[labelBaseIdentity(product)] : undefined;
+      const bound = variation !== undefined || requireBinding ? bindings[identity] : undefined;
       let model: ReturnType<typeof resolveStaffPdfCsvModel>;
       if (bound) {
         const base = bases.get(bound);
         // A binding selects the base; it never authorizes another base or an ambiguous mold.
         if (base) model = byName(staffPdfSourceName(base), [base]) ?? byName(base.name, [base]);
-      } else if (variation === undefined && linkedSkus.has(labelProductIdentity(product))) {
-        // A legacy row with unknown/ambiguous variation must not guess a linked model.
+      } else if (requireBinding || Object.hasOwn(bindings, identity) || linkedSkus.has(labelProductIdentity(product))) {
+        // An unbound/removed variation or ambiguous legacy row must never guess another model.
         model = undefined;
       } else {
         model = byName(variation?.trim() || sku) ?? (!linkedSkus.has(labelProductIdentity(product)) ? byName(sku) : undefined);
@@ -100,10 +104,12 @@ export function worksheetResolver(library: WorksheetLibrary) {
       const base = model && bases.get(model.baseId);
       const layout = model && library.layouts.find(item => item.id === model.layoutId);
       cache.set(key, base && layout ? { ...model!, category: base.category || (base.source === 'catalog' ? 'Produtos' : UNCATEGORIZED_PDFS),
-        ...(bound || variation?.trim() ? { modelName: layout.name } : {}) } : undefined);
+        modelName: layout.name } : undefined);
     }
     return cache.get(key);
   };
+  resolverCache.set(library, resolve);
+  return resolve;
 }
 export const worksheetUnitIdentity = (barcode: string, unitKey: string) => JSON.stringify([barcode, unitKey]);
 
@@ -112,20 +118,20 @@ export const worksheetUnitIdentity = (barcode: string, unitKey: string) => JSON.
  * identical items remains or has been selected. Only automatic routes get recipes. */
 export function worksheetReview(orders: WorksheetSelection[], days: readonly string[], excluded: ReadonlySet<string>) {
   const seen = new Set(excluded);
-  const selected = orders.filter(order => order.route !== 'finished' && days.includes(order.dueDay ?? '')).map(order => ({
-    ...order, csvItems: (order.csvItems ?? order.items).filter(item => {
+  const selected = orders.filter(order => order.route === 'automatic' && days.includes(order.dueDay ?? '')).map(order => ({
+    ...order, items: order.items.filter(item => {
       const key = worksheetUnitIdentity(order.barcode, item.unitKey);
       if (seen.has(key)) return false;
       seen.add(key); return true;
     }),
-  })).filter(order => order.csvItems.length);
+  })).filter(order => order.items.length);
   const rows = worksheetCsvRows(selected);
   const units: Record<number, ProductionUnit> = {};
   const models: Record<number, { baseId: string; layoutId: string }> = {};
   let index = 1;
   for (const order of selected) {
     const recipes = new Map(order.route === 'automatic' ? order.items.map(item => [item.unitKey, item]) : []);
-    for (const item of order.csvItems) {
+    for (const item of order.items) {
       units[index] = { barcode: order.barcode, unitKey: item.unitKey, worksheetVersion: order.version };
       const recipe = recipes.get(item.unitKey);
       if (recipe) models[index] = { baseId: recipe.baseId, layoutId: recipe.layoutId };

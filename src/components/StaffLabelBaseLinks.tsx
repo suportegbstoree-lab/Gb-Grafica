@@ -8,6 +8,7 @@ import {
   type LabelBaseBindingsApi,
 } from "../lib/staffLabelImport";
 import type { StaffPdfApi } from "../services/staffPdfService";
+import { worksheetResolver, type WorksheetLibrary } from "../lib/workshopWorksheet";
 import type { StaffPdfBase } from "../lib/staffPdf";
 import { suggestLabelBases } from "../lib/staffLabelBaseSuggestions";
 import StaffPdfPicker from "./StaffPdfPicker";
@@ -38,6 +39,7 @@ export default function StaffLabelBaseLinks({
   const signature = JSON.stringify([...groups.keys()].sort());
   const [links, setLinks] = React.useState<Record<string, LabelBaseBinding>>({});
   const [bases, setBases] = React.useState<StaffPdfBase[]>([]);
+  const [recipeLibrary, setRecipeLibrary] = React.useState<WorksheetLibrary>({ bases: [], layouts: [], truncated: false });
   const [loading, setLoading] = React.useState(true),
     [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState(""),
@@ -66,6 +68,7 @@ export default function StaffLabelBaseLinks({
       ]);
       if (version === request.current) {
         setBases(libraryResult.bases);
+        setRecipeLibrary(libraryResult);
         setLinks(bindings);
         cached.current = { api, library, identities: new Set(groups.keys()) };
       }
@@ -117,10 +120,10 @@ export default function StaffLabelBaseLinks({
       if (mounted.current) setSaving(false);
     }
   }
+  const resolve = React.useMemo(() => worksheetResolver({ ...recipeLibrary, bindings: Object.fromEntries(Object.keys(links).map(key => [key, links[key].baseId])) }), [recipeLibrary, links]);
   if (!groups.size) return null;
-  const pending = [...groups.keys()].filter(
-    (key) => !links[key]?.baseId || !links[key].available,
-  ).length;
+  const automated = (group: ProductGroup) => Boolean(links[group.identity]?.available && resolve(group.product.sku, group.product.variation, true, group.product.description));
+  const pending = [...groups.values()].filter(group => !automated(group)).length;
   const options = bases.map((base) => ({
     id: base.id,
     name: [base.category, base.name].filter(Boolean).join(" · "),
@@ -129,11 +132,11 @@ export default function StaffLabelBaseLinks({
   return (
     <details className="rounded-xl border border-gray-700 p-4">
       <summary className="cursor-pointer font-semibold">
-        Vínculos com bases · {loading ? "carregando…" : pending + " pendente(s)"}
+        Vínculos com bases · {loading ? "carregando…" : pending + " manual(is)"}
       </summary>
       <div className="mt-4 space-y-3">
         <p className="text-sm text-gray-400">
-          O vínculo usa SKU e variação e atualiza também os pedidos pendentes já importados.
+          Só produtos com base vinculada e molde válido entram na fabricação automática. Os demais são manuais.
         </p>
         {loading && (
           <p role="status" className="text-sm">
@@ -195,15 +198,15 @@ export default function StaffLabelBaseLinks({
                   <p className="text-xs text-gray-400">{group.pages.size} etiqueta(s)</p>
                   {binding?.baseId ? (
                     <div className="text-sm">
-                      <p className={binding.available ? "text-green-300" : "text-amber-200"}>
+                      <p className={automated(group) ? "text-green-300" : "text-amber-200"}>
                         {binding.available
-                          ? (binding.name ?? bases.find((b) => b.id === binding.baseId)?.name)
-                          : "Base indisponível. Escolha outra base."}
+                          ? (binding.name ?? bases.find((b) => b.id === binding.baseId)?.name) + (automated(group) ? "" : " · Manual: sem molde compatível")
+                          : "Manual · Base indisponível"}
                       </p>
                       <AdminHelp title="Detalhes do vínculo"><code className="block break-all text-xs text-gray-400">{binding.baseId}</code></AdminHelp>
                     </div>
                   ) : (
-                    <p className="text-sm text-amber-200">Base pendente</p>
+                    <p className="text-sm text-amber-200">Manual · Sem base vinculada</p>
                   )}
                   <div className="flex flex-wrap gap-2">
                     <button

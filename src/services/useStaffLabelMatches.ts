@@ -1,7 +1,7 @@
 import React from "react";
 import type { LabelCategoryApi } from "../lib/staffLabelImport";
 import { labelBarcode, type LabelMatches } from "../lib/staffLabelTracking";
-import { findStaffLabelMatches } from "./staffLabelMatches";
+
 
 export function useStaffLabelMatches(
   api:LabelCategoryApi|undefined, scope:string|undefined, codes:string[], enabled:boolean,
@@ -22,13 +22,9 @@ export function useStaffLabelMatches(
     const controller=new AbortController();
     const timer=setTimeout(()=>{
       setWorking("Preparando correspondências das etiquetas…");setError("");
-      void findStaffLabelMatches(api,JSON.parse(signature),controller.signal,message=>{
-        if(!controller.signal.aborted) setWorking(message);
-      }).then(async ({matches,failed})=>{
+      void api.matchBarcodes(JSON.parse(signature)).then(async matches=>{
         controller.signal.throwIfAborted();
-        await result.current(matches,Date.now(),failed>0);
-        if(!controller.signal.aborted && failed)
-          setError(`${failed} etiqueta(s) não puderam ser consultadas. As correspondências podem estar incompletas. Tente atualizar.`);
+        await result.current(matches,Date.now(),false);
       }).catch(failure=>{
         if(!controller.signal.aborted) setError(failure?.message||"Não foi possível consultar as etiquetas.");
       }).finally(()=>{if(!controller.signal.aborted)setWorking("");});

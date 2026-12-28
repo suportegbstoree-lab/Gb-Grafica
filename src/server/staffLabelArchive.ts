@@ -282,6 +282,7 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
       const tracking=old.get("label")?.tracking;
       tx.update(page, { label:{...label,...(tracking ? {tracking}:{})} });
       tx.update(a.ref, { confirmed: false });
+      touchManualDesigns(database(), tx, true);
     });
   });
   post("/reparse", async body => {
@@ -335,7 +336,7 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
         }
         changed = true;
       });
-      if (changed && identificationChanged) tx.update(a.ref, { confirmed: false });
+      if (changed && identificationChanged) { tx.update(a.ref, { confirmed: false }); touchManualDesigns(database(), tx, true); }
     });
   });
   post("/tracking",async body=>{

@@ -23,13 +23,11 @@ test('revisão por data preserva identidade da unidade pendente, nota e versão;
     { ...automatic, barcode: 'BR00000000004', route: 'finished' },
     automatic,
   ], [day], new Set([worksheetUnitIdentity(automatic.barcode, first.unitKey)]));
-  assert.equal(result.rows.length, 3);
+  assert.equal(result.rows.length, 2);
   assert.equal(result.rows[0].at(-1), 'notas_do_comprador');
   assert.deepEqual(result.rows[1], ['001', automatic.barcode, 'Kit', 'Ana', day, '1', 'shopee', 'Nota do comprador']);
-  assert.equal(result.rows[2][1], manual.barcode);
   assert.deepEqual(result.units, {
     1: { barcode: automatic.barcode, unitKey: second.unitKey, worksheetVersion: 9 },
-    2: { barcode: manual.barcode, unitKey: manual.csvItems![0].unitKey, worksheetVersion: 9 },
   });
   assert.deepEqual(result.models, { 1: { baseId: 'base', layoutId: 'mold' } });
 });

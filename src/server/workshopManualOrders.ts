@@ -1,3 +1,4 @@
+import { readActiveLabelIndex } from './workshopActiveLabels.js';
 import { matchLabelBarcodes } from './staffLabelTracking.js';
 import type { LabelProduct } from '../lib/staffLabelImport.js';
 import { touchManualDesigns } from './workshopManualSignals.js';
@@ -9,7 +10,7 @@ import { PRODUCTION_ORDERS } from '../lib/workshopProduction.js';
 import { MANUAL_ORDERS, type ManualOrderStatus, type ManualWorksheetOrder } from '../lib/workshopManualOrders.js';
 import { readWorksheetLibrary } from './workshopWorksheetLibrary.js';
 import { worksheetResolver, type WorksheetLibrary } from '../lib/workshopWorksheet.js';
-import { worksheetRouting, pendingManualBatch, recordSharedWorksheet, listSharedWorksheet, clearSharedWorksheet, type StoredWorksheet } from './workshopWorksheet.js';
+import { worksheetRouting, batchLibrary, pendingManualBatch, recordSharedWorksheet, listSharedWorksheet, clearSharedWorksheet, type StoredWorksheet } from './workshopWorksheet.js';
 import { productionOrderId, reconcileProduction } from './workshopProduction.js';
 import type { WorkActor } from './workRouter.js';
 import { isStaffPdfMarketplace } from '../lib/staffPdfMarketplace.js';
@@ -30,13 +31,16 @@ export async function manualOrderStatus(db: Firestore, barcode: string, tx?: Tra
   const record = manual.data(), order = production.data();
   const verified = record?.barcode === barcode ? record : undefined;
   const marketplace = verified && 'marketplace' in verified ? verified.marketplace : order?.barcode === barcode ? order.marketplace : undefined;
-  const models = verified?.worksheet ? await (library ? library() : readWorksheetLibrary(db, tx)) : undefined;
   let products = new Map<string, LabelProduct[]>();
-  if (models && (verified as StoredWorksheet).worksheet?.items.some(item => item.variation === undefined)) {
-    if (labelProducts) products = await labelProducts();
-    else await matchLabelBarcodes(db, [barcode], true, products);
-  }
-  const route = models ? worksheetRouting(verified as StoredWorksheet, order, worksheetResolver(models), models.truncated, products.get(barcode)).route : undefined;
+  if (labelProducts) products = await labelProducts();
+  else await matchLabelBarcodes(db, [barcode], true, products);
+  const labelItems = products.get(barcode) ?? [];
+  const models = verified?.worksheet || labelItems.length ? await (library ? library() : readWorksheetLibrary(db, tx)) : undefined;
+  const resolve = models && worksheetResolver(models);
+  const route = verified?.worksheet && models && resolve ? worksheetRouting(verified as StoredWorksheet, order, resolve, models.truncated, labelItems).route : undefined;
+  // Legacy XLSX/CSV metadata does not establish a usable mold. The actual label binding does.
+  const labelManual = labelItems.length && models && !models.truncated && resolve
+    ? labelItems.some(product => !resolve(product.sku, product.variation, true, product.description)) : undefined;
   // The production receipt is written only after the archive exists, and checks every required unit.
   const knownOrder = order?.barcode === barcode ? order : undefined;
   const productionDone = knownOrder?.productionComplete === true && Number.isFinite(knownOrder.producedAt);
@@ -58,7 +62,7 @@ export async function manualOrderStatus(db: Firestore, barcode: string, tx?: Tra
   // A generic review batch is not proof of manual work (CSV uses it too).
   // Preserve an actual manual batch in the pending list until consolidation.
   const manualPending = !done && !knownOrder?.cancelled && !knownOrder?.shippedDay && !knownOrder?.productionComplete &&
-    (manualBatch || Number.isFinite(verified?.completedAt) || (!inBatch && (route ? route === 'manual' : !inWorksheet && !Object.keys(knownOrder?.completed ?? {}).length)));
+    (manualBatch || Number.isFinite(verified?.completedAt) || (!inBatch && (route ? route === 'manual' : (labelManual ?? !inWorksheet) && !Object.keys(knownOrder?.completed ?? {}).length)));
   return { inWorksheet, manualPending, ...(route ? { route } : {}),
     ...(isStaffPdfMarketplace(marketplace) ? { marketplace } : {}),
     done,
@@ -109,13 +113,8 @@ export function workshopManualOrdersRouter(database: () => Firestore, now = () =
       let library: Promise<WorksheetLibrary> | undefined;
       const unique = [...new Set<string>(codes)];
       let products: Promise<Map<string, LabelProduct[]>> | undefined;
-      const readProducts = async () => {
-        const result = new Map<string, LabelProduct[]>();
-        for (let start = 0; start < unique.length; start += 25)
-          await matchLabelBarcodes(db, unique.slice(start, start + 25), true, result);
-        return result;
-      };
-      const statuses = await Promise.all(unique.map(async code => [code, await manualOrderStatus(db, code, undefined, () => library ??= readWorksheetLibrary(db), () => products ??= readProducts())] as const));
+      const readProducts = async () => (await readActiveLabelIndex(db)).products;
+      const statuses = await Promise.all(unique.map(async code => [code, await manualOrderStatus(db, code, undefined, () => library ??= batchLibrary(db), () => products ??= readProducts())] as const));
       res.json({ orders: Object.fromEntries(statuses) });
     })().catch(next);
   });

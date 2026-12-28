@@ -33,7 +33,7 @@ test('importação é idempotente por rastreio, consolidados parciais unem unida
   assert.equal(memory.docs.get(orderPath)!.producedAt, now);
   assert.equal(Object.keys(memory.docs.get(orderPath)!.completed).length, 2);
   const metrics = productionMetrics([{ ...memory.docs.get(orderPath), id: productionOrderId(barcode) } as ProductionOrder], '2026-11-30');
-  assert.equal(metrics.printed, 1); assert.equal(metrics.overdue, 1);
+  assert.equal(metrics.printed, 1); assert.equal(metrics.overdue, 0);
 });
 test('um consolidado anterior à sincronização da planilha preserva a data real e não inventa quantidade ou prazo', async () => {
   const memory = memoryFirestore();
@@ -114,6 +114,9 @@ test('API separa consulta, importação e registros manuais, rejeita versões an
     assert.equal((await post('packer', '/import', { orders: [row] })).status, 403);
     assert.equal((await post('customer', '/reconcile', {})).status, 403);
     assert.equal((await post('packer', '/mark', { ...mark, day: '2026-12-01' })).status, 422);
+    assert.equal((await post('packer', '/mark', mark)).status, 409, 'Sem etiqueta ativa não se registra envio');
+    memory.docs.set('_staffLabelImports/active', { state: 'ready', revision: 'rev' });
+    memory.docs.set('_staffLabelImports/active/versions/rev/pages/1', { state: 'ready', number: 1, label: { tracking: { barcode } } });
     assert.equal((await post('packer', '/mark', mark)).status, 200);
     assert.equal((await post('packer', '/mark', mark)).status, 409);
     assert.equal(memory.docs.get(orderPath)!.open, false);
@@ -174,4 +177,27 @@ test('prazos usam somente rastreio completo do XLSX, incluindo pedidos antigos, 
   assert.deepEqual(days, { [barcode]: row.dueDay, '0000123456789': null, 'BR123456789012': null, '123456789': null });
   assert.equal(JSON.stringify([...memory.docs]), before);
   for (const input of [[], null, [''], ['abc'], [' ABC123 '], Array(101).fill(barcode)]) await assert.rejects(() => readProductionDeadlines(memory.db, input));
+});
+
+test('a fonte ativa ignora etiqueta arquivada, excluída e referências antigas; mantém rastreios únicos', async () => {
+  const { readActiveLabelIndex } = await import('./workshopActiveLabels.js');
+  const { touchManualDesigns } = await import('./workshopManualSignals.js');
+  const f = memoryFirestore();
+  const revision = 'rev', header = '_staffLabelImports/active';
+  f.docs.set(header, { state: 'ready', revision, name: 'Ativas.pdf' });
+  f.docs.set('_staffLabelImports/closed', { state: 'ready', revision, closedAt: now, name: 'Antigas.pdf' });
+  const label = { state: 'ready', number: 1, label: { tracking: { barcode } } };
+  f.docs.set(header + '/versions/rev/pages/1', label);
+  f.docs.set(header + '/versions/rev/pages/2', { ...label, number: 2 });
+  f.docs.set(header + '/versions/rev/pages/3', { ...label, number: 3, excluded: true, label: { tracking: { barcode: 'BR00000000001' } } });
+  f.docs.set('_staffLabelImports/closed/versions/rev/pages/1', { ...label, label: { tracking: { barcode: 'BR00000000002' } } });
+  await f.db.runTransaction(async tx => { touchManualDesigns(f.db, tx, true); });
+  const active = await readActiveLabelIndex(f.db);
+  assert.deepEqual(active.codes, [barcode]);
+  assert.equal(active.matches[barcode].length, 2);
+  const record = { imported: true, dueDay: '2026-11-29', cancelled: false, packedDay: null, shippedDay: null, producedAt: null, labels: active.matches[barcode], excludedLabels: [] } as ProductionOrder;
+  assert.equal(productionMetrics([record, { ...record, labels: [] }], '2026-11-30').overdue, 1);
+  f.docs.set(header, { state: 'ready', revision, closedAt: now, name: 'Ativas.pdf' });
+  await f.db.runTransaction(async tx => { touchManualDesigns(f.db, tx, true); });
+  assert.deepEqual((await readActiveLabelIndex(f.db)).codes, []);
 });

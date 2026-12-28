@@ -64,7 +64,7 @@ export async function readWorksheetLibrary(db: Firestore, tx?: Transaction, incl
   return {
         ...(bindings ? { bindings: Object.fromEntries(bindings.docs.flatMap(doc => {
           const { identity, baseId } = doc.data();
-          return typeof identity === 'string' && typeof baseId === 'string' && baseId ? [[identity, baseId]] : [];
+          return typeof identity === 'string' && (typeof baseId === 'string' && baseId || baseId === null) ? [[identity, baseId]] : [];
         })) } : {}),
         bases: [...internal, ...catalog] as StaffPdfBase[],
         layouts: layouts.docs.slice(0, 1000).map((d) => ({

@@ -36,11 +36,11 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
     ...order, items: order.items.filter(item => !queued.has(worksheetUnitIdentity(order.barcode, item.unitKey))),
   })).filter(order => order.items.length);
   const csvUnits = (order: WorksheetSelection) => order.csvItems ?? order.items;
-  const exportable = orders.filter(order => order.route !== 'finished' && csvUnits(order).length);
+  const exportable = available;
   const grouped = new Map<string, { orders: number; units: number; ready: number }>();
   for (const order of exportable) {
     const day = order.dueDay ?? '', count = grouped.get(day) ?? { orders: 0, units: 0, ready: 0 };
-    count.orders++; count.units += csvUnits(order).length; grouped.set(day, count);
+    count.orders++; count.units += order.items.length; grouped.set(day, count);
   }
   for (const order of available) {
     const count = grouped.get(order.dueDay ?? '');
@@ -49,9 +49,9 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
   const dates = [...grouped.keys()].sort((a, b) => !a ? 1 : !b ? -1 : a.localeCompare(b));
   const selected = available.filter(order => days.includes(order.dueDay ?? ''));
   const count = selected.reduce((sum, order) => sum + order.items.length, 0);
-  const csvCount = exportable.filter(order => days.includes(order.dueDay ?? '')).reduce((sum, order) => sum + csvUnits(order).length, 0);
+  const csvCount = count;
   const missingLabel = (order: WorksheetSelection) => order.labelLinked === false || order.route === 'unlinked';
-  const pendingOrders = orders.filter(order => order.route !== 'finished' && (missingLabel(order) || order.route === 'review'));
+  const pendingOrders = orders.filter(order => order.route !== 'finished' && order.route !== 'manual' && (missingLabel(order) || order.route === 'review'));
   const pending = pendingOrders.filter(missingLabel).length;
   const review = orders.filter(order => order.route === 'review').length;
   const manual = orders.filter(order => order.route === 'manual').length;
@@ -82,7 +82,7 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
     try {
       const latest = await api.manualOrders!.listSharedWorksheet!();
       setOrders(latest);
-      const rows = worksheetCsvRows(latest.filter(order => days.includes(order.dueDay ?? '')));
+      const rows = worksheetCsvRows(latest.filter(order => days.includes(order.dueDay ?? '')).map(order => ({ ...order, items: order.items.filter(item => !queued.has(worksheetUnitIdentity(order.barcode, item.unitKey))) })));
       if (rows.length < 2) throw new Error('Nenhum pedido pendente nos prazos selecionados.');
       const name = staffPdfOutputName(batchName.trim() || 'planilha-' + days.map(day => day || 'sem-prazo').join('-')) || 'planilha';
       downloadPersonalization(new Blob([selectedColumnsCsv(rows, rows[0].map((_, i) => i), ',')], { type: 'text/csv;charset=utf-8' }), name + '.csv');
@@ -139,10 +139,10 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
     {loading && <p role="status">Consultando etiquetas e bases…</p>}
     {(error || loadError) && <p role="alert" className="text-red-300">{error || loadError}</p>}
     {notice && <p role="status" className="text-sm text-green-300">{notice}</p>}
-    {!loading && !error && <p className="text-sm text-gray-400">{manual} manuais · {pending} aguardando etiqueta{review ? ` · ${review} precisam de revisão` : ''}{pending > 0 && ' (não bloqueia o CSV)'}</p>}
+    {!loading && !error && <p className="text-sm text-gray-400">{manual} encaminhados para pedidos manuais · {pending} aguardando etiqueta{review ? ` · ${review} precisam de revisão` : ''}{pending > 0 && ' (não bloqueia o CSV)'}</p>}
     {!loading && (pendingOrders.length > 0 || confirmClear) && <details className="rounded-lg border border-gray-800 p-3">
-      <summary className="cursor-pointer text-sm font-medium">Pedidos aguardando vínculo ou revisão · {pendingOrders.length}</summary>
-      <p className="mt-2 text-xs text-gray-400">A falta de etiqueta não impede a exportação do CSV nem a fabricação quando a base e o molde correspondem.</p>
+      <summary className="cursor-pointer text-sm font-medium">Registros aguardando etiqueta ou revisão · {pendingOrders.length}</summary>
+      <p className="mt-2 text-xs text-gray-400">Somente pedidos com base e molde válidos entram no CSV. Registros sem etiqueta podem ser removidos aqui.</p>
       <fieldset className="mt-3 space-y-2" disabled={!clearEnabled || !!confirmClear}>
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={clearable.length > 0 && clearTargets.length === clearable.length} disabled={!clearable.length} onChange={event => setClearSelection(event.target.checked ? clearable.map(order => order.barcode) : [])}/>Selecionar todas as pendências removíveis</label>

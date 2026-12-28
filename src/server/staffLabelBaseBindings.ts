@@ -39,12 +39,9 @@ export function staffLabelBaseBindingsRouter(database: () => Firestore, resolveB
       const identities = [...new Set<string>(req.body.products.map(identity))];
       const keys = identities.map((id) => createHash("sha256").update(id).digest("hex"));
       const matches: FirebaseFirestore.QueryDocumentSnapshot[] = [];
-      for (let start = 0; start < keys.length; start += 30) {
-        const snapshot = await collection()
-          .where("key", "in", keys.slice(start, start + 30))
-          .get();
-        matches.push(...snapshot.docs);
-      }
+      const groups = Array.from({ length: Math.ceil(keys.length / 30) }, (_, i) => keys.slice(i * 30, i * 30 + 30));
+      const snapshots = await Promise.all(groups.map(group => collection().where("key", "in", group).get()));
+      for (const snapshot of snapshots) matches.push(...snapshot.docs);
       const cached = new Map<string, Promise<LabelBaseBinding>>();
       const bindings = await Promise.all(
         matches.map(async (doc) => {

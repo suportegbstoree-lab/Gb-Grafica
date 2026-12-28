@@ -17,7 +17,7 @@ export function labelBaseBindingsClient(
       }
       for (const product of products) {
         const bytes = new TextEncoder().encode(JSON.stringify(product)).length;
-        if (batch.length >= 20 || size + bytes > 180_000) await flush();
+        if (batch.length >= 100 || size + bytes > 180_000) await flush();
         batch.push(product);
         size += bytes;
       }

@@ -37,7 +37,7 @@ test('dia de São Paulo e semana civil preservam a fronteira entre meses e anos'
   assert.deepEqual(productionPeriod('2027-01-01'), { week: '2026-12-28', month: '2027-01-01', yesterday: '2026-12-31', start: '2026-12-28' });
 });
 test('um pedido produzido hoje continua atrasado até o envio; pedidos únicos e datas manuais têm recortes próprios', () => {
-  const order = (change: Partial<ProductionOrder> = {}) => ({ imported: true, cancelled: false, dueDay: '2026-11-29',
+  const order = (change: Partial<ProductionOrder> = {}) => ({ imported: true, cancelled: false, labels: [{ importId: 'active', revision: 'rev', number: 1 }], excludedLabels: [], dueDay: '2026-11-29',
     productionComplete: true, producedAt: Date.parse('2026-11-30T15:00Z'), packedDay: null, shippedDay: null, ...change } as ProductionOrder);
   const data = [order(), order({ dueDay: '2026-11-30', productionComplete: false, producedAt: null }),
     order({ dueDay: '2026-11-30', producedAt: Date.parse('2026-11-29T15:00Z'), packedDay: '2026-11-30', shippedDay: '2026-11-30' }),
@@ -76,6 +76,6 @@ test('a consulta inclui ontem em viradas de mês, semana, ano e fevereiro bissex
 
 test('embalagens de hoje contam pedidos únicos com prazo de hoje e excluem embalados, enviados e cancelados', () => {
   const day = '2026-12-27';
-  const order = (change: Partial<ProductionOrder> = {}) => ({ imported: true, dueDay: day, cancelled: false, packedDay: null, shippedDay: null, producedAt: null, ...change } as ProductionOrder);
+  const order = (change: Partial<ProductionOrder> = {}) => ({ imported: true, labels: [{ importId: 'active', revision: 'rev', number: 1 }], excludedLabels: [], dueDay: day, cancelled: false, packedDay: null, shippedDay: null, producedAt: null, ...change } as ProductionOrder);
   assert.equal(productionMetrics([order(), order({ productionComplete: true }), order({ packedDay: '2026-12-26' }), order({ shippedDay: day }), order({ cancelled: true }), order({ dueDay: '2026-12-26' }), order({ dueDay: null })], day).pendingPack, 2);
 });

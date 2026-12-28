@@ -1,3 +1,4 @@
+import { touchWorksheetLibrary } from './workshopManualSignals.js';
 import { DEFAULT_STAFF_PDF_COMPOUND_MARKER, DEFAULT_STAFF_PDF_PACKING_MARKER, STAFF_PDF_PACKING_MARKER_DOC, normalizeStaffPdfCompoundMarker } from "../lib/staffPdfCompound.js";
 import {
   prepareCatalogRetention,
@@ -263,6 +264,7 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
         if (base.revision !== baseRevision || (displayName !== currentName && displayName !== nextName))
           throw new OperationsError("A base mudou. Atualize a biblioteca antes de renomear.", 409);
         if (displayName === nextName) return;
+        touchWorksheetLibrary(db, tx);
         // File revisions identify content. The original name still resolves imported molds and alphabets.
         tx.update(ref, {
           displayName: nextName,
@@ -911,6 +913,7 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
             },
             { merge: true },
           );
+          touchWorksheetLibrary(services().db, tx);
           if (old.replaceId)
             tx.set(ref, { status: "applied" }, { merge: true });
           return target && { path: target.path, generation: target.generation };
@@ -989,6 +992,7 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
           now(),
         );
         retain();
+        touchWorksheetLibrary(services().db, tx);
         tx.delete(ref);
         if (named?.baseId === id) tx.delete(nameRef);
       });
@@ -1080,6 +1084,7 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
           updatedAt: new Date(now()).toISOString(),
           updatedBy: actor.uid,
         });
+        touchWorksheetLibrary(db, tx);
         for (const product of bindings) tx.update(product.ref, product.patch);
         return bindings.length;
       });
@@ -1136,6 +1141,7 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
             updatedBy: actor.uid,
           });
         });
+        if (created) touchWorksheetLibrary(services().db, tx);
       });
       res.json({ created, skipped });
     }),
@@ -1164,6 +1170,7 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
           now(),
         );
         retain();
+        touchWorksheetLibrary(services().db, tx);
         tx.delete(ref);
       });
       res.json({ deleted: true });

@@ -152,6 +152,9 @@ export default function StaffPdfWorkspace({
   const [worksheetLoading, setWorksheetLoading] = React.useState(false);
   const [worksheetError, setWorksheetError] = React.useState("");
   const worksheetRequest = React.useRef(0);
+  const worksheetLoaded = React.useRef(false);
+  const worksheetDirty = React.useRef(true);
+  const worksheetInFlight = React.useRef<Promise<void> | undefined>(undefined);
   const [refreshing, setRefreshing] = React.useState(false);
   const [lastRefresh, setLastRefresh] = React.useState("");
   const [legacyCsv, setLegacyCsv] = React.useState(false);
@@ -253,41 +256,52 @@ export default function StaffPdfWorkspace({
   }, [reload]);
   const refreshWorksheet = React.useCallback(async () => {
     if (!canGenerate || !api.manualOrders?.listSharedWorksheet) return;
+    if (worksheetInFlight.current) return worksheetInFlight.current;
     const request = ++worksheetRequest.current;
+    worksheetDirty.current = false;
     setWorksheetLoading(true); setWorksheetError("");
-    try {
-      const result = await api.manualOrders.listSharedWorksheet();
-      if (alive.current && request === worksheetRequest.current) setSharedOrders(result);
-    } catch (failure) {
-      if (alive.current && request === worksheetRequest.current) {
-        setWorksheetError((failure as Error).message); setSharedOrders([]);
+    const load = (async () => {
+      try {
+        const result = await api.manualOrders!.listSharedWorksheet!();
+        if (alive.current && request === worksheetRequest.current) { setSharedOrders(result); worksheetLoaded.current = true; }
+      } catch (failure) {
+        worksheetDirty.current = true;
+        if (alive.current && request === worksheetRequest.current) setWorksheetError((failure as Error).message);
+        throw failure;
+      } finally {
+        worksheetInFlight.current = undefined;
+        if (alive.current && request === worksheetRequest.current) setWorksheetLoading(false);
       }
-      throw failure;
-    } finally {
-      if (alive.current && request === worksheetRequest.current) setWorksheetLoading(false);
-    }
+    })();
+    worksheetInFlight.current = load;
+    return load;
   }, [api, canGenerate]);
   const worksheetActive = canGenerate && visible && (tab === "csv" || tab === "observations");
+  const worksheetActiveRef = React.useRef(worksheetActive);
+  worksheetActiveRef.current = worksheetActive;
   React.useEffect(() => {
-    if (!worksheetActive) return;
-    void refreshWorksheet().catch(() => {});
+    if (worksheetActive && (!worksheetLoaded.current || worksheetDirty.current)) void refreshWorksheet().catch(() => {});
+  }, [worksheetActive, refreshWorksheet]);
+  React.useEffect(() => {
+    if (!canGenerate) return;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = () => {
+      worksheetDirty.current = true;
       clearTimeout(timer);
-      timer = setTimeout(() => {
-        void refreshWorksheet().catch(() => {}); void reload().catch(e => setError(e.message));
-        window.dispatchEvent(new Event("gb:workshop-label-matches-refresh"));
+      timer = setTimeout(async () => {
+        if (!worksheetActiveRef.current) return;
+        if (worksheetInFlight.current) await worksheetInFlight.current.catch(() => {});
+        if (worksheetDirty.current) void refreshWorksheet().catch(() => {});
       }, 250);
     };
-    const stop = api.manualOrders?.watchWorksheetChanges?.(refresh);
-    window.addEventListener("focus", refresh);
+    const stop = api.manualOrders?.watchWorksheetChanges?.(change => {
+      refresh();
+      if (change?.library) void reload().catch(e => setError(e.message));
+      if (change?.labels) window.dispatchEvent(new Event("gb:workshop-label-matches-refresh"));
+    });
     window.addEventListener("gb:manual-orders-updated", refresh);
-    return () => {
-      clearTimeout(timer); stop?.();
-      window.removeEventListener("focus", refresh);
-      window.removeEventListener("gb:manual-orders-updated", refresh);
-    };
-  }, [worksheetActive, refreshWorksheet, reload, api]);
+    return () => { clearTimeout(timer); stop?.(); window.removeEventListener("gb:manual-orders-updated", refresh); };
+  }, [canGenerate, refreshWorksheet, reload, api]);
   const wasVisible = React.useRef(visible);
   React.useEffect(() => {
     if (visible && !wasVisible.current) void reload().catch(e => setError(e.message));
@@ -1484,7 +1498,7 @@ export default function StaffPdfWorkspace({
           data={data}
           api={api}
           fonts={fonts}
-          reload={reload}
+          reload={async () => { await reload(); worksheetDirty.current = true; window.dispatchEvent(new Event("gb:manual-orders-updated")); }}
         />
       )}
       {canGenerate && hasSharedWorksheet && tab === "csv" && visible && <>

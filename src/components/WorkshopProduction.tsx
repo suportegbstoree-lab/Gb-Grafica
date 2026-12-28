@@ -2,7 +2,7 @@ import { createPortal, flushSync } from 'react-dom';
 import type { ManualDesignMetrics, ManualDesignMetric } from '../lib/workshopManualMetrics';
 import React from 'react';
 import { Maximize2, Minimize2, List } from 'lucide-react';
-import { productionDay, productionMetricOrders, productionPeriod, type ProductionMetric, type ProductionOrder, type ProductionSnapshot, type ProductionStage, type WorkshopProductionApi } from '../lib/workshopProduction';
+import { productionDay, productionMetricOrders, hasActiveProductionLabel, productionPeriod, type ProductionMetric, type ProductionOrder, type ProductionSnapshot, type ProductionStage, type WorkshopProductionApi } from '../lib/workshopProduction';
 import type { LabelCategoryApi } from '../lib/staffLabelImport';
 import { retryStaffPdfRateLimit } from '../services/staffPdfBatchService';
 import { findStaffLabelMatches } from '../services/staffLabelMatches';
@@ -70,7 +70,7 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
   const detailsButton = (label: string, description: string, metric: ProductionMetric | ManualDesignMetric, manual = false) => !presentation && <button type="button" className="admin-icon-action shrink-0" title="Ver pedidos" aria-label={'Ver pedidos: ' + label}
     disabled={manual ? !manualMetrics || !api?.manualDetails : !snapshot} onClick={() => setDetail(manual ? { kind: 'manual', metric: metric as ManualDesignMetric, label, description } : { kind: 'orders', metric: metric as ProductionMetric, label, description })}><List size={18} /></button>;
   const term = search.trim().toLocaleLowerCase('pt-BR');
-  const visible = orders.filter(order =>
+  const visible = orders.filter(order => hasActiveProductionLabel(order) &&
     (filter === 'all' || (filter === 'cancelled' ? order.cancelled : !order.cancelled &&
       (filter === 'overdue' ? order.dueDay && order.dueDay < day && !order.shippedDay :
         filter === 'today' ? order.dueDay === day : !order.shippedDay))) &&
@@ -78,7 +78,7 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
   ).sort((a, b) => (a.dueDay ?? '9999').localeCompare(b.dueDay ?? '9999') || a.barcode.localeCompare(b.barcode));
   const pages = Math.max(1, Math.ceil(visible.length / 50)), currentPage = Math.min(page, pages - 1);
   const rows = visible.slice(currentPage * 50, currentPage * 50 + 50);
-  const chosen = orders.filter(order => selected.has(order.id) && !order.cancelled);
+  const chosen = orders.filter(order => selected.has(order.id) && !order.cancelled && hasActiveProductionLabel(order));
   function select(id: string, checked: boolean) {
     setSelected(old => { const next = new Set(old); checked ? next.add(id) : next.delete(id); return next; });
   }
@@ -163,7 +163,7 @@ export default function WorkshopProduction({ api, canManage = false, labelCatego
       {manualError && <p role="alert" className="text-sm text-amber-200">{manualError} <button className={button} onClick={() => setRevision(value => value + 1)}>Reconectar indicadores</button></p>}
       {!api?.watchManualDesigns && <p className="text-xs text-gray-400">Os indicadores manuais não estão disponíveis nesta sessão.</p>}
       <div className="production-manual-cards grid gap-3 sm:grid-cols-3">
-        {([['pending', 'Designs manuais a fazer', 'Etiquetas sem pedido correspondente na planilha'], ['doneToday', 'Designs manuais feitos hoje', 'Concluídos no lote hoje, inclusive atrasados'], ['overdue', 'Designs manuais atrasados', 'A fazer com prazo de postagem vencido']] as const).map(([metric, label, description]) => <article aria-label={label} key={label} className="flex flex-col rounded-xl border border-gray-800 bg-[#151518] p-5">
+        {([['pending', 'Designs manuais a fazer', 'Etiquetas que precisam de design manual'], ['doneToday', 'Designs manuais feitos hoje', 'Concluídos no lote hoje, inclusive atrasados'], ['overdue', 'Designs manuais atrasados', 'A fazer com prazo de postagem vencido']] as const).map(([metric, label, description]) => <article aria-label={label} key={label} className="flex flex-col rounded-xl border border-gray-800 bg-[#151518] p-5">
           <div className="flex items-center justify-between gap-2"><h4 className="text-sm font-semibold text-gray-200">{label}</h4>{detailsButton(label, description, metric, true)}</div><strong data-testid="metric-value" className={`my-3 text-4xl font-bold tabular-nums ${label.endsWith('atrasados') ? 'text-red-300' : 'text-purple-300'}`}>{manualMetrics ? manualMetrics[metric].toLocaleString('pt-BR') : '—'}</strong><p className="mt-auto text-xs leading-relaxed text-gray-400">{description}</p>
         </article>)}
       </div>

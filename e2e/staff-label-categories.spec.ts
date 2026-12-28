@@ -543,7 +543,7 @@ test("vincula IDs por produto e variação, compartilha e permite alterar e remo
     .getByRole("button", { name: "Salvar vínculo", exact: true })
     .click();
   await expect(rose.locator("code")).toHaveText("a".repeat(32));
-  await expect(blue.getByText("Base pendente", { exact: true })).toBeVisible();
+  await expect(blue.getByText("Manual · Sem base vinculada", { exact: true })).toBeVisible();
   await blue.getByRole("button", { name: "Selecionar base", exact: true }).click();
   picker = page.getByRole("dialog", { name: "Escolher base do produto", exact: true });
   await picker.getByRole("button", { name: "Base alternativa.pdf", exact: true }).click();
@@ -580,9 +580,9 @@ test("vincula IDs por produto e variação, compartilha e permite alterar e remo
       .getByRole("alertdialog")
       .getByRole("button", { name: "Remover vínculo", exact: true })
       .click();
-    await expect(row.getByText("Base pendente", { exact: true })).toBeVisible();
+    await expect(row.getByText("Manual · Sem base vinculada", { exact: true })).toBeVisible();
     await details.getByRole("button", { name: "Atualizar bases e vínculos", exact: true }).click();
-    await expect(rose.getByText("Base pendente", { exact: true })).toBeVisible();
+    await expect(rose.getByText("Manual · Sem base vinculada", { exact: true })).toBeVisible();
     await expect(blue.locator("code")).toHaveText("c".repeat(32));
   } finally {
     await other.close();
@@ -616,7 +616,7 @@ test("sugere a base pela variação, exige confirmação e mantém a escolha man
   await expect(page.getByRole("alertdialog")).toContainText("Gatinha Branca.pdf");
   expect(writes).toBe(0);
   await page.getByRole("alertdialog").getByRole("button",{name:"Voltar",exact:true}).click();
-  await expect(row.getByText("Base pendente",{exact:true})).toBeVisible();
+  await expect(row.getByText("Manual · Sem base vinculada",{exact:true})).toBeVisible();
   await row.getByRole("button",{name:"Selecionar base",exact:true}).click();
   await choice.click();
   await page.getByRole("alertdialog").getByRole("button",{name:"Salvar vínculo",exact:true}).click();

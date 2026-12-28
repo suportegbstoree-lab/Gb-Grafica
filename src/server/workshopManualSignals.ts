@@ -10,3 +10,11 @@ export function touchManualDesigns(db: Firestore, tx: Transaction, labelsChanged
     state: 'manual-designs', revision, ...(labelsChanged ? { labelsRevision: revision } : {}),
   }, { merge: true });
 }
+
+/** Base and mold mutations must invalidate routing even while another employee is on the worksheet. */
+export function touchWorksheetLibrary(db: Firestore, tx: Transaction) {
+  const revision = randomUUID();
+  tx.set(db.collection(PRODUCTION_EVENTS).doc(MANUAL_DESIGN_SIGNAL), {
+    state: 'manual-designs', revision, libraryRevision: revision,
+  }, { merge: true });
+}

@@ -5,6 +5,9 @@ import { productionDay } from '../src/lib/workshopProduction';
 const metric = (page: Page, name: string) => page.getByRole('article', { name, exact: true }).getByTestId('metric-value');
 const code = 'BR123456789012A', other = 'BR123456789012B';
 const today = () => productionDay();
+async function seedLabels(page: Page, store: string, codes = [code, other]) {
+  for (const barcode of codes) expect((await page.request.post('/__e2e/production-api/' + store + '/seed-label', { data: { barcode } })).ok()).toBeTruthy();
+}
 const yesterday = () => new Date(Date.parse(today() + 'T00:00Z') - 86400000).toISOString().slice(0, 10);
 async function importCsv(page: Page, store: string, content: string) {
   await page.goto('/__e2e/staff-pdf?batches&production-store=' + store);
@@ -27,6 +30,7 @@ test('planilha, consolidados e registros manuais atualizam duas telas sem recarr
   await viewer.goto('/__e2e/production?production-role=view&production-store=' + store);
   await packer.goto('/__e2e/production?production-role=pack&production-store=' + store);
   await expect(metric(viewer, 'Pedidos para hoje')).toHaveText('0');
+  await seedLabels(page, store);
   const csv = `pedido_plataforma,af_clean,nome,barcode,prazo_envio,quantidade_itens\nP1,Kit de teste_template,Ana,${code},${yesterday()},2\nP2,Kit de teste_template,Bia,${other},${today()},1`;
   await importCsv(page, store, csv);
   await expect(page.getByRole('region', { name: 'Sincronização da produção' })).toContainText('2 pedido(s) sincronizado(s)');
@@ -78,6 +82,7 @@ test('falha na sincronização não bloqueia a geração e a nova tentativa recu
 });
 test('registros manuais podem ser desfeitos e a apresentação mantém os indicadores legíveis no celular', async ({ page }) => {
   const store = randomUUID();
+  await seedLabels(page, store, [code]);
   const imported = await page.request.post('/__e2e/production-api/' + store + '/import', { data: { orders: [{ barcode: code, reference: 'P1', dueDay: yesterday(), units: ['["modelo",0]'] }] } });
   expect(imported.ok()).toBe(true);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -111,12 +116,13 @@ test('o painel abre no submenu Gerar PDF e a oficina continua acessível', async
   await expect(link).toHaveAttribute('aria-current', 'page');
 });
 
-test('painel vincula retroativamente etiquetas já enviadas sem reimportar a planilha nem alterar indicadores', async ({ page }) => {
+test('painel exclui pedidos sem etiqueta ativa e inclui pedidos após vínculo tardio', async ({ page }) => {
   const store = randomUUID(), base = '/__e2e/production-api/' + store;
   await page.request.post(base + '/import', { data: { orders: [{ barcode: code, reference: 'Pedido antigo', dueDay: today(), units: ['["modelo",0]'] }] } });
   await page.goto('/__e2e/production?production-store=' + store);
   const row = page.getByRole('row').filter({ hasText: code });
-  await expect(row).toContainText('Sem etiqueta ativa vinculada');
+  await expect(row).toHaveCount(0);
+  await expect(metric(page, 'Pedidos para hoje')).toHaveText('0');
   await page.request.post(base + '/seed-label', { data: { barcode: code } });
   await page.getByRole('button', { name: 'Atualizar vínculos de etiquetas', exact: true }).click();
   await expect(row).toContainText('Etiqueta vinculada');
@@ -154,6 +160,7 @@ for (const [day, previous, width] of [['2026-12-04', '2026-12-03', 1920], ['2024
   test(`enviados ontem muda à meia-noite e acompanha registros em duas telas em ${day}`, async ({ page, context }) => {
     const store = randomUUID(), base = '/__e2e/production-api/' + store;
     await page.clock.setFixedTime(new Date(previous + 'T23:59:59.999-03:00'));
+    await seedLabels(page, store);
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1080 });
     expect((await page.request.post(base + '/import', { data: { orders: [code, other].map((barcode, index) => ({ barcode, reference: 'Envio ' + index, dueDay: previous, units: ['["modelo",0]'] })) } })).ok()).toBe(true);
     await page.goto('/__e2e/production?production-store=' + store);
@@ -188,6 +195,7 @@ for (const [day, previous, width] of [['2026-12-04', '2026-12-03', 1920], ['2024
 
 test('detalha os pedidos dos cartões fora da apresentação, incluindo rastreios manuais', async ({ page }) => {
   const store = randomUUID(), base = '/__e2e/production-api/' + store;
+  await seedLabels(page, store);
   await page.request.post(base + '/import', { data: { orders: [
     { barcode: code, reference: 'P-HOJE', dueDay: today(), units: ['["modelo",0]'] },
     { barcode: other, reference: 'P-ATRASADO', dueDay: yesterday(), units: ['["modelo",0]'] }

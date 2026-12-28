@@ -65,10 +65,10 @@ export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queue
     void (async () => {
       const headers = (await labels.archive.list()).filter(header => header.state === 'ready' && !header.closedAt);
       const imports: Parameters<typeof manualLabelEntries>[0] = [];
-      for (let i = 0; i < headers.length; i++) {
+      for (let i = 0; i < headers.length; i += 6) {
         controller.signal.throwIfAborted();
-        setProgress(`Lendo ${headers[i].name} · ${i + 1} de ${headers.length}…`);
-        imports.push({ header: headers[i], pages: await labels.archive.read(headers[i]) });
+        setProgress(`Carregando etiquetas · ${Math.min(i + 6, headers.length)} de ${headers.length}…`);
+        imports.push(...await Promise.all(headers.slice(i, i + 6).map(async header => ({ header, pages: await labels.archive.read(header) }))));
       }
       controller.signal.throwIfAborted();
       const items = manualLabelEntries(imports), categories = await labels.lookup([...new Set(items.flatMap(entry => entry.label.products.map(product => product.key)))]);
@@ -95,9 +95,9 @@ export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queue
     if (!active) return;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = () => { clearTimeout(timer); timer = setTimeout(() => setRoutingRevision(n => n + 1), 250); };
-    const stop = api.manualOrders?.watchWorksheetChanges?.(refresh);
-    window.addEventListener('focus', refresh); window.addEventListener('gb:manual-orders-updated', refresh);
-    return () => { clearTimeout(timer); stop?.(); window.removeEventListener('focus', refresh); window.removeEventListener('gb:manual-orders-updated', refresh); };
+    const stop = api.manualOrders?.watchWorksheetChanges?.(change => { if (change?.labels) setRevision(n => n + 1); else refresh(); });
+    window.addEventListener('gb:manual-orders-updated', refresh);
+    return () => { clearTimeout(timer); stop?.(); window.removeEventListener('gb:manual-orders-updated', refresh); };
   }, [active, api]);
   const queued = new Set(queuedBarcodes);
   function canEdit(entry: ManualLabelEntry) {

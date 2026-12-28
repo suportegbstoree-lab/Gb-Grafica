@@ -432,8 +432,9 @@ export default function StaffPdfCsvImport({
   const sharedRows = React.useMemo(() => {
     const map = new Map<string, { version: number; model?: WorksheetSelection['items'][number]; template: string; reason?: string }>();
     for (const order of sharedOrders) {
-      const recipes = new Map(order.route === 'automatic' ? order.items.map(item => [item.unitKey, item]) : []);
-      for (const item of order.csvItems ?? order.items) {
+      if (order.route !== 'automatic') continue;
+      const recipes = new Map(order.items.map(item => [item.unitKey, item]));
+      for (const item of order.items) {
         const model = recipes.get(item.unitKey);
         map.set(worksheetUnitIdentity(order.barcode, item.unitKey), { version: order.version, model, template: model?.modelName || item.variation?.trim() || item.sku, reason: "resolutionIssue" in item ? item.resolutionIssue as string | undefined : undefined });
       }
@@ -452,7 +453,7 @@ export default function StaffPdfCsvImport({
   })) : overrides;
   const imported = React.useMemo(() =>
     source?.rows.flatMap((row, index) =>
-      row && !(hasHeader && index === headerIndex)
+      row && !(hasHeader && index === headerIndex) && (!source.sharedWorksheet || !!sharedModel(index)?.model)
         ? [{ row: formatNameCell(source.sharedWorksheet && sharedModel(index) && columns.template >= 0
           ? row.map((cell, column) => column === columns.template ? sharedModel(index)!.template : cell) : row, nameColumn), index }]
         : [],
@@ -526,7 +527,7 @@ export default function StaffPdfCsvImport({
       });
     }, 350);
     return () => { live = false; clearTimeout(timer); };
-  }, [production, source?.id, csv.ready, productionSignature, productionRetry, csv.value.labelCheckedAt]);
+  }, [production, source?.id, csv.ready, productionSignature, productionRetry]);
   React.useEffect(() => {
     const retry = () => setProductionRetry(value => value + 1);
     window.addEventListener('online', retry);
@@ -543,12 +544,18 @@ export default function StaffPdfCsvImport({
     ...workbookCodes,
     ...observations.map(order=>order.cells[order.barcodeColumn]??""),
     ...queuedBarcodes,
-  ],csv.ready && workbook.ready,async (matches,checkedAt,incomplete)=>{
+  ],csv.ready && workbook.ready && !source?.sharedWorksheet && (visible || observationsVisible),async (matches,checkedAt,incomplete)=>{
     await csv.save(current=>({...current,labelMatches:matches,labelCheckedAt:checkedAt,labelIncomplete:incomplete?true:undefined}));
     await onLabelMatches?.(matches,checkedAt,incomplete);
   });
   function labelMatch(barcode:string):LabelOrderMatch|undefined {
-    const code=labelBarcode(barcode),found=csv.value.labelMatches?.[code];
+    const code=labelBarcode(barcode);
+    if (source?.sharedWorksheet) {
+      const order = sharedOrders.find(order => order.barcode === code);
+      if (order) return { barcode: code, labels: order.labelMatches ?? [], checkedAt: 1 };
+      return;
+    }
+    const found=csv.value.labelMatches?.[code];
     return code && found && csv.value.labelCheckedAt
       ? {barcode:code,labels:found,checkedAt:csv.value.labelCheckedAt,...(csv.value.labelIncomplete?{incomplete:true}:{})}:undefined;
   }
@@ -611,7 +618,7 @@ export default function StaffPdfCsvImport({
           : "",
       issue:
         source?.sharedWorksheet && (!model || !source.productionUnits?.[index])
-          ? sharedLoading ? "Atualizando vínculos…"
+          ? sharedLoading ? "Aguardando classificação…"
             : sharedError ? "Consulta de vínculos indisponível."
             : sharedModel(index)?.reason || "Pedido indisponível ou atualizado. Confira os prazos em Fazer planilha."
           : columns.text < 0
@@ -870,7 +877,7 @@ export default function StaffPdfCsvImport({
         "O CSV revisado excede o limite de colunas e linhas para exportar.",
       );
     const rows = source.rows.flatMap((row, index) => {
-      if (!row) return [];
+      if (!row || (source.sharedWorksheet && !(hasHeader && index === headerIndex) && !sharedModel(index)?.model)) return [];
       const cells = row.slice();
       if (hasHeader && index === headerIndex) {
         if (includeBarcode) cells[source.width] = "barcode";
@@ -956,7 +963,7 @@ export default function StaffPdfCsvImport({
             <legend className="mb-2 break-all text-sm font-bold">
               {source.name}
             </legend>
-            {source.sharedWorksheet && <p className="text-sm text-gray-400">Prazos selecionados da planilha compartilhada. Ajuste nomes e plataformas; os pedidos manuais e os vínculos pendentes não entram na fila automática. Excluir linhas desta revisão não exclui pedidos da planilha compartilhada.</p>}
+            {source.sharedWorksheet && <p className="text-sm text-gray-400">Prazos selecionados da planilha compartilhada. Somente pedidos com base e molde disponíveis. Excluir linhas desta revisão não exclui pedidos da planilha compartilhada.</p>}
             <button
               type="button"
               className="ui-button ui-button--secondary"

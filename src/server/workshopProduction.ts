@@ -1,3 +1,4 @@
+import { readActiveLabelIndex } from './workshopActiveLabels.js';
 import { MANUAL_ORDERS } from '../lib/workshopManualOrders.js';
 import { touchManualDesigns } from './workshopManualSignals.js';
 import { readManualDesignMetrics, readManualDesignDetails } from './workshopManualMetrics.js';
@@ -43,7 +44,7 @@ export async function importProductionOrders(db: Firestore, input: unknown, now 
     !Array.isArray(order.units) || !order.units.length || order.units.length > 1000 || new Set(order.units).size !== order.units.length ||
     order.units.some(unit => !validProductionUnit({ barcode: order.barcode, unitKey: unit }))) ||
     new Set(orders.map(order => order.barcode)).size !== orders.length) throw new OperationsError('Dados de produção inválidos.');
-  const labels = await matchLabelBarcodes(db, orders.map(order => order.barcode));
+  const labels = await matchLabelBarcodes(db, orders.map(order => order.barcode), true);
   await db.runTransaction(async tx => {
     const refs = orders.map(order => db.collection(PRODUCTION_ORDERS).doc(productionOrderId(order.barcode)));
     const saved = await Promise.all(refs.map(ref => tx.get(ref)));
@@ -193,7 +194,7 @@ export async function syncProductionLabels(db: Firestore, input: any = {}) {
   if (input.cursor) page = page.startAfter(db.collection(PRODUCTION_ORDERS).doc(input.cursor));
   const source = input.barcodes ? await Promise.all([...new Set<string>(input.barcodes.map(labelBarcode))].map(code => db.collection(PRODUCTION_ORDERS).doc(productionOrderId(code)).get())) : (await page.get()).docs;
   const orders = source.map(doc => doc.data()).filter(order => order?.barcode) as Omit<ProductionOrder, 'id'>[];
-  const matches = await matchLabelBarcodes(db, orders.map(order => order.barcode));
+  const matches = await matchLabelBarcodes(db, orders.map(order => order.barcode), true);
   let linked = 0, missing = 0;
   await db.runTransaction(async tx => {
     linked = 0; missing = 0;
@@ -204,7 +205,7 @@ export async function syncProductionLabels(db: Firestore, input: any = {}) {
     await Promise.all(Object.values(matches).flat().map(async label => {
       const parent = db.collection('_staffLabelImports').doc(label.importId);
       const [header, page] = await Promise.all([tx.get(parent), tx.get(parent.collection('versions').doc(label.revision).collection('pages').doc(String(label.number)))]);
-      if (header.data()?.state === 'ready' && header.data()?.revision === label.revision && page.data()?.state === 'ready' && !page.data()?.excluded)
+      if (header.data()?.state === 'ready' && !header.data()?.closedAt && header.data()?.revision === label.revision && page.data()?.state === 'ready' && !page.data()?.excluded)
         valid.set(productionLabelKey(label), page.data()?.label?.tracking?.barcode ?? '');
     }));
     let statusChanged = false;
@@ -244,6 +245,9 @@ export function workshopProductionRouter(database: () => Firestore, now = () => 
   const post = (path: string, handler: (req: express.Request, actor: WorkActor) => Promise<void>) => router.post(path, (req, res, next) => {
     void handler(req, res.locals.user).then(() => res.json({ ok: true })).catch(next);
   });
+  router.post('/active-labels', (_req, res, next) => {
+    void readActiveLabelIndex(database()).then(index => res.json({ matches: index.matches })).catch(next);
+  });
   router.post('/manual-designs', (req, res, next) => {
     void readManualDesignMetrics(database(), req.body?.day).then(metrics => res.json({ metrics })).catch(next);
   });
@@ -272,6 +276,16 @@ export function workshopProductionRouter(database: () => Firestore, now = () => 
       if (!old || (!old.imported && !old.labelCheckout)) throw new OperationsError('Pedido não encontrado.', 404);
       if (old.version !== version) throw new OperationsError('Este pedido foi atualizado por outra pessoa. Confira os dados e tente novamente.', 409);
       if (old.cancelled) throw new OperationsError('Este pedido foi cancelado.', 409);
+      if (day !== null) {
+        const refs = (await readActiveLabelIndex(db)).matches[old.barcode] ?? [];
+        const active = await Promise.all(refs.filter(label => !old.excludedLabels?.includes(productionLabelKey(label))).map(async label => {
+          const parent = db.collection('_staffLabelImports').doc(label.importId);
+          const [header, page] = await Promise.all([tx.get(parent), tx.get(parent.collection('versions').doc(label.revision).collection('pages').doc(String(label.number)))]);
+          return header.data()?.state === 'ready' && !header.data()?.closedAt && header.data()?.revision === label.revision &&
+            page.data()?.state === 'ready' && !page.data()?.excluded && page.data()?.label?.tracking?.barcode === old.barcode;
+        }));
+        if (!active.some(Boolean)) throw new OperationsError('O pedido não possui uma etiqueta ativa. Importe ou vincule a etiqueta antes de registrar embalagem ou envio.', 409);
+      }
       if (stage === 'shipped') touchManualDesigns(db, tx);
       tx.set(ref, { ...finishOrder({ ...old, [stage === 'packed' ? 'packedDay' : 'shippedDay']: day }, now()),
         updatedBy: actor.uid, updatedAt: now() });

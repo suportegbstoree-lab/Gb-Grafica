@@ -31,7 +31,7 @@ export function staffLabelCategoryRouter(database: () => Firestore, bucket: () =
     });
   }
   post("/match-barcodes", async (req,res) => {
-    res.json(await matchLabelBarcodes(database(),req.body?.codes));
+    res.json(await matchLabelBarcodes(database(),req.body?.codes,true));
   });
   post("/lookup", async (req, res) => {
     const { keys, includeCategories = true } = req.body ?? {};

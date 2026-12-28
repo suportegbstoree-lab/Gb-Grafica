@@ -157,7 +157,7 @@ test('uma fila antiga não pode gerar texto anterior após reimportação do mes
   await f.db.runTransaction(async tx => { await prepareWorksheetBatch(f.db, tx, job, binding, undefined, after.version); });
 });
 
-test('CSV e fabricação independem da etiqueta; unidades sem base continuam exportáveis e vínculo tardio reconhece lote feito', async () => {
+test('CSV e fabricação independem da etiqueta; unidades sem base não são exportáveis e vínculo tardio reconhece lote feito', async () => {
   const f = fixture(), a = order('0000000123', 'Kit', 2), b = order('BR000002', 'SEM BASE');
   a.items[0].text = 'Ana "Maria", Silva';
   await f.save([a, b]);
@@ -165,10 +165,10 @@ test('CSV e fabricação independem da etiqueta; unidades sem base continuam exp
   assert.equal(pending.find(o => o.barcode === a.barcode)!.route, 'automatic');
   assert.equal(pending.find(o => o.barcode === b.barcode)!.route, 'unlinked');
   const rows = worksheetCsvRows(pending);
-  assert.equal(rows.length, 4);
+  assert.equal(rows.length, 3);
   assert.deepEqual(parseStaffPdfCsv(selectedColumnsCsv(rows, [0,1,2,3,4,5,6], ',')), rows);
   assert.equal(rows.filter(row => row[1] === a.barcode).length, 2);
-  assert.ok(rows.some(row => row[1] === b.barcode && row[2] === 'SEM BASE'));
+  assert.ok(!rows.some(row => row[1] === b.barcode));
   const bindings = a.items.map(item => productionBinding({ barcode: a.barcode, unitKey: item.unitKey }, a.barcode)!);
   for (const [index, binding] of bindings.entries()) await f.db.runTransaction(async tx => {
     const prepared = await prepareWorksheetBatch(f.db, tx, { barcode: a.barcode, baseId, layoutId }, binding, { batchId: 'lote', itemId: String(index) }, 1);
@@ -179,7 +179,7 @@ test('CSV e fabricação independem da etiqueta; unidades sem base continuam exp
   const page = f.label(a.barcode);
   assert.equal((await manualOrderStatus(f.db, a.barcode)).done, true);
   assert.ok(f.docs.has(page));
-  assert.equal(worksheetCsvRows(await f.list()).length, 2);
+  assert.equal(worksheetCsvRows(await f.list()).length, 1);
 });
 
 test('limpeza seletiva preserva etiquetas e vínculos de lotes, rejeita versões antigas e permite reimportação', async () => {
@@ -267,7 +267,9 @@ test('SKU de marketplace + variação: vínculo cadastrado depois do XLSX preval
   const first = routed.find(o => o.barcode === entries[0].barcode)!;
   assert.equal(first.version, initial.find(o => o.barcode === first.barcode)!.version);
   assert.equal(first.items[0].baseId, baseId);
-  assert.equal(routed.find(o => o.barcode === entries[1].barcode)!.items[0].baseId, 'f'.repeat(32));
+  assert.equal(routed.find(o => o.barcode === entries[1].barcode)!.route, 'unlinked');
+  bind('Cristã 09', 'f'.repeat(32), 'four');
+  assert.equal((await f.list()).find(o => o.barcode === entries[1].barcode)!.items[0].baseId, 'f'.repeat(32));
   assert.equal(routed.find(o => o.barcode === entries[2].barcode)!.items[0].baseId, 'f'.repeat(32));
   assert.equal(worksheetCsvRows([first])[1][2], 'Kit');
   const unit = productionBinding({ barcode: first.barcode, unitKey: first.items[0].unitKey }, first.barcode)!;
@@ -295,4 +297,34 @@ test('XLSX antigo recupera somente a variação inequívoca da etiqueta ativa, s
   assert.equal(result.find(o => o.barcode === ambiguous.barcode)!.route, 'manual');
   assert.equal((await manualOrderStatus(f.db, old.barcode)).route, 'automatic');
   assert.equal((await manualOrderStatus(f.db, ambiguous.barcode)).route, 'manual');
+});
+
+test('etiqueta com SKU sem vínculo ou base sem molde fica manual mesmo com identificação no XLSX; vínculo atualizado libera o CSV', async () => {
+  const { labelBaseIdentity } = await import('../lib/staffLabelImport.js');
+  const { touchWorksheetLibrary } = await import('./workshopManualSignals.js');
+  const f = fixture(), item = order('BR900000001', 'Kit');
+  const page = f.label(item.barcode), product = { sku: 'Kit', variation: '', description: 'Kit' };
+  f.docs.set(page, { number: 1, state: 'ready', label: { tracking: { barcode: item.barcode }, products: [product] } });
+  await f.save([item]);
+  const check = async (expected: string) => {
+    const data = await f.list();
+    assert.equal(data[0].route, expected);
+    assert.equal(worksheetCsvRows(data).length, expected === 'automatic' ? 2 : 1);
+    assert.equal((await manualOrderStatus(f.db, item.barcode)).manualPending, expected === 'manual');
+    assert.equal((await readManualDesignMetrics(f.db, '2026-12-22')).pending, expected === 'manual' ? 1 : 0);
+  };
+  await check('manual');
+  const path = '_staffLabelBaseBindings/test';
+  const binding = { identity: labelBaseIdentity(product), baseId };
+  f.docs.set(path, binding);
+  const template = f.docs.get('_staffPdfLayouts/' + layoutId)!;
+  f.docs.delete('_staffPdfLayouts/' + layoutId);
+  await f.db.runTransaction(async tx => { touchWorksheetLibrary(f.db, tx); });
+  await check('manual');
+  f.docs.set('_staffPdfLayouts/' + layoutId, template);
+  await f.db.runTransaction(async tx => { touchWorksheetLibrary(f.db, tx); });
+  await check('automatic');
+  f.docs.set(path, { ...binding, baseId: null });
+  await f.db.runTransaction(async tx => { touchWorksheetLibrary(f.db, tx); });
+  await check('manual');
 });

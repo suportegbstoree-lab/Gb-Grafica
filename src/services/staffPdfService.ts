@@ -119,8 +119,12 @@ export function labelCategoryClient(
     },
     async matchBarcodes(codes) {
       const matches = {};
-      for(let start=0;start<codes.length;start+=30)
-        Object.assign(matches,await request("/label-categories/match-barcodes",{codes:codes.slice(start,start+30)}));
+      const unique = [...new Set(codes)];
+      for(let start=0;start<unique.length;start+=120) {
+        const group = unique.slice(start,start+120);
+        const batches = Array.from({length:Math.ceil(group.length/30)},(_,i)=>group.slice(i*30,i*30+30));
+        Object.assign(matches,...await Promise.all(batches.map(codes=>request("/label-categories/match-barcodes",{codes}))));
+      }
       return matches;
     },
     baseBindings: labelBaseBindingsClient(request),
