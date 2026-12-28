@@ -1,18 +1,16 @@
-import dotenv from 'dotenv';
 import type { CollectionReference, DocumentReference, Firestore } from 'firebase-admin/firestore';
 import { pathToFileURL } from 'node:url';
 import { getAdminServices } from '../src/server/firebaseAdmin.js';
 import { uploadBatch } from '../src/lib/uploadBatch.js';
 
-const orderCollections = [
+export const orderCollections = [
   'orders', '_orderDocuments', '_orderEmails', '_checkoutRequests', '_trackingJobs',
   '_melhorEnvioLabels', '_pagbankHomologation', '_salesCouponHolds', '_salesFirstPurchases',
   '_reviewOwners', 'productRatings',
 ] as const;
 const mixedCollections = ['_emailOutbox', '_operationsActivity', '_workTasks', '_productionEntries'] as const;
 const orderId = /^GB-[A-Za-z0-9_-]+$/i;
-const orderArtwork = /^artworks\/[^/]+\/orders\/.+/;
-const usage = 'Uso: npm run orders:reset -- [--apply=PROJETO/BANCO/BUCKET]';
+export const orderArtwork = /^artworks\/[^/]+\/orders\/.+/;
 
 async function collectionCounts(collection: CollectionReference): Promise<{ direct: number; descendants: number; missing: number }> {
   let direct = 0;
@@ -50,7 +48,7 @@ async function verifyCollections(collections: CollectionReference[]) {
   if (remaining.length) throw new Error(`Ainda há registros no Firestore: ${remaining.join('; ')}.`);
 }
 
-async function mixedDocuments(db: Firestore, ids: Set<string>) {
+export async function mixedDocuments(db: Firestore, ids: Set<string>) {
   const matchesOrder = (value: unknown) =>
     typeof value === 'string' && (ids.has(value) || orderId.test(value));
   const result = new Map<string, DocumentReference[]>();
@@ -127,23 +125,8 @@ export async function resetOrderData(
   log('Limpeza verificada no Firestore e no Storage.');
 }
 
-async function main(args: string[]) {
-  if (args.length === 1 && args[0] === '--help') { console.log(usage); return; }
-  if (args.length > 1 || (args.length === 1 && !/^--apply=[^/]+\/[^/]+\/[^/]+$/.test(args[0]))) {
-    throw new Error(usage);
-  }
-  dotenv.config({ path: ['.env.local', '.env'], quiet: true });
-  const services = getAdminServices();
-  const target = [services.app.options.projectId, services.db.databaseId, services.bucket.name].join('/');
-  const apply = args.length === 1;
-  if (apply && args[0] !== `--apply=${target}`) throw new Error(`Destino divergente. Firebase configurado em ${target}.`);
-  console.log(`Destino ${target}`);
-  await resetOrderData(services, apply);
-  if (!apply) console.log(`Para apagar os registros de pedidos deste destino: npm run orders:reset -- --apply=${target}`);
-}
-
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  void main(process.argv.slice(2)).catch((error: unknown) => {
+  void import('./reset.js').then(({ runReset }) => runReset(process.argv[2] === '--help' ? ['--help'] : ['--orders', ...process.argv.slice(2)])).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : 'Falha na limpeza dos pedidos.');
     process.exitCode = 1;
   });

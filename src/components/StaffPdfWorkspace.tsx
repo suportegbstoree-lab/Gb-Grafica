@@ -801,7 +801,7 @@ export default function StaffPdfWorkspace({
       if (isManualQueueItem(item)) await setQueue(old => old.map(row => row.id === item.id && isManualQueueItem(row) ? { ...row, job: { ...row.job, marketplace } } : row));
       else if (item.csvRow) {
         await updateQueuedMarketplace(item.csvRow, marketplace);
-        if (!item.csvRow.sharedWorksheet) await csvImport.current?.updateMarketplace(item.csvRow, marketplace);
+        await csvImport.current?.updateMarketplace(item.csvRow, marketplace);
       }
     } catch (error) {
       if (alive.current) setError((error as Error).message);
@@ -1169,7 +1169,7 @@ export default function StaffPdfWorkspace({
           ? old.map((q) => (q.id === editingId ? item : q))
           : [...old, item],
       );
-      if (item.csvRow && !item.csvRow.sharedWorksheet && editingItem && item.job.lines[0].text !== editingItem.job.lines[0].text) {
+      if (item.csvRow && editingItem && item.job.lines[0].text !== editingItem.job.lines[0].text) {
         csvImport.current?.updateText(item.csvRow, item.job.lines[0].text);
       }
       loadLines(linesFrom(mold));
@@ -1427,7 +1427,13 @@ export default function StaffPdfWorkspace({
       {canGenerate && hasSharedWorksheet && tab === "csv" && visible && <>
         <WorkshopWorksheet api={api} active={visible} disabled={busy || !queueReady}
           queued={new Set(queue.flatMap(item => item.csvRow?.production ? [worksheetUnitIdentity(item.csvRow.production.barcode, item.csvRow.production.unitKey)] : []))}
-          onAdd={importOrders} onReview={() => { setTab("edit"); setMobileSection("queue"); }} batchName={batchName} />
+          onAdd={importOrders} onReview={() => { setTab("edit"); setMobileSection("queue"); }}
+          onReviewDates={async (orders, days, name, confirmReplace) => {
+            if (!csvImport.current) throw new Error("Aguarde a abertura da revisão CSV.");
+            const excluded = new Set(savedQueue.current.flatMap(item => item.csvRow?.production
+              ? [worksheetUnitIdentity(item.csvRow.production.barcode, item.csvRow.production.unitKey)] : []));
+            if (await csvImport.current.reviewWorksheet(orders, days, name, excluded, confirmReplace)) setLegacyCsv(true);
+          }} batchName={batchName} />
         <button type="button" className="ui-button ui-button--secondary" aria-expanded={legacyCsv} onClick={() => setLegacyCsv(value => !value)}>{legacyCsv ? "Fechar revisão CSV" : "Revisão CSV"}</button>
       </>}
       {canGenerate && (

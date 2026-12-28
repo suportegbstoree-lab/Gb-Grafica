@@ -99,3 +99,20 @@ export async function forgetLocalLabelImport(owner: string, id: string) {
     tx.onabort = () => reject(tx.error);
   });
 }
+
+export async function clearOldLabelImports(owner: string, currentOwner: string) {
+  const db = await openDatabase();
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("imports", "readwrite");
+    const store = tx.objectStore("imports"), cursor = store.openKeyCursor();
+    cursor.onsuccess = () => {
+      const row = cursor.result;
+      if (!row) return;
+      const key = Array.isArray(row.primaryKey) ? row.primaryKey[0] : undefined;
+      if (typeof key === "string" && key !== currentOwner && (key === owner || key.startsWith(owner + ":reset:"))) store.delete(row.primaryKey);
+      row.continue();
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
+}

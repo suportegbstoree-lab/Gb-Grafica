@@ -1,4 +1,5 @@
 export const MANUAL_DESIGN_SIGNAL = 'manual-designs';
+export const WORKSHOP_RESET_CONTROL = 'reset-control';
 export interface ManualDesignMetrics { pending: number; doneToday: number; overdue: number; withoutTracking: number }
 
 export const manualDesignMetricKeys = ['pending', 'doneToday', 'overdue'] as const;

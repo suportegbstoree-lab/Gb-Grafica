@@ -322,27 +322,10 @@ apropriada.
 [Compra de etiquetas](https://docs.melhorenvio.com.br/reference/compra-de-fretes-1) ·
 [Impressão em PDF](https://docs.melhorenvio.com.br/reference/impressao-de-etiquetas-em-arquivo)
 
-### Limpeza dos pedidos de teste
+### Limpeza de dados (reset)
 
-Durante a limpeza, mantenha o checkout e as rotinas de envio da loja sem
-atividade. Rode na raiz do projeto com as credenciais locais do Firebase Admin
-apontando para o ambiente que você quer limpar.
-
-```sh
-npm run orders:reset
-```
-
-A prévia mostra o projeto, banco, bucket e as contagens. Se todo o histórico
-desse destino for de teste, use o comando `--apply` exibido pela prévia.
-Ele apaga todos os pedidos, inclusive fichas, subcoleções, artes, etiquetas,
-rastreios, e-mails de pedido e avaliações vinculadas a compras. Também libera
-as reservas de primeira compra e zera o contador de usos dos cupons cadastrados.
-A rotina verifica o Firestore e as versões de artes acessíveis no Storage ao
-terminar. A retenção do bucket continua aplicável a arquivos excluídos.
-
-O procedimento preserva contas, produtos, cupons, moldes e campanhas. Para
-cancelar um envio já comprado ou tratar um pagamento real, use o painel do
-Melhor Envio ou do PagBank antes de limpar o histórico local.
+Todos os comandos de limpeza agora usam `npm run reset`. Consulte o [guia de reset](docs/reset-dados.md)
+para áreas disponíveis, prévia, proteção de pedidos reais e limpeza da Oficina de PDFs.
 
 ### App Check
 
@@ -677,30 +660,8 @@ O Agente GB oferece [impressão de PDFs locais](docs/impressao-local-termica.md)
 
 O [editor de moldes responsivo](docs/moldes-responsivos-e-importacao.md) mantém a prévia ajustada à janela e permite associar a base recém-enviada sem perder o rascunho. Criar molde fica no topo da biblioteca, e a categoria usa seleção explícita.
 
-### Limpeza das etiquetas importadas de teste
+### Limpeza das etiquetas importadas e da Oficina
 
-Com as credenciais locais do Firebase Admin, rode na raiz do projeto:
-
-```sh
-npm run labels:reset
-```
-
-Esse comando só mostra a prévia. Para aplicar a limpeza, copie o comando com
-`--apply=PROJETO/BANCO/BUCKET` exibido ao final. O destino precisa coincidir
-exatamente com o Firebase configurado, como em `orders:reset`.
-
-A limpeza remove todas as importações de etiquetas (inclusive abertas e
-protegidas), páginas individuais, partes temporárias, PDFs completos/excluídos,
-versões antigas e arquivos órfãos sob `staff-label-imports/`. Também remove o
-índice de rastreios das etiquetas e o histórico de importações removidas.
-Categorias, vínculos SKU/produto → categoria/base, bases, moldes e a política de
-retenção ficam preservados. Os pedidos do site, histórico de produção, designs
-manuais feitos, embalados, lotes e estações de impressão também permanecem.
-
-Durante a aplicação, mantenha importações e impressão sem atividade. A rotina
-confere o Firestore e o Storage ao terminar e pode ser repetida após uma falha
-para remover o que restou. Apaga somente as gerações de objetos que listou; novas
-versões simultâneas fazem a verificação final falhar em vez de serem apagadas sem
-constar no plano. Políticas de retenção/soft delete do bucket continuam valendo.
-Rastreios reimportados conservam os estados anteriores de Feitos/embalagem.
-Os rascunhos e filas locais dos navegadores não são apagados por esse comando.
+Use `npm run reset -- --labels --dry-run` para consultar apenas as etiquetas.
+Para zerar também planilhas, atrasados, pedidos manuais, produção, lotes e checkout,
+use `npm run reset -- --workshop --dry-run`. Veja [o guia completo](docs/reset-dados.md).

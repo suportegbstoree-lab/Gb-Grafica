@@ -9,6 +9,7 @@ import StaffLabelCategories from '../components/StaffLabelCategories';
 import { staffPdfApi } from '../services/staffPdfService';
 import WorkshopProduction from '../components/WorkshopProduction';
 import WorkshopCheckout from '../components/WorkshopCheckout';
+import { resetOwner, useWorkshopResetState } from '../services/workshopResetState';
 import StaffPdfQueueProgress, { type StaffPdfQueueProgressValue } from '../components/StaffPdfQueueProgress';
 import type { StaffPdfApi } from '../services/staffPdfService';
 import WorkdayBar from '../components/WorkdayBar';
@@ -262,6 +263,10 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
   const setActiveTab = (tab: AdminTab, roles = false) => navigate(`/admin/${tab}${roles ? '/cargos' : ''}${adminLocation.search}`);
   const effectivePermissions = fullAdmin ? ALL_STAFF_PERMISSIONS : permissions;
   const can = (permission: StaffPermission) => effectivePermissions.includes(permission);
+  const resetState = useWorkshopResetState(pdfStorageOwner, !pdfLibraryApi && (can('documents.generate') || can('checkout.operate') || can('checkout.manage')));
+  const workshopOwner = resetOwner(pdfStorageOwner, resetState.workspaceResetId);
+  const labelOwner = resetOwner(pdfStorageOwner, resetState.labelsResetId);
+
   const productDesignAllowed = canEditProductImages(effectivePermissions) || canEditProductPersonalization(effectivePermissions);
   const allowedSections = allowedPanelSections(fullAdmin, permissions);
   const allowedSectionsRef = React.useRef(allowedSections); allowedSectionsRef.current = allowedSections;
@@ -1411,20 +1416,23 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
           )}
         </AnimatePresence>
         <WorkdayBar api={workClient} />
-        {(activeTab === 'documents' || pdfOpened) && tabAllowed('documents') && (
+        {!resetState.ready && ['documents', 'imported-labels', 'checkout-orders'].includes(activeTab) && (
+          <p role={resetState.failed ? 'alert' : 'status'} className="text-sm text-gray-400">{resetState.failed ? 'Não foi possível verificar a versão da Oficina. Recarregue a página para evitar recuperar pedidos antigos.' : 'Sincronizando a Oficina…'}</p>
+        )}
+        {resetState.ready && (activeTab === 'documents' || pdfOpened) && tabAllowed('documents') && (
           <div hidden={activeTab !== 'documents'}>
-            <React.Fragment key={pdfStorageOwner}>
-              <StaffDocuments startInFreeEditor={routeTab === 'free-pdf'} storageOwner={pdfStorageOwner} fonts={config.fontes_personalizacao||[]} api={documentApi} timingApi={workClient} libraryApi={pdfLibraryApi} canGenerate={can('documents.generate')} canManageTemplates={can('documents.templates.manage')} visible={activeTab === 'documents'} onProgress={setPdfProgress} />
+            <React.Fragment key={workshopOwner}>
+              <StaffDocuments startInFreeEditor={routeTab === 'free-pdf'} storageOwner={workshopOwner} fonts={config.fontes_personalizacao||[]} api={documentApi} timingApi={workClient} libraryApi={pdfLibraryApi} canGenerate={can('documents.generate')} canManageTemplates={can('documents.templates.manage')} visible={activeTab === 'documents'} onProgress={setPdfProgress} />
             </React.Fragment>
           </div>
         )}
-        {activeTab === 'imported-labels' && tabAllowed('imported-labels') && (
-          <section key={pdfStorageOwner} className="space-y-5">
+        {resetState.ready && activeTab === 'imported-labels' && tabAllowed('imported-labels') && (
+          <section key={String(labelOwner) + '/' + String(workshopOwner)} className="space-y-5">
             <header><h2 className="text-2xl font-bold">Etiquetas importadas</h2><p className="mt-2 text-sm text-gray-400">Importe o PDF e classifique os produtos por categoria.</p></header>
-            <StaffLabelCategories owner={pdfStorageOwner} api={(pdfLibraryApi ?? staffPdfApi).labelCategories!} library={pdfLibraryApi ?? staffPdfApi} />
+            <StaffLabelCategories owner={labelOwner} worksheetOwner={workshopOwner} api={(pdfLibraryApi ?? staffPdfApi).labelCategories!} library={pdfLibraryApi ?? staffPdfApi} />
           </section>
         )}
-        {activeTab === 'checkout-orders' && tabAllowed('checkout-orders') && <React.Fragment key={pdfStorageOwner}><WorkshopCheckout owner={pdfStorageOwner} api={(pdfLibraryApi ?? staffPdfApi).checkout} canManage={fullAdmin || can('checkout.manage')} canBypass={fullAdmin || can('checkout.bypass')} /></React.Fragment>}
+        {resetState.ready && activeTab === 'checkout-orders' && tabAllowed('checkout-orders') && <React.Fragment key={workshopOwner}><WorkshopCheckout resetId={resetState.workspaceResetId} owner={pdfStorageOwner} api={(pdfLibraryApi ?? staffPdfApi).checkout} canManage={fullAdmin || can('checkout.manage')} canBypass={fullAdmin || can('checkout.bypass')} /></React.Fragment>}
         {activeTab === 'production' && tabAllowed('production') && <WorkshopProduction
           labelCategories={can('documents.generate') ? (pdfLibraryApi ?? staffPdfApi).labelCategories : undefined} api={(pdfLibraryApi ?? staffPdfApi).production} canManage={fullAdmin || can('production.manage')} />}
         {activeTab === 'bundles' && tabAllowed('bundles') && <BundleManagement products={products} categories={categories} persistence={persistence} />}

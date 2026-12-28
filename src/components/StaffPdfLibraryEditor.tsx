@@ -625,7 +625,7 @@ export default function StaffPdfLibraryEditor({
           onClick={() => setMarkerEditor("packing")}>Identificador de embalagem</button>
       </section>
       {markerEditor && <StaffPdfCompoundMarkerEditor packing={markerEditor === "packing"}
-        value={markerEditor === "packing" ? data.packingMarker : data.compoundMarker} bases={data.bases} readBase={api.baseFile}
+        value={markerEditor === "packing" ? data.packingMarker : data.compoundMarker} bases={data.bases} readBase={api.baseFile} labelArchive={api.labelCategories?.archive}
         onClose={() => setMarkerEditor(undefined)} onSave={async value => {
           if (markerEditor === "packing") await api.savePackingMarker(value);
           else await api.saveCompoundMarker(value);

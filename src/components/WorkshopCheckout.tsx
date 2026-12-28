@@ -18,16 +18,17 @@ function BuyerNote({ note }: { note?: string }) {
   </aside> : null;
 }
 const labelKey = (label: CheckoutSession['labels'][number]) => `${label.importId}:${label.revision}:${label.number}`;
-export default function WorkshopCheckout({ api, owner = 'current', canManage = false, canBypass = false }: {
-  api?: CheckoutApi; owner?: string; canManage?: boolean; canBypass?: boolean;
+export default function WorkshopCheckout({ api, owner = 'current', resetId, canManage = false, canBypass = false }: {
+  api?: CheckoutApi; owner?: string; resetId?: string; canManage?: boolean; canBypass?: boolean;
 }) {
-  const storageKey = 'gb-checkout:' + owner;
+  const preferencesKey = 'gb-checkout:' + owner;
+  const storageKey = resetId ? preferencesKey + ':reset:' + resetId : preferencesKey;
   const [preview, setPreview] = React.useState<{ id: string; label: CheckoutSession['labels'][number] }>();
   const [tab, setTab] = React.useState<'checking' | 'packed'>('checking');
   const [pending, setPending] = React.useState<CheckoutSession[]>([]);
   const [stations, setStations] = React.useState<PrintStationView[]>([]);
-  const [stationId, setStationId] = React.useState(() => localStorage.getItem(storageKey + ':station') || '');
-  const [printer, setPrinter] = React.useState(() => localStorage.getItem(storageKey + ':printer') || '');
+  const [stationId, setStationId] = React.useState(() => localStorage.getItem(preferencesKey + ':station') || '');
+  const [printer, setPrinter] = React.useState(() => localStorage.getItem(preferencesKey + ':printer') || '');
   const [activeId, setActiveId] = React.useState(() => sessionStorage.getItem(storageKey + ':active') || '');
   const activeRef = React.useRef(activeId);
   const [dialogOpen, setDialogOpen] = React.useState(Boolean(activeId));
@@ -81,7 +82,7 @@ export default function WorkshopCheckout({ api, owner = 'current', canManage = f
   React.useEffect(() => { if (api && canManage) return api.pending(setPending, failure => setError(failure.message)); }, [api, canManage]);
   React.useEffect(() => { if (api) void api.settings().then(setSettings).catch(failure => setError(failure.message)); }, [api]);
   React.useEffect(() => { if (!busy && !askPassword && !confirmation && !preview && !dialogOpen) input.current?.focus(); }, [busy, askPassword, confirmation, preview, dialogOpen, session?.status]);
-  React.useEffect(() => { localStorage.setItem(storageKey + ':station', stationId); localStorage.setItem(storageKey + ':printer', printer); }, [storageKey, stationId, printer]);
+  React.useEffect(() => { localStorage.setItem(preferencesKey + ':station', stationId); localStorage.setItem(preferencesKey + ':printer', printer); }, [preferencesKey, stationId, printer]);
   function activate(value: CheckoutSession, open = true) {
     activeRef.current = value.id;
     setDialogOpen(open); setTab('checking'); setSession(value); latest.current = value; setActiveId(value.id); sessionStorage.setItem(storageKey + ':active', value.id); setSelectedLabel(''); setReason('');

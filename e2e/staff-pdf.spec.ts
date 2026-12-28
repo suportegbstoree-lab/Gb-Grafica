@@ -1667,3 +1667,31 @@ test("identificador de embalagem tem prévia térmica e ajustes independentes da
   await page.getByRole("button", { name: "Identificador de embalagem", exact: true }).click();
   await expect(marker.getByLabel("Posição vertical (%)")).toHaveValue("95");
 });
+
+test("identificador de embalagem visualiza páginas de uma etiqueta salva e PDF local", async ({ page }) => {
+  await page.goto("/__e2e/manual-orders?scope=" + Date.now());
+  await page.getByRole("button", { name: "Bases e moldes", exact: true }).click();
+  await page.getByRole("button", { name: "Identificador de embalagem", exact: true }).click();
+  const marker = page.getByRole("dialog", { name: "Identificador de embalagem" });
+  await expect(marker.getByLabel("Prévia do PDF interno")).toBeVisible();
+  const source = marker.getByLabel("Etiqueta salva para a prévia");
+  await expect(source.getByRole("option", { name: "Etiquetas da semana.pdf · 4 etiqueta(s)" })).toHaveCount(1);
+  const loaded = page.waitForResponse(response => response.url().includes("/files/") && response.status() === 200);
+  await source.selectOption({ label: "Etiquetas da semana.pdf · 4 etiqueta(s)" });
+  await loaded;
+  const pagePicker = marker.getByLabel("Página da etiqueta");
+  await expect(pagePicker).toHaveValue("1");
+  const next = page.waitForResponse(response => response.url().includes("/files/") && response.status() === 200);
+  await pagePicker.selectOption("2");
+  await next;
+  await expect(marker.getByLabel("Prévia do PDF interno")).toBeVisible();
+  await expect(marker.getByRole("alert")).toHaveCount(0);
+  const pdf = await PDFDocument.create();
+  pdf.addPage([280, 420]);
+  await marker.getByLabel("Etiqueta PDF para a prévia", { exact: true }).setInputFiles({ name: "local.pdf", mimeType: "application/pdf", buffer: Buffer.from(await pdf.save()) });
+  await expect(marker.getByText("local.pdf", { exact: true })).toBeVisible();
+  await expect(source).toHaveValue("");
+  await expect(marker.getByLabel("Prévia do PDF interno")).toBeVisible();
+  await marker.getByRole("button", { name: "Remover arquivo" }).click();
+  await expect(marker.getByText("Sem arquivo: exemplo de etiqueta de 100 × 150 mm.")).toBeVisible();
+});

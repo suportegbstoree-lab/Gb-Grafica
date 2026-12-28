@@ -92,6 +92,18 @@ test('production listeners require live permission and never allow client writes
   await assertFails(env.unauthenticatedContext().firestore().doc(path).get());
 });
 
+test('checkout-only roles can read only the public reset control, never write it or read other production events', async () => {
+  const reset = '_workshopProductionEvents/reset-control', receipt = '_workshopProductionEvents/receipt';
+  await seed([[reset, { workspaceResetId: 'reset-id' }], [receipt, { state: 'pending' }]]);
+  const db = designer().firestore();
+  await assertFails(db.doc(reset).get());
+  await seed([['_staffRoles/designer', { ...policy, permissions: ['checkout.operate'] }]]);
+  await assertSucceeds(db.doc(reset).get());
+  await assertFails(db.doc(receipt).get());
+  await assertFails(db.collection('_workshopProductionEvents').get());
+  await assertFails(db.doc(reset).set({ workspaceResetId: 'forged' }));
+});
+
 test('production listeners deliver a server update to two employees without reloading', async () => {
   const path = '_workshopProductionOrders/live';
   await seed([['_staffRoles/designer', { ...policy, permissions: ['production.view'] }], ['_staffAccess/viewer', access],

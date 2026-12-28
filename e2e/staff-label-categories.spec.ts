@@ -133,7 +133,10 @@ test("categoriza o produto uma vez para toda a equipe e conclui cada PDF indepen
     expect((await PDFDocument.load(new Uint8Array(combined))).getPageCount()).toBe(2);
     await sheets.getByRole("button", { name: "Fechar visualização", exact: true }).click();
     await next.getByText("Gerenciar categorias (2)").click();
-    await next.getByRole("button", { name: "Editar categoria Adesivos" }).click();
+    const shortAction = next.getByRole("button", { name: "Editar categoria Adesivos" });
+    const longAction = next.getByRole("button", { name: "Editar categoria Cadernos personalizados" });
+    expect(Math.abs((await shortAction.boundingBox())!.x - (await longAction.boundingBox())!.x)).toBeLessThan(2);
+    await shortAction.click();
     await next.getByLabel("Novo nome da categoria").fill("Cartelas");
     await next.getByRole("button", { name: "Salvar nome" }).click();
     await expect(next.getByText(/Adesivo · SKU 011 · Cartelas/)).toBeVisible();

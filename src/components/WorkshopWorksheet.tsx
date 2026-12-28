@@ -1,4 +1,5 @@
 import React from 'react';
+import ConfirmDialog from './ConfirmDialog';
 import type { StaffPdfApi } from '../services/staffPdfService';
 import { worksheetCsvRows, worksheetUnitIdentity, type WorksheetSelection, type WorksheetClearTarget } from '../lib/workshopWorksheet';
 import { selectedColumnsCsv } from '../lib/spreadsheetCsv';
@@ -10,9 +11,9 @@ import { staffPdfOutputName, compareStaffPdfNames } from '../lib/staffPdf';
 
 const button = 'ui-button border border-gray-700 disabled:opacity-40';
 const dayLabel = (day: string) => day ? day.split('-').reverse().join('/') : 'Sem prazo identificado';
-export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd, onReview, batchName }: {
+export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd, onReview, onReviewDates, batchName }: {
   api: StaffPdfApi; active: boolean; disabled: boolean; queued: ReadonlySet<string>;
-  onAdd(orders: StaffPdfCsvOrder[]): Promise<void>; onReview(): void; batchName: string;
+  onAdd(orders: StaffPdfCsvOrder[]): Promise<void>; onReview(): void; onReviewDates(orders: WorksheetSelection[], days: string[], name: string, confirmReplace: () => Promise<boolean>): Promise<void>; batchName: string;
 }) {
   const [orders, setOrders] = React.useState<WorksheetSelection[]>([]);
   const [days, setDays] = React.useState<string[]>([]);
@@ -21,6 +22,16 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
   const [clearSelection, setClearSelection] = React.useState<string[]>([]);
   const [confirmClear, setConfirmClear] = React.useState<WorksheetClearTarget[] | null>(null);
   const [notice, setNotice] = React.useState('');
+  const [replaceReview, setReplaceReview] = React.useState(false);
+  const replaceResolver = React.useRef<(confirmed: boolean) => void>(undefined);
+  React.useEffect(() => () => { replaceResolver.current?.(false); }, []);
+  const confirmReplace = () => new Promise<boolean>(resolve => {
+    replaceResolver.current = resolve; setReplaceReview(true);
+  });
+  const finishReplace = (confirmed: boolean) => {
+    const resolve = replaceResolver.current;
+    replaceResolver.current = undefined; setReplaceReview(false); resolve?.(confirmed);
+  };
   React.useEffect(() => {
     if (!active) return;
     let live = true;
@@ -89,6 +100,17 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
       if (rows.length < 2) throw new Error('Nenhum pedido pendente nos prazos selecionados.');
       const name = staffPdfOutputName(batchName.trim() || 'planilha-' + days.map(day => day || 'sem-prazo').join('-')) || 'planilha';
       downloadPersonalization(new Blob([selectedColumnsCsv(rows, rows[0].map((_, i) => i), ',')], { type: 'text/csv;charset=utf-8' }), name + '.csv');
+    } catch (error) { setError((error as Error).message); }
+    finally { setWorking(false); }
+  }
+  async function reviewDates() {
+    if (!csvCount || working || loading || disabled) return;
+    setWorking(true); setError('');
+    try {
+      const latest = await api.manualOrders!.listSharedWorksheet!();
+      setOrders(latest);
+      const name = staffPdfOutputName(batchName.trim() || 'planilha-' + days.map(day => day || 'sem-prazo').join('-')) || 'planilha';
+      await onReviewDates(latest, days, name + '.csv', confirmReplace);
     } catch (error) { setError((error as Error).message); }
     finally { setWorking(false); }
   }
@@ -161,7 +183,10 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
         <span><span className="block font-medium">{dayLabel(day)}</span><span className="text-xs text-gray-400">{grouped.get(day)!.orders} pedidos · {grouped.get(day)!.units} unidades · {grouped.get(day)!.ready} para fabricação</span></span>
       </label>)}</div>
       {!loading && !dates.length && <p className="text-sm text-gray-400">Nenhum pedido pendente. Importe o XLSX em Importar etiquetas.</p>}
-      <div className="flex flex-wrap items-center gap-3"><button type="button" className="admin-primary-action" disabled={!count} onClick={() => void add()}>Enviar {count} unidades à fila de fabricação</button><button type="button" className={button} disabled={!csvCount} onClick={() => void exportCsv()}>Baixar CSV</button><button type="button" className={button} disabled={!count} onClick={() => void report()}>Baixar relatório PDF</button></div>
+      <div className="flex flex-wrap items-center gap-3"><button type="button" className="admin-primary-action" disabled={!csvCount} onClick={() => void reviewDates()}>Enviar para revisão CSV</button><button type="button" className={button} disabled={!count} onClick={() => void add()}>Enviar {count} unidades à fila de fabricação</button><button type="button" className={button} disabled={!csvCount} onClick={() => void exportCsv()}>Baixar CSV</button><button type="button" className={button} disabled={!count} onClick={() => void report()}>Baixar relatório PDF</button></div>
     </fieldset>
+    {replaceReview && <ConfirmDialog title="Substituir revisão CSV?"
+      message="A revisão atual possui linhas pendentes. Abrir os novos prazos substituirá o rascunho, mas manterá a fila, os pedidos em observação e a planilha compartilhada."
+      confirmLabel="Abrir nova revisão" onCancel={() => finishReplace(false)} onConfirm={() => finishReplace(true)} />}
   </section>;
 }

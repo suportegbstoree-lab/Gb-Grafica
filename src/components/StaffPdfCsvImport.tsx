@@ -43,6 +43,7 @@ import type { LabelCategoryApi } from "../lib/staffLabelImport";
 import { labelBarcode, type LabelMatches, type LabelOrderMatch } from "../lib/staffLabelTracking";
 import { useStaffLabelMatches } from "../services/useStaffLabelMatches";
 import StaffLabelMatchStatus from "./StaffLabelMatchStatus";
+import { worksheetReview, worksheetUnitIdentity, type WorksheetSelection } from "../lib/workshopWorksheet";
 import { readProductionCsv, type ProductionUnit, type WorkshopProductionApi } from '../lib/workshopProduction';
 
 export interface StaffPdfCsvOrder {
@@ -67,6 +68,7 @@ export interface StaffPdfCsvOrder {
 }
 export interface StaffPdfCsvImportHandle {
   marketplaceReady: boolean;
+  reviewWorksheet(orders: WorksheetSelection[], days: string[], name: string, excluded: ReadonlySet<string>, confirmReplace: () => Promise<boolean>): Promise<boolean>;
   readMarketplace(row: StaffPdfCsvOrder["csvRow"]): { channel?: StaffPdfMarketplace; invalid?: true } | undefined;
   updateMarketplace(row: StaffPdfCsvOrder["csvRow"], channel: StaffPdfMarketplace): Promise<void>;
   updateText(row: StaffPdfCsvOrder["csvRow"], text: string): void;
@@ -82,6 +84,7 @@ export interface StaffPdfCsvNamePaste {
 }
 const input = "ui-field min-w-0 w-full border border-gray-700 bg-black";
 interface ObservedOrder {
+  sharedWorksheet?: true;
   production?: ProductionUnit;
   id: string;
   sourceId: string;
@@ -106,6 +109,7 @@ interface CsvDraft {
   labelIncomplete?: true;
   observations?: ObservedOrder[];
   source?: {
+    sharedWorksheet?: true;
     productionUnits?: Record<number, ProductionUnit>;
     id: string;
     name: string;
@@ -248,6 +252,27 @@ export default function StaffPdfCsvImport({
       return models.get(name);
     };
   }, [data.bases, data.layouts, source?.id]);
+  async function reviewWorksheet(orders: WorksheetSelection[], days: string[], name: string, excluded: ReadonlySet<string>, confirmReplace: () => Promise<boolean>) {
+    if (block) throw new Error("Aguarde a recuperação da revisão CSV.");
+    const skip = new Set(excluded);
+    for (const order of observations) if (order.production) skip.add(worksheetUnitIdentity(order.production.barcode, order.production.unitKey));
+    const { rows, units, models } = worksheetReview(orders, days, skip);
+    if (rows.length < 2) throw new Error("Nenhum pedido pendente para revisão nos prazos selecionados.");
+    // A review is a local draft, not a new import into production. Never replace
+    // unfinished edits silently; the shared worksheet and the queue remain intact.
+    if (source && pending.length && !await confirmReplace())
+      return false;
+    const headers = rows[0];
+    await csv.save(current => ({
+      ...emptyDraft, observations: current.observations, workbookReport: current.workbookReport,
+      hasHeader: true, columns: defaultStaffPdfCsvColumns(headers), overrides: models,
+      source: { id: crypto.randomUUID(), name, rows, width: headers.length, separator: ",",
+        quantityColumn: staffPdfQuantityColumn(headers), sharedWorksheet: true, productionUnits: units },
+    }));
+    setPage(0); setMessage(`${rows.length - 1} unidade(s) dos prazos selecionados encaminhada(s) para revisão.`); setError("");
+    setTable(true);
+    return true;
+  }
   async function useCsv(input: string, name: string, separator?: string, workbookId?: string) {
     const parsed = readStaffPdfCsv(input, separator);
     const [header, ...records] = parsed.rows;
@@ -309,12 +334,21 @@ export default function StaffPdfCsvImport({
     : [];
   const nameColumn = staffPdfNameColumn(headers);
   const marketplaceColumn = csv.value.marketplaceOverride ?? staffPdfMarketplaceColumn(headers, columns.marketplace);
-  function updateMarketplace({ sourceId, index }: StaffPdfCsvOrder["csvRow"], channel: StaffPdfMarketplace) {
+  function rowLink(index: number): StaffPdfCsvOrder["csvRow"] {
+    return { sourceId: source!.id, index, ...(source?.sharedWorksheet && source.productionUnits?.[index]
+      ? { sharedWorksheet: true as const, production: source.productionUnits[index] } : {}) };
+  }
+  function rowKey(index: number) {
+    const row = rowLink(index);
+    return row.sharedWorksheet && row.production ? worksheetUnitIdentity(row.production.barcode, row.production.unitKey) : row.sourceId + ":" + index;
+  }
+  function updateMarketplace({ sourceId, index, sharedWorksheet, production }: StaffPdfCsvOrder["csvRow"], channel: StaffPdfMarketplace) {
     return csv.save(current => {
       const active = current.source;
       const row = active?.rows[index];
-      if (active?.id !== sourceId || !row || (hasHeader && index === headerIndex) ||
-          lockedOrigins.has(sourceId + ":" + index)) return current;
+      if (active?.id !== sourceId || !row || Boolean(active.sharedWorksheet) !== Boolean(sharedWorksheet) ||
+          (sharedWorksheet && (!production || active.productionUnits?.[index]?.unitKey !== production.unitKey || active.productionUnits?.[index]?.barcode !== production.barcode)) ||
+          (hasHeader && index === headerIndex) || lockedOrigins.has(rowKey(index))) return current;
 
       const mapped = marketplaceColumn >= 0 && !isStaffPdfFiscalOriginHeader(headers[marketplaceColumn] ?? "")
         ? marketplaceColumn
@@ -339,13 +373,14 @@ export default function StaffPdfCsvImport({
   async function chooseMarketplace(row: StaffPdfCsvOrder["csvRow"], channel: StaffPdfMarketplace) {
     try {
       await updateMarketplace(row, channel);
-      if (queuedRows.has(row.sourceId + ":" + row.index)) await onMarketplace(row, channel);
+      if (queuedRows.has(rowKey(row.index))) await onMarketplace(row, channel);
     } catch (failure) {
       setError((failure as Error).message);
     }
   }
   React.useImperativeHandle(ref, () => ({
     marketplaceReady: csv.ready,
+    reviewWorksheet,
     readMarketplace({ sourceId, index }) {
       if (source?.id !== sourceId || (hasHeader && index === headerIndex)) return;
       const cells = source.rows[index];
@@ -356,12 +391,14 @@ export default function StaffPdfCsvImport({
     },
     updateMarketplace,
     isNameColumn: (row) => nameColumn >= 0 && row.sourceId === source?.id && row.textColumn === nameColumn,
-    updateText({ sourceId, index, textColumn }, text) {
+    updateText({ sourceId, index, textColumn, sharedWorksheet, production }, text) {
       if (textColumn === undefined) return;
       void csv.save((current) => {
         const source = current.source;
         const row = source?.rows[index];
-        if (source?.id !== sourceId || !row || textColumn >= source.width)
+        if (source?.id !== sourceId || !row || textColumn >= source.width ||
+            Boolean(source.sharedWorksheet) !== Boolean(sharedWorksheet) ||
+            (sharedWorksheet && (!production || source.productionUnits?.[index]?.unitKey !== production.unitKey || source.productionUnits?.[index]?.barcode !== production.barcode)))
           return current;
         const cells = [...row];
         cells[textColumn] = text;
@@ -370,7 +407,7 @@ export default function StaffPdfCsvImport({
         return { ...current, source: { ...source, rows } };
       });
     },
-  }), [source, nameColumn, csv.save, csv.ready, csv.value.marketplaceOverride, marketplaceColumn, hasHeader, headerIndex, lockedOrigins]);
+  }));
   React.useEffect(() => {
     if (!source?.ignoredColumns || !hasHeader) return;
     void csv.save((current) => {
@@ -407,7 +444,7 @@ export default function StaffPdfCsvImport({
   }, [imported, marketplaceColumn]);
   const added = new Set(csv.value.added);
   const pending = imported.filter(({ index }) =>
-    !added.has(index) && !queuedRows.has(`${source?.id}:${index}`),
+    !added.has(index) && !queuedRows.has(rowKey(index)) && !lockedOrigins.has(rowKey(index)),
   );
   const transferred = imported.length > 0 && pending.length === 0;
   const handedOffWorkbook = !busy && transferred && source?.workbookId;
@@ -419,7 +456,9 @@ export default function StaffPdfCsvImport({
   const barcodeIndex = csv.value.barcodeColumn ?? (hasHeader ? staffPdfBarcodeColumn(headers) : -1);
   const getBarcode = (row: string[], index: number) =>
     (codes[index] ?? row[barcodeIndex] ?? "").trim();
-  const productionData = React.useMemo(() => readProductionCsv([
+  const productionData = React.useMemo(() => source?.sharedWorksheet
+    ? { orders: [], units: source.productionUnits ?? {}, missingBarcode: 0, missingDeadline: 0 }
+    : readProductionCsv([
     ...imported,
     ...(source?.manualRows ?? []),
     ...observations.filter(order => order.sourceId === source?.id).map(order => ({ index: order.index, row: order.cells })),
@@ -434,7 +473,7 @@ export default function StaffPdfCsvImport({
   })), [productionSignature]);
   const routingSignature = JSON.stringify(worksheetRouting);
   React.useEffect(() => {
-    if (!source || !csv.ready || !manualOrders || !worksheetRouting.length) return;
+    if (!source || source.sharedWorksheet || !csv.ready || !manualOrders || !worksheetRouting.length) return;
     let live = true; setRoutingError('');
     const timer = setTimeout(() => {
       void saveRouting(source.id, worksheetRouting).catch(error => { if (live) setRoutingError(error.message || 'Não foi possível atualizar a separação das etiquetas.'); });
@@ -445,14 +484,14 @@ export default function StaffPdfCsvImport({
   const [productionStatus, setProductionStatus] = React.useState(''), [productionError, setProductionError] = React.useState('');
   const [productionRetry, setProductionRetry] = React.useState(0);
   React.useEffect(() => {
-    if (!source || !csv.ready || !production) return;
+    if (!source || source.sharedWorksheet || !csv.ready || !production) return;
     if (JSON.stringify(source.productionUnits ?? {}) !== JSON.stringify(productionData.units))
       void csv.save(current => current.source?.id === source.id ? {
         ...current, source: { ...current.source, productionUnits: productionData.units },
       } : current);
   }, [production, source, csv.ready, productionSignature]);
   React.useEffect(() => {
-    if (!source || !csv.ready || !production || !productionData.orders.length) return;
+    if (!source || source.sharedWorksheet || !csv.ready || !production || !productionData.orders.length) return;
     let live = true;
     setProductionError(''); setProductionStatus('Sincronizando pedidos com o painel de produção…');
     const timer = setTimeout(() => {
@@ -494,7 +533,7 @@ export default function StaffPdfCsvImport({
   function rowWarnings(row: string[], barcode: string, textColumn: number) {
     const missingFields = (blankText: boolean) =>
       headers.filter(
-        (_, column) => column !== marketplaceColumn && (
+        (_, column) => column !== marketplaceColumn && (!source?.sharedWorksheet || column !== staffPdfBuyerNoteColumn(headers)) && (
           column === textColumn ? blankText : !(column === barcodeIndex ? barcode : row[column]?.trim())
         ),
       );
@@ -512,7 +551,7 @@ export default function StaffPdfCsvImport({
     const text = (row[columns.text] || "").replace(/\r\n?/g, "\n").trim();
     const template = row[columns.template]?.trim() || "";
     const model =
-      override ??
+      source?.sharedWorksheet ? override : override ??
       (template
         ? resolveModel(template)
         : fallback);
@@ -535,8 +574,7 @@ export default function StaffPdfCsvImport({
       csvRow: {
         production: productionData.units[index],
         labelMatch:labelMatch(barcode),
-        sourceId: source!.id,
-        index,
+        ...rowLink(index),
         textColumn: columns.text,
         ...(nameColumn >= 0 && columns.text === nameColumn ? { textIsName: true } : {}),
         ...(marketplaceColumn >= 0 && !marketplace ? { marketplacePending: true as const } : {}),
@@ -548,7 +586,9 @@ export default function StaffPdfCsvImport({
           ? mold.layout.font_name
           : "",
       issue:
-        columns.text < 0
+        source?.sharedWorksheet && (!model || !source.productionUnits?.[index])
+          ? "Pedido manual ou vínculo pendente. Revise em Pedidos manuais ou Fazer planilha."
+          : columns.text < 0
           ? "Escolha a coluna de texto."
           : text.length > 500
             ? "O texto excede 500 caracteres."
@@ -589,7 +629,7 @@ export default function StaffPdfCsvImport({
     const selected = new Set(indices);
     if (!selected.size || indices.some(index => !source.rows[index]))
       throw new Error("A seleção mudou. Atualize a planilha.");
-    await onDeleteRows(indices.map(index => ({ sourceId: source.id, index })));
+    await onDeleteRows(indices.map(rowLink));
     await csv.save(current => {
       if (current.source?.id !== source.id) return current;
       const overrides = { ...current.overrides }, codes = { ...current.codes };
@@ -605,6 +645,9 @@ export default function StaffPdfCsvImport({
     pastedColumn?: number,
   ) {
     if (!source || block) throw new Error("Aguarde a operação atual.");
+    if (source.sharedWorksheet && revision && source.rows[index]?.some((cell, column) =>
+      column !== nameColumn && column !== marketplaceColumn && cell !== revision[column]))
+      throw new Error("Para alterar os dados do pedido compartilhado, corrija a planilha de origem. Nesta revisão, ajuste o nome ou a plataforma.");
     const cells = revision && formatNameCell(revision, nameColumn);
     const sameModel =
       cells &&
@@ -631,7 +674,7 @@ export default function StaffPdfCsvImport({
           )
         : undefined;
     const updated = await onReviseRow(
-      { sourceId: source.id, index },
+      rowLink(index),
       order && !order.issue ? order : undefined,
       pastedName,
     );
@@ -675,12 +718,13 @@ export default function StaffPdfCsvImport({
     cells[barcodeColumn] = getBarcode(row, index);
     const order: ObservedOrder = {
       production: productionData.units[index],
+      ...(source.sharedWorksheet ? { sharedWorksheet: true as const } : {}),
       id: `${source.id}:${index}`, sourceId: source.id, sourceName: source.name, separator: source.separator, index,
       headers: barcodeIndex < 0 ? [...headers, "barcode"] : headers,
       columns: { ...columns, marketplace: marketplaceColumn },
       barcodeColumn, quantityColumn, cells, note, model: overrides[index],
     };
-    await onReviseRow({ sourceId: source.id, index });
+    await onReviseRow(rowLink(index));
     await csv.save(current => {
       if (current.source?.id !== source.id || !current.source.rows[index]) return current;
       const rows = [...current.source.rows];
@@ -706,7 +750,7 @@ export default function StaffPdfCsvImport({
     const text = (cells[columns.text] || "").replace(/\r\n?/g, "\n").trim();
     const barcode = cells[barcodeColumn]?.trim() || "";
     const template = cells[columns.template]?.trim() || "";
-    const model = order.model ?? (template ? resolveModel(template) : fallback);
+    const model = order.sharedWorksheet ? order.model : order.model ?? (template ? resolveModel(template) : fallback);
     if (columns.text < 0 || text.length > 500 || !model?.baseId || !model.layoutId ||
       (barcode && !staffTrackingBarcode(barcode))) {
       throw new Error("Revise o campo de texto, o modelo e o rastreio do pedido antes de enviar.");
@@ -720,6 +764,7 @@ export default function StaffPdfCsvImport({
       ...model, text, barcode, marketplace,
       csvRow: {
         production: order.production,
+        ...(order.sharedWorksheet ? { sharedWorksheet: true as const } : {}),
         labelMatch:labelMatch(barcode),
         sourceId: order.sourceId, index: order.index, textColumn: columns.text,
         textIsName: columns.text === staffPdfNameColumn(headers),
@@ -818,7 +863,7 @@ export default function StaffPdfCsvImport({
           onClick={matching.retry}>Atualizar vínculos com etiquetas</button>
       </section>}
       <section className="space-y-4 rounded-2xl border border-gray-800 p-5">
-        {production && source && <div role="region" aria-label="Sincronização da produção" className="space-y-2 text-sm text-gray-400">
+        {production && source && !source.sharedWorksheet && <div role="region" aria-label="Sincronização da produção" className="space-y-2 text-sm text-gray-400">
           {productionStatus && <p role="status">{productionStatus}</p>}
           {productionData.missingBarcode > 0 && <p>{productionData.missingBarcode} linha(s) sem rastreio válido não podem ser identificadas no painel de produção.</p>}
           {productionData.missingDeadline > 0 && <p>{productionData.missingDeadline} linha(s) sem prazo válido. Esses pedidos não são classificados como pedidos de hoje ou atrasados.</p>}
@@ -859,6 +904,7 @@ export default function StaffPdfCsvImport({
             <legend className="mb-2 break-all text-sm font-bold">
               {source.name}
             </legend>
+            {source.sharedWorksheet && <p className="text-sm text-gray-400">Prazos selecionados da planilha compartilhada. Ajuste nomes e plataformas; os pedidos manuais e os vínculos pendentes não entram na fila automática. Excluir linhas desta revisão não exclui pedidos da planilha compartilhada.</p>}
             <button
               type="button"
               className="ui-button ui-button--secondary"
@@ -897,7 +943,7 @@ export default function StaffPdfCsvImport({
                   onClick={onReviewQueue}>Revisar fila principal</button>
               </div>
             ) : null}
-            <AdminHelp title="Ajustar colunas da planilha" open={columns.text < 0 || (columns.template < 0 && !fallback.baseId)}>
+            {!source.sharedWorksheet && <AdminHelp title="Ajustar colunas da planilha" open={columns.text < 0 || (columns.template < 0 && !fallback.baseId)}>
             <label className="block max-w-md text-sm">
               Coluna de rastreio / código de barras
               <select className={input} value={csv.value.barcodeColumn ?? -2} onChange={event=>{
@@ -975,7 +1021,7 @@ export default function StaffPdfCsvImport({
               Confira a coluna dos nomes, a base de cada pedido e o rastreio antes de adicionar à fila.
             </p>
             </>}
-            </AdminHelp>
+            </AdminHelp>}
             {!transferred && <>
             {!!preview.length && (
               <div className="max-h-[30rem] overflow-auto rounded-lg border border-gray-800">
@@ -1015,7 +1061,7 @@ export default function StaffPdfCsvImport({
                               className={input}
                               maxLength={80}
                               value={codes[row.index] ?? row.barcode}
-                              aria-label={`Rastreio do registro ${row.index + 1}`}
+                              aria-label={`Rastreio do registro ${row.index + 1}`} disabled={source.sharedWorksheet}
                               onChange={(e) => {
                                 const code = e.target.value;
                                 void csv.save((current) => ({
@@ -1045,7 +1091,7 @@ export default function StaffPdfCsvImport({
                         <td className="p-2">
                           <select
                             className={input}
-                            aria-label={`Base do registro ${row.index + 1}`}
+                            aria-label={`Base do registro ${row.index + 1}`} disabled={source.sharedWorksheet}
                             value={row.baseId}
                             onChange={(e) => {
                               const id = e.target.value;
@@ -1081,7 +1127,7 @@ export default function StaffPdfCsvImport({
                         <td className="p-2">
                           <select
                             className={input}
-                            aria-label={`Molde do registro ${row.index + 1}`}
+                            aria-label={`Molde do registro ${row.index + 1}`} disabled={source.sharedWorksheet}
                             value={row.layoutId}
                             onChange={(e) => {
                               const layoutId = e.target.value;
@@ -1135,7 +1181,7 @@ export default function StaffPdfCsvImport({
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
-                disabled={!pending.length}
+                disabled={!pending.length || Boolean(source.sharedWorksheet && !pending.some(({ row, index }) => !inspectRow(row, index, getBarcode(row, index), overrides[index]).issue))}
                 className="ui-button ui-button--primary disabled:opacity-40"
                 onClick={() => void addOrders()}
               >
@@ -1177,6 +1223,7 @@ export default function StaffPdfCsvImport({
         headers={observationColumn >= 0 ? observed.headers : [...observed.headers, observationHeader]}
         barcodeColumn={observed.barcodeColumn}
         quantityColumn={observed.quantityColumn}
+        editableColumns={observed.sharedWorksheet ? [staffPdfNameColumn(observed.headers), observed.columns.marketplace, noteColumn] : undefined}
         nameColumn={staffPdfNameColumn(observed.headers)}
         rows={[{ index: observed.index, cells: Array.from({ length: Math.max(observed.headers.length, noteColumn + 1) }, (_, i) => i === noteColumn ? observed.note : observed.cells[i] || "") }]}
         onRevise={async (_index, cells) => {
@@ -1204,7 +1251,8 @@ export default function StaffPdfCsvImport({
           onObserve={addObservation}
           onRevise={reviseRow}
           onDeleteRows={deleteRows}
-          onMarketplace={(index, channel) => chooseMarketplace({ sourceId: source.id, index }, channel)}
+          onMarketplace={(index, channel) => chooseMarketplace(rowLink(index), channel)}
+          editableColumns={source.sharedWorksheet ? [nameColumn, marketplaceColumn] : undefined}
           onDownload={downloadReviewed}
           rows={imported.map(({ row, index }) => {
             const cells = [...row];
@@ -1214,7 +1262,7 @@ export default function StaffPdfCsvImport({
               index,
               cells,
               marketplace: staffPdfMarketplace(row[marketplaceColumn] ?? ""),
-              marketplaceLocked: lockedOrigins.has(source.id + ":" + index),
+              marketplaceLocked: lockedOrigins.has(rowKey(index)),
               labelMatch:labelMatch(getBarcode(row,index)),
             };
           })}

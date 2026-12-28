@@ -296,3 +296,46 @@ test('Fazer planilha exporta pedidos sem etiqueta por prazo e limpa pendências 
   const remaining = parseStaffPdfCsv((await download(page, 'Baixar CSV')).bytes.toString('utf8'));
   expect(remaining.slice(1).map(row => row[1])).toEqual(['BR00000000011','BR00000000011']);
 });
+
+test('Fazer planilha abre revisão somente dos prazos escolhidos sem reimportar as unidades compartilhadas', async ({ page, request }) => {
+  const scope = randomUUID(), root = '/__e2e/manual/' + scope;
+  await page.goto('/__e2e/manual-orders?labels&scope=' + scope);
+  await expect(page.getByLabel('Arquivo XLSX', { exact: true })).toBeEnabled();
+  await page.getByLabel('Arquivo XLSX', { exact: true }).setInputFiles({ name: 'Prazos.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: workbook([
+    ['001', 'Kit de teste', '0001234567890000', 'ANA', '2026-12-23', '2', 'Shopee'],
+    ['002', 'Kit de teste', '0001234567890001', 'EVA', '2026-12-24', '1', 'Shopee'],
+    ['003', 'SEM BASE', '0001234567890002', 'MARIA', '2026-12-23', '1', 'Shopee'],
+  ]) });
+  await page.getByRole('button', { name: 'Importar pedidos da planilha' }).click();
+  await expect(page.getByText('3 pedidos importados.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Ir para Oficina de PDFs' }).click();
+  await area(page, 'Fazer planilha', 'csv');
+  await page.getByRole('checkbox', { name: /23\/12\/2026/ }).check();
+  const synchronizations: string[] = [];
+  page.on('request', req => { if (/\/production\/import|\/manual-orders\/worksheet$/.test(req.url())) synchronizations.push(req.url()); });
+  await page.getByRole('button', { name: 'Enviar para revisão CSV', exact: true }).click();
+  const review = page.getByRole('dialog', { name: 'Planilha dos pedidos importados' });
+  await expect(review.getByTestId('import-review-order')).toHaveCount(3);
+  await expect(review.getByText('0001234567890001', { exact: true })).toHaveCount(0);
+  const automatic = review.getByTestId('import-review-order').filter({ hasText: '0001234567890000' }).first();
+  await automatic.getByRole('button', { name: 'Editar linha' }).click();
+  await automatic.getByLabel('nome, linha 2', { exact: true }).fill('Ana Revisada');
+  await automatic.getByRole('button', { name: 'Salvar linha' }).click();
+  await expect(automatic.getByText('Ana Revisada', { exact: true })).toBeVisible();
+  await review.getByRole('button', { name: 'Fechar', exact: true }).click();
+  await page.getByRole('button', { name: 'Enviar todos os pedidos válidos à fila' }).click();
+  await page.getByRole('button', { name: 'Revisar fila principal' }).click();
+  await expect(page.getByRole('article')).toHaveCount(2);
+  await expect(page.getByRole('article').filter({ hasText: 'Ana Revisada' })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Processar fila', exact: true }).click();
+  await expect.poll(async () => (await (await request.get(root + '/inspect')).json()).items.filter((item: any) => item.status === 'ready').length, { timeout: 60000 }).toBe(2);
+  expect(synchronizations).toEqual([]);
+  await area(page, 'Fazer planilha', 'csv');
+  await expect(page.getByText('1 pedidos disponíveis')).toBeVisible();
+  await page.getByRole('checkbox', { name: /24\/12\/2026/ }).check();
+  await page.getByRole('checkbox', { name: /23\/12\/2026/ }).uncheck();
+  await page.getByRole('button', { name: 'Enviar para revisão CSV', exact: true }).click();
+  await page.getByRole('alertdialog', { name: 'Substituir revisão CSV?' }).getByRole('button', { name: 'Abrir nova revisão' }).click();
+  await expect(review.getByTestId('import-review-order')).toHaveCount(1);
+  await expect(review.getByText('0001234567890001', { exact: true })).toBeVisible();
+});

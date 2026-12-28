@@ -3,7 +3,7 @@ import { UNCATEGORIZED_PDFS } from './staffPdfCategory.js';
 import type { StaffPdfBase, StaffPdfLayoutView } from './staffPdf.js';
 import type { StaffWorkbookConversion } from './staffWorkbookConversion.js';
 import { staffPdfMarketplace } from './staffPdfMarketplace.js';
-import { readProductionCsv, type ProductionImportOrder } from './workshopProduction.js';
+import { readProductionCsv, type ProductionImportOrder, type ProductionUnit } from './workshopProduction.js';
 
 export interface WorksheetUnit { unitKey: string; sku: string; text: string }
 export interface WorksheetOrder extends Omit<ProductionImportOrder, 'units'> { items: WorksheetUnit[]; marketplacePending?: true }
@@ -70,3 +70,31 @@ export function worksheetResolver(library: WorksheetLibrary) {
   };
 }
 export const worksheetUnitIdentity = (barcode: string, unitKey: string) => JSON.stringify([barcode, unitKey]);
+
+/** Build a review of the chosen dates without round-tripping through CSV serialization.
+ * Preserve the original unit and worksheet version even when only one of several
+ * identical items remains or has been selected. Only automatic routes get recipes. */
+export function worksheetReview(orders: WorksheetSelection[], days: readonly string[], excluded: ReadonlySet<string>) {
+  const seen = new Set(excluded);
+  const selected = orders.filter(order => order.route !== 'finished' && days.includes(order.dueDay ?? '')).map(order => ({
+    ...order, csvItems: (order.csvItems ?? order.items).filter(item => {
+      const key = worksheetUnitIdentity(order.barcode, item.unitKey);
+      if (seen.has(key)) return false;
+      seen.add(key); return true;
+    }),
+  })).filter(order => order.csvItems.length);
+  const rows = worksheetCsvRows(selected);
+  const units: Record<number, ProductionUnit> = {};
+  const models: Record<number, { baseId: string; layoutId: string }> = {};
+  let index = 1;
+  for (const order of selected) {
+    const recipes = new Map(order.route === 'automatic' ? order.items.map(item => [item.unitKey, item]) : []);
+    for (const item of order.csvItems) {
+      units[index] = { barcode: order.barcode, unitKey: item.unitKey, worksheetVersion: order.version };
+      const recipe = recipes.get(item.unitKey);
+      if (recipe) models[index] = { baseId: recipe.baseId, layoutId: recipe.layoutId };
+      index++;
+    }
+  }
+  return { rows, units, models };
+}

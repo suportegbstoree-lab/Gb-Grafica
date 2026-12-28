@@ -23,11 +23,13 @@ export default function StaffPdfImportTable({
   initiallyEditing = false,
   title = "Planilha dos pedidos importados",
   showLabelMatches = false,
+  editableColumns,
 }: {
   name: string;
   headers: string[];
   rows: { index: number; cells: string[]; marketplace?: StaffPdfMarketplace; marketplaceLocked?: boolean; labelMatch?:LabelOrderMatch }[];
   showLabelMatches?:boolean;
+  editableColumns?: readonly number[];
   barcodeColumn: number;
   nameColumn: number;
   quantityColumn: number;
@@ -283,7 +285,7 @@ export default function StaffPdfImportTable({
                           data-review-label={header}
                           className="whitespace-pre-wrap"
                         >
-                          {draft && position !== quantityColumn ? (
+                          {draft && position !== quantityColumn && (!editableColumns || editableColumns.includes(position)) ? (
                             <textarea
                               rows={2}
                               disabled={applying}

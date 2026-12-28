@@ -5,8 +5,8 @@ import { getAdminServices } from '../src/server/firebaseAdmin.js';
 import { touchManualDesigns } from '../src/server/workshopManualSignals.js';
 import { uploadBatch } from '../src/lib/uploadBatch.js';
 
-const labelCollections = ['_staffLabelImports', '_staffLabelBarcodeIndex', '_staffLabelImportHistory'] as const;
-const storagePrefix = 'staff-label-imports/';
+export const labelCollections = ['_staffLabelImports', '_staffLabelBarcodeIndex', '_staffLabelImportHistory'] as const;
+export const storagePrefix = 'staff-label-imports/';
 const usage = 'Uso: npm run labels:reset -- [--apply=PROJETO/BANCO/BUCKET]';
 type Services = Pick<ReturnType<typeof getAdminServices>, 'db' | 'bucket'>;
 
@@ -109,7 +109,7 @@ export async function runLabelReset(
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  void runLabelReset(process.argv.slice(2)).catch((error: unknown) => {
+  void import('./reset.js').then(({ runReset }) => runReset(process.argv[2] === '--help' ? ['--help'] : ['--labels', ...process.argv.slice(2)])).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : 'Falha na limpeza das etiquetas.');
     process.exitCode = 1;
   });

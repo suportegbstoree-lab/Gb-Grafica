@@ -125,7 +125,8 @@ service cloud.firestore {
       allow write: if false;
     }
     match /_workshopProductionEvents/{id} {
-      allow read: if can('production.view') || can('production.manage') || can('documents.generate');
+      allow read: if can('production.view') || can('production.manage') || can('documents.generate') ||
+        (id == 'reset-control' && (can('checkout.operate') || can('checkout.manage')));
       allow write: if false;
     }
     match /_workshopCheckoutSessions/{id} {

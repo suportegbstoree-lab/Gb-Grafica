@@ -36,6 +36,20 @@ async function transaction<T>(
   });
 }
 
+/** Remove only this employee's obsolete workspace namespaces, never another user's drafts. */
+export async function clearOldStaffPdfDrafts(owner: string, currentOwner: string) {
+  await transaction<void>("readwrite", (store) => {
+    const cursor = store.openKeyCursor();
+    cursor.onsuccess = () => {
+      const row = cursor.result;
+      if (!row) return;
+      const key = Array.isArray(row.primaryKey) ? row.primaryKey[0] : undefined;
+      if (typeof key === "string" && key !== currentOwner && (key === owner || key.startsWith(owner + ":reset:"))) store.delete(row.primaryKey);
+      row.continue();
+    };
+  });
+}
+
 type Change<T> = (previous: T) => T;
 type QueueRecord = { id: string; original?: Blob; status: string };
 

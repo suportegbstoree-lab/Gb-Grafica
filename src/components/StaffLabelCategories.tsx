@@ -149,9 +149,10 @@ function IdentifyLabel({
   );
 }
 
-export default function StaffLabelCategories({ api, owner, library=staffPdfApi }: {
+export default function StaffLabelCategories({ api, owner, worksheetOwner=owner, library=staffPdfApi }: {
   api: LabelCategoryApi;
   owner?: string;
+  worksheetOwner?: string;
   library?: Pick<StaffPdfApi,"list" | "manualOrders">;
 }) {
   const [headers, setHeaders] = React.useState<LabelArchiveHeader[]>([]);
@@ -490,7 +491,7 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
   return (
     <section aria-label="Importação de etiquetas" className="space-y-4">
       <h3 className="text-lg font-bold">Importar etiquetas</h3>
-      {library.manualOrders?.importSharedWorksheet && <WorkshopWorksheetImport api={library} owner={owner} disabled={busy} />}
+      {library.manualOrders?.importSharedWorksheet && <WorkshopWorksheetImport api={library} owner={worksheetOwner} disabled={busy} />}
       <label
         className={
           button +
@@ -904,10 +905,10 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                 {[...directory.categories]
                   .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
                   .map((c) => (
-                    <li key={c.id} className="flex flex-wrap items-center gap-2">
+                    <li key={c.id} className="flex min-w-0 items-center justify-between gap-3 rounded-lg border border-gray-800 p-3">
                       {editing?.id === c.id ? (
                         <form
-                          className="flex flex-wrap gap-2"
+                          className="flex w-full min-w-0 flex-wrap items-center gap-2"
                           onSubmit={(e) => {
                             e.preventDefault();
                             void run("Salvando categoria…", async () => {
@@ -934,25 +935,27 @@ export default function StaffLabelCategories({ api, owner, library=staffPdfApi }
                         </form>
                       ) : (
                         <>
-                          <span>{c.name}</span>
-                          <button
-                            className={ADMIN_ICON_ACTION}
-                            disabled={busy}
-                            aria-label={"Editar categoria " + c.name}
-                            onClick={() => {
-                              setEditing(c);
-                              setEditName(c.name);
-                            }}
-                          ><Edit2 size={16} aria-hidden="true" /></button>
-                          <button
-                            className={ADMIN_DELETE_ACTION}
-                            disabled={busy}
-                            aria-label={"Excluir categoria " + c.name}
-                            onClick={() => {
-                              setError("");
-                              setRemoval({ kind: "category", category: c });
-                            }}
-                          ><Trash2 size={16} aria-hidden="true" /></button>
+                          <span className="min-w-0 break-words font-medium">{c.name}</span>
+                          <div className="flex shrink-0 gap-1">
+                            <button
+                              className={ADMIN_ICON_ACTION}
+                              disabled={busy}
+                              type="button" title="Editar categoria" aria-label={"Editar categoria " + c.name}
+                              onClick={() => {
+                                setEditing(c);
+                                setEditName(c.name);
+                              }}
+                            ><Edit2 size={16} aria-hidden="true" /></button>
+                            <button
+                              className={ADMIN_DELETE_ACTION}
+                              disabled={busy}
+                              type="button" title="Excluir categoria" aria-label={"Excluir categoria " + c.name}
+                              onClick={() => {
+                                setError("");
+                                setRemoval({ kind: "category", category: c });
+                              }}
+                            ><Trash2 size={16} aria-hidden="true" /></button>
+                          </div>
                         </>
                       )}
                     </li>
