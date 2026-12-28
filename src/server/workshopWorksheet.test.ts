@@ -267,7 +267,7 @@ test('SKU de marketplace + variação: vínculo cadastrado depois do XLSX preval
   const first = routed.find(o => o.barcode === entries[0].barcode)!;
   assert.equal(first.version, initial.find(o => o.barcode === first.barcode)!.version);
   assert.equal(first.items[0].baseId, baseId);
-  assert.equal(routed.find(o => o.barcode === entries[1].barcode)!.route, 'unlinked');
+  assert.equal(routed.find(o => o.barcode === entries[1].barcode)!.items[0].baseId, 'f'.repeat(32));
   bind('Cristã 09', 'f'.repeat(32), 'four');
   assert.equal((await f.list()).find(o => o.barcode === entries[1].barcode)!.items[0].baseId, 'f'.repeat(32));
   assert.equal(routed.find(o => o.barcode === entries[2].barcode)!.items[0].baseId, 'f'.repeat(32));
@@ -299,7 +299,7 @@ test('XLSX antigo recupera somente a variação inequívoca da etiqueta ativa, s
   assert.equal((await manualOrderStatus(f.db, ambiguous.barcode)).route, 'manual');
 });
 
-test('etiqueta com SKU sem vínculo ou base sem molde fica manual mesmo com identificação no XLSX; vínculo atualizado libera o CSV', async () => {
+test('receita válida por nome dispensa vínculo duplicado; base sem molde e remoção explícita continuam manuais', async () => {
   const { labelBaseIdentity } = await import('../lib/staffLabelImport.js');
   const { touchWorksheetLibrary } = await import('./workshopManualSignals.js');
   const f = fixture(), item = order('BR900000001', 'Kit');
@@ -313,7 +313,7 @@ test('etiqueta com SKU sem vínculo ou base sem molde fica manual mesmo com iden
     assert.equal((await manualOrderStatus(f.db, item.barcode)).manualPending, expected === 'manual');
     assert.equal((await readManualDesignMetrics(f.db, '2026-12-22')).pending, expected === 'manual' ? 1 : 0);
   };
-  await check('manual');
+  await check('automatic');
   const path = '_staffLabelBaseBindings/test';
   const binding = { identity: labelBaseIdentity(product), baseId };
   f.docs.set(path, binding);
@@ -327,4 +327,68 @@ test('etiqueta com SKU sem vínculo ou base sem molde fica manual mesmo com iden
   f.docs.set(path, { ...binding, baseId: null });
   await f.db.runTransaction(async tx => { touchWorksheetLibrary(f.db, tx); });
   await check('manual');
+});
+
+
+test('508 rastreios com produtos reais na etiqueta: 267 receitas identificadas, 241 manuais, sem criar vínculos redundantes', async () => {
+  const { labelBaseIdentity } = await import('../lib/staffLabelImport.js');
+  const f = fixture();
+  const records = Array.from({ length: 508 }, (_, i) => order('BR' + String(900000000 + i), i < 134 ? 'Kit' : i < 201 ? '1738216223545132888' : i < 267 ? 'SKU PLANILHA' : 'SEM BASE'));
+  for (const [i, item] of records.entries()) {
+    const page = f.label(item.barcode);
+    const product = i < 134 ? { sku: 'MARKETPLACE' + i, description: 'Título do anúncio', variation: 'Opção de capa' }
+      : i < 201 ? { sku: '1738216223545132888', description: 'Título do anúncio', variation: 'Kit' }
+      : i < 267 ? { sku: 'SKU ETIQUETA', description: 'Título do anúncio', variation: 'Opção A' }
+      : { sku: 'MANUAL' + i, description: 'Personalizado', variation: '' };
+    if (i >= 134 && i < 201) item.items[0].variation = 'Kit';
+    if (i === 201) f.docs.set('_staffLabelBaseBindings/link', { identity: labelBaseIdentity(product), baseId });
+    f.docs.set(page, { number: i + 1, state: 'ready', label: { tracking: { barcode: item.barcode }, products: [product] } });
+  }
+  for (let start = 0; start < records.length; start += 25) await f.save(records.slice(start, start + 25));
+  const results = await f.list();
+  assert.equal(results.filter(row => row.route === 'automatic').length, 267);
+  assert.equal(results.filter(row => row.route === 'manual').length, 241);
+  assert.ok(results.filter(row => row.route === 'manual').every(row => row.routingIssue === 'Sem base e molde válidos'));
+  assert.equal(worksheetCsvRows(results).length, 268);
+  assert.equal((await readManualDesignMetrics(f.db, '2026-12-22')).pending, 241);
+  for (const i of [0, 134, 201, 266]) {
+    const item = records[i], row = results.find(row => row.barcode === item.barcode)!;
+    assert.equal((await manualOrderStatus(f.db, item.barcode)).manualPending, false);
+    const binding = productionBinding({ barcode: item.barcode, unitKey: item.items[0].unitKey }, item.barcode)!;
+    await f.db.runTransaction(tx => prepareWorksheetBatch(f.db, tx, { barcode: item.barcode, baseId, layoutId }, binding, undefined, row.version));
+    await assert.rejects(checkManualOrder(f.db, item.barcode), /planilha/);
+  }
+  assert.equal((await manualOrderStatus(f.db, records[507].barcode)).manualPending, true);
+  assert.equal([...f.docs.keys()].filter(path => path.startsWith('_staffLabelBaseBindings/')).length, 1);
+});
+
+test('vínculo explícito da etiqueta seleciona receita pelo rastreio; variantes conflitantes e molde de outra base não são adivinhados', async () => {
+  const { labelBaseIdentity } = await import('../lib/staffLabelImport.js');
+  const f = fixture(), a = order('BR900001010', 'ALIAS'), b = order('BR900001011', 'Kit'), c = order('BR900001012', 'NUM'),
+    d = order('BR900001013', 'Kit'), mixed = order('BR900001014', 'Kit');
+  f.base('Outro', 'e'.repeat(32), 'f'.repeat(32));
+  const valid = { sku: 'NUM', description: 'Anúncio', variation: 'Azul' };
+  const invalid = { sku: 'NUM', description: 'Anúncio', variation: 'Rosa' };
+  const removed = { sku: 'REMOVIDO', description: 'Anúncio', variation: '' };
+  const unidentified = { sku: 'SEM-MOLDE', description: 'Anúncio', variation: '' };
+  const set = (item: WorksheetOrder, products: typeof valid[]) => {
+    const page = f.label(item.barcode);
+    f.docs.set(page, { state: 'ready', label: { tracking: { barcode: item.barcode }, products } });
+  };
+  f.docs.set('_staffLabelBaseBindings/valid', { identity: labelBaseIdentity(valid), baseId });
+  f.docs.set('_staffLabelBaseBindings/removed', { identity: labelBaseIdentity(removed), baseId: null });
+  f.docs.set('_staffPdfBases/' + 'd'.repeat(32), { status: 'ready', name: 'SemMolde.pdf', pageCount: 1 });
+  f.docs.set('_staffLabelBaseBindings/invalid', { identity: labelBaseIdentity(unidentified), baseId: 'd'.repeat(32) });
+  set(a, [valid]); set(b, [removed]); set(c, [invalid]);
+  c.items[0].variation = 'Azul';
+  set(d, [unidentified]); set(mixed, [valid, unidentified]);
+  mixed.items.push(order(mixed.barcode, 'Outro').items[0]);
+  await f.save([a, b, c, d, mixed]);
+  const result = await f.list();
+  for (const item of [b, c, d, mixed]) {
+    assert.equal(result.find(row => row.barcode === item.barcode)!.route, 'manual');
+    assert.equal((await manualOrderStatus(f.db, item.barcode)).manualPending, true);
+  }
+  assert.equal(result.find(row => row.barcode === a.barcode)!.items[0].baseId, baseId);
+  assert.equal(worksheetCsvRows(result).length, 2);
 });

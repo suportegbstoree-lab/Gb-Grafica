@@ -20,6 +20,7 @@ export interface WorksheetSelection extends Omit<WorksheetRecord, 'items'> {
   labelLinked?: boolean;
   labelMatches?: LabelReference[];
   clearable?: boolean;
+  routingIssue?: string;
 }
 export interface WorksheetClearTarget { barcode: string; version: number }
 export interface WorksheetClearResult { removed: string[]; skipped: { barcode: string; reason: string }[] }
@@ -61,55 +62,136 @@ export function worksheetOrders(conversion: StaffWorkbookConversion): WorksheetO
 // Older XLSX imports did not retain the variation. Recover it only when the
 // matching label identifies exactly one variation for this SKU.
 export function worksheetVariation(item: WorksheetUnit, products: readonly LabelProduct[] = []) {
-  if (item.variation !== undefined) return item.variation;
+  if (item.variation?.trim()) return item.variation;
   if (!item.sku.trim()) return;
   const sku = labelProductIdentity({ sku: item.sku, description: '', variation: '' });
   const candidates = new Map<string, string>();
   for (const product of products) if (labelProductIdentity(product) === sku)
     candidates.set(labelBaseIdentity(product), product.variation);
   if (candidates.size === 1) return candidates.values().next().value;
+  if (!candidates.size) return item.variation;
 }
 
-const resolverCache = new WeakMap<WorksheetLibrary, (sku: string, variation?: string, requireBinding?: boolean, description?: string) => Omit<WorksheetJob, keyof WorksheetUnit> | undefined>();
-export function worksheetResolver(library: WorksheetLibrary) {
+type Recipe = Omit<WorksheetJob, keyof WorksheetUnit>;
+type Resolver = ((sku: string, variation?: string, description?: string) => Recipe | undefined) & {
+  bindingFor(sku: string, variation?: string, description?: string): string | null | undefined;
+};
+const resolverCache = new WeakMap<WorksheetLibrary, Resolver>();
+export function worksheetResolver(library: WorksheetLibrary): Resolver {
   const existing = resolverCache.get(library);
   if (existing) return existing;
-  const cache = new Map<string, Omit<WorksheetJob, keyof WorksheetUnit> | undefined>();
+  const cache = new Map<string, Recipe | undefined>();
   const clean = createStaffSkuMatcher(library.layouts);
   const bases = new Map(library.bases.map(base => [base.id, base]));
+  const layouts = new Map(library.layouts.map(layout => [layout.id, layout]));
   const bindings = library.bindings ?? {};
   const linkedSkus = new Set(Object.keys(bindings).flatMap(identity => {
     try { const [product] = JSON.parse(identity); return typeof product === 'string' ? [product] : []; } catch { return []; }
   }));
-  const byName = (name: string, allowed = library.bases) =>
-    resolveStaffPdfCsvModel(name, allowed, library.layouts) ?? resolveStaffPdfCsvModel(clean(name), allowed, library.layouts);
-  const resolve = (sku: string, variation?: string, requireBinding = false, description = '') => {
+  const bindingFor = (sku: string, variation?: string, description = '') =>
+    bindings[labelBaseIdentity({ sku, description, variation: variation ?? '' })];
+  const nameCache = new Map<string, Recipe | undefined>();
+  const findByName = (name: string, allowed: StaffPdfBase[]): Recipe | undefined => {
+    if (!name.trim()) return;
+    const result = resolveStaffPdfCsvModel(name, allowed, library.layouts) ?? resolveStaffPdfCsvModel(clean(name), allowed, library.layouts);
+    const base = result && bases.get(result.baseId), layout = result && layouts.get(result.layoutId);
+    if (!base || !layout) return;
+    // A name match must never override a mold's actual base association.
+    const normalized = (value: string) => value.normalize('NFC').toLocaleLowerCase('pt-BR');
+    if (layout.layout.base_id ? layout.layout.base_id !== base.id : layout.layout.base_pdf_name &&
+        normalized(layout.layout.base_pdf_name) !== normalized(staffPdfSourceName(base))) return;
+    return { baseId: base.id, layoutId: layout.id, category: base.category || (base.source === 'catalog' ? 'Produtos' : UNCATEGORIZED_PDFS), modelName: layout.name };
+  };
+  const byName = (name: string, allowed = library.bases): Recipe | undefined => {
+    const key = JSON.stringify([name.trim(), allowed === library.bases ? null : allowed.map(base => base.id)]);
+    if (!nameCache.has(key)) nameCache.set(key, findByName(name.trim(), allowed));
+    return nameCache.get(key);
+  };
+  const resolve = Object.assign((sku: string, variation?: string, description = '') => {
     if (library.truncated || (!sku.trim() && !variation?.trim() && !description.trim())) return;
-    const product = { sku, description, variation: variation ?? '' };
-    const identity = labelBaseIdentity(product);
-    const key = JSON.stringify([sku, variation, requireBinding, description]);
+    const key = JSON.stringify([sku, variation, description]);
     if (!cache.has(key)) {
-      const bound = variation !== undefined || requireBinding ? bindings[identity] : undefined;
-      let model: ReturnType<typeof resolveStaffPdfCsvModel>;
-      if (bound) {
+      const bound = bindingFor(sku, variation, description);
+      let model: Recipe | undefined;
+      if (typeof bound === 'string') {
         const base = bases.get(bound);
-        // A binding selects the base; it never authorizes another base or an ambiguous mold.
-        if (base) model = byName(staffPdfSourceName(base), [base]) ?? byName(base.name, [base]);
-      } else if (requireBinding || Object.hasOwn(bindings, identity) || linkedSkus.has(labelProductIdentity(product))) {
-        // An unbound/removed variation or ambiguous legacy row must never guess another model.
-        model = undefined;
-      } else {
-        model = byName(variation?.trim() || sku) ?? (!linkedSkus.has(labelProductIdentity(product)) ? byName(sku) : undefined);
+        // A saved link is authoritative; select a valid named mold on that base,
+        // even if the description or SKU printed on the label differs from XLSX.
+        if (base) model = byName(variation ?? '', [base]) ?? byName(sku, [base]) ?? byName(staffPdfSourceName(base), [base]) ?? byName(base.name, [base]);
+      } else if (bound === undefined) {
+        // A distinct variant with its own valid base + mold is not manual merely
+        // because another variation of the same marketplace SKU has a saved link.
+        model = byName(variation ?? '');
+        if (!model && !linkedSkus.has(labelProductIdentity({ sku, description, variation: variation ?? '' })))
+          model = byName(sku || description);
       }
-      const base = model && bases.get(model.baseId);
-      const layout = model && library.layouts.find(item => item.id === model.layoutId);
-      cache.set(key, base && layout ? { ...model!, category: base.category || (base.source === 'catalog' ? 'Produtos' : UNCATEGORIZED_PDFS),
-        modelName: layout.name } : undefined);
+      // Explicit removal (null), missing bound base and missing mold all remain manual.
+      cache.set(key, model);
     }
     return cache.get(key);
-  };
+  }, { bindingFor });
   resolverCache.set(library, resolve);
   return resolve;
+}
+
+const sameRecipe = (a: Recipe | undefined, b: Recipe | undefined) =>
+  Boolean(a && b && a.baseId === b.baseId && a.layoutId === b.layoutId);
+
+/** Reconcile the two descriptions of the same tracked order. A valid recipe
+ * may come from either source, but an explicit invalid/removed link is never
+ * bypassed. For multiple products, do not guess which product an alias belongs to. */
+export function worksheetRecipes(items: readonly WorksheetUnit[], products: readonly LabelProduct[], resolve: Resolver, onIssue: (reason: string) => void = () => {}): Map<string, Recipe> | undefined {
+  const fail = (reason: string) => { onIssue(reason); return undefined; };
+  const unique = [...new Map(products.map(product => [labelBaseIdentity(product), product])).values()];
+  const labels = unique.map(product => ({
+    product, identity: labelBaseIdentity(product), sku: labelProductIdentity(product),
+    binding: resolve.bindingFor(product.sku, product.variation, product.description),
+    recipe: resolve(product.sku, product.variation, product.description),
+  }));
+  const invalidLink = labels.find(label => label.binding !== undefined && !label.recipe);
+  if (invalidLink) return fail(invalidLink.binding === null ? 'Vínculo removido' : 'Base vinculada sem molde válido ou indisponível');
+  const distinct = new Set(items.map(item => labelBaseIdentity({ sku: item.sku, description: '', variation: item.variation ?? '' })));
+  const covered = new Set<string>();
+  const result = new Map<string, Recipe>();
+  for (const item of items) {
+    const sku = labelProductIdentity({ sku: item.sku, description: '', variation: '' });
+    const sameSku = item.sku.trim() ? labels.filter(label => label.sku === sku) : [];
+    const variation = worksheetVariation(item, unique);
+    // A historical row with no variation cannot identify one of several variants.
+    if (!variation?.trim() && sameSku.length > 1) return fail('Variação ambígua');
+    const identity = labelBaseIdentity({ sku: item.sku, description: '', variation: variation ?? '' });
+    const binding = resolve.bindingFor(item.sku, variation);
+    const recipe = resolve(item.sku, variation);
+    if (binding !== undefined && !recipe) return fail(binding === null ? 'Vínculo removido' : 'Base vinculada sem molde válido ou indisponível');
+    const exact = sameSku.find(label => label.identity === identity);
+    const compatible = sameSku.length === 1 && (!variation?.trim() || !sameSku[0].product.variation.trim()) ? sameSku[0] : undefined;
+    // The tracking code plus one distinct product on each source establishes
+    // correspondence even if one source uses an internal SKU and the other a marketplace SKU.
+    const sole = distinct.size === 1 && labels.length === 1 &&
+      (!sameSku.length || (typeof labels[0].binding === 'string' && binding === undefined && (!recipe || sameRecipe(recipe, labels[0].recipe))))
+      ? labels[0] : undefined;
+    const byRecipe = labels.filter(label => sameRecipe(label.recipe, recipe));
+    const matched = exact ?? compatible ?? sole ?? (byRecipe.length === 1 ? byRecipe[0] : undefined);
+    let selected = recipe;
+    if (matched) {
+      if (recipe && matched.recipe && !sameRecipe(recipe, matched.recipe)) {
+        if (matched.binding !== undefined && binding === undefined) selected = matched.recipe;
+        else if (binding === undefined || matched.binding !== undefined) return fail('Receitas diferentes na etiqueta e no XLSX');
+      } else selected = matched.recipe ?? recipe;
+      if (!selected) return fail('Sem base e molde válidos');
+      covered.add(matched.identity);
+    } else if (labels.length) {
+      // Equal recipes may be shared between several explicitly linked variants;
+      // otherwise an unrelated label item must not authorize this worksheet row.
+      if (!recipe || !byRecipe.length) return fail('Produto ou variação sem correspondência segura');
+      byRecipe.forEach(label => covered.add(label.identity));
+    }
+    if (!selected) return fail('Sem base e molde válidos');
+    result.set(item.unitKey, selected);
+  }
+  // An unresolved extra product on the label must still prevent automatic production.
+  if (labels.some(label => !label.recipe && !covered.has(label.identity))) return fail('Outro produto da etiqueta sem base e molde válidos');
+  return result;
 }
 export const worksheetUnitIdentity = (barcode: string, unitKey: string) => JSON.stringify([barcode, unitKey]);
 

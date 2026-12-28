@@ -122,7 +122,8 @@ export default function StaffLabelBaseLinks({
   }
   const resolve = React.useMemo(() => worksheetResolver({ ...recipeLibrary, bindings: Object.fromEntries(Object.keys(links).map(key => [key, links[key].baseId])) }), [recipeLibrary, links]);
   if (!groups.size) return null;
-  const automated = (group: ProductGroup) => Boolean(links[group.identity]?.available && resolve(group.product.sku, group.product.variation, true, group.product.description));
+  const recipe = (group: ProductGroup) => resolve(group.product.sku, group.product.variation, group.product.description);
+  const automated = (group: ProductGroup) => Boolean(recipe(group) && (!links[group.identity] || links[group.identity].available));
   const pending = [...groups.values()].filter(group => !automated(group)).length;
   const options = bases.map((base) => ({
     id: base.id,
@@ -132,11 +133,11 @@ export default function StaffLabelBaseLinks({
   return (
     <details className="rounded-xl border border-gray-700 p-4">
       <summary className="cursor-pointer font-semibold">
-        Vínculos com bases · {loading ? "carregando…" : pending + " manual(is)"}
+        Vínculos com bases · {loading ? "carregando…" : pending + " sem receita na etiqueta"}
       </summary>
       <div className="mt-4 space-y-3">
         <p className="text-sm text-gray-400">
-          Só produtos com base vinculada e molde válido entram na fabricação automática. Os demais são manuais.
+          Produtos com base e molde identificados entram na fabricação automática. O vínculo explícito prevalece sobre a identificação por SKU ou variação. Se a etiqueta não identificar o modelo, a planilha ainda pode identificá-lo pelo rastreio.
         </p>
         {loading && (
           <p role="status" className="text-sm">
@@ -184,6 +185,7 @@ export default function StaffLabelBaseLinks({
             )
             .map((group) => {
               const binding = links[group.identity];
+              const inferred = !binding && recipe(group);
               return (
                 <li key={group.identity} className="space-y-2 rounded-lg border border-gray-800 p-3">
                   <p className="break-words font-medium">
@@ -206,7 +208,8 @@ export default function StaffLabelBaseLinks({
                       <AdminHelp title="Detalhes do vínculo"><code className="block break-all text-xs text-gray-400">{binding.baseId}</code></AdminHelp>
                     </div>
                   ) : (
-                    <p className="text-sm text-amber-200">Manual · Sem base vinculada</p>
+                    inferred ? <p className="text-sm text-green-300">{bases.find(base => base.id === inferred.baseId)?.name} · Identificada automaticamente</p> :
+                    <p className="text-sm text-amber-200">{binding ? "Manual · Sem base vinculada" : "Sem base identificada na etiqueta"}</p>
                   )}
                   <div className="flex flex-wrap gap-2">
                     <button

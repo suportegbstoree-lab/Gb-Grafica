@@ -38,9 +38,9 @@ export async function manualOrderStatus(db: Firestore, barcode: string, tx?: Tra
   const models = verified?.worksheet || labelItems.length ? await (library ? library() : readWorksheetLibrary(db, tx)) : undefined;
   const resolve = models && worksheetResolver(models);
   const route = verified?.worksheet && models && resolve ? worksheetRouting(verified as StoredWorksheet, order, resolve, models.truncated, labelItems).route : undefined;
-  // Legacy XLSX/CSV metadata does not establish a usable mold. The actual label binding does.
+  // Legacy XLSX/CSV metadata does not establish a usable mold. A valid label recipe does.
   const labelManual = labelItems.length && models && !models.truncated && resolve
-    ? labelItems.some(product => !resolve(product.sku, product.variation, true, product.description)) : undefined;
+    ? labelItems.some(product => !resolve(product.sku, product.variation, product.description)) : undefined;
   // The production receipt is written only after the archive exists, and checks every required unit.
   const knownOrder = order?.barcode === barcode ? order : undefined;
   const productionDone = knownOrder?.productionComplete === true && Number.isFinite(knownOrder.producedAt);

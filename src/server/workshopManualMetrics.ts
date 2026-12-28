@@ -36,7 +36,7 @@ async function collectManualDesignMetrics(db: Firestore, input: unknown) {
       const manual = manualByCode.get(code), order = orderByCode.get(code), products = active.products.get(code) ?? [];
       if ((manual?.worksheet || products.length) && !library) { library = await batchLibrary(db); resolve = worksheetResolver(library); }
       const route = manual?.worksheet && resolve ? worksheetRouting(manual as StoredWorksheet, order, resolve, library!.truncated, products).route : undefined;
-      const labelManual = products.length && resolve && !library!.truncated ? products.some(product => !resolve!(product.sku, product.variation, true, product.description)) : undefined;
+      const labelManual = products.length && resolve && !library!.truncated ? products.some(product => !resolve!(product.sku, product.variation, product.description)) : undefined;
       const explicitManual = route ? route === 'manual' : (labelManual ?? !(typeof manual?.worksheetMatch === 'boolean' || order?.imported === true)) && !Object.keys(order?.completed ?? {}).length;
       const genericBatch = manual?.reviewBatchId && (!Number.isFinite(manual.reviewBatchExpiresAt) || manual.reviewBatchExpiresAt > Date.now());
       if ((!pendingManualBatch(manual as StoredWorksheet | undefined) && (!explicitManual || genericBatch)) ||

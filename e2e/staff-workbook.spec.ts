@@ -214,7 +214,7 @@ test('falha ao atualizar etiquetas não bloqueia baixar a planilha e permite rep
 test('importação centralizada separa etiquetas por base e produz somente os prazos selecionados', async ({ page, request }) => {
   const scope = randomUUID(), root = '/__e2e/manual/' + scope;
   await page.goto('/__e2e/manual-orders?labels&scope=' + scope);
-  for (const i of [0, 1]) {
+  for (const i of [1]) {
     const response = await request.post(root + '/library/label-categories/base-bindings/save', { data: { product: { sku: 'SKU' + i, description: ['Caderno 10', 'Caderno 2'][i], variation: '' }, baseId: 'a'.repeat(32), expectedVersion: 0 } });
     expect(response.ok(), await response.text()).toBeTruthy();
   }
@@ -238,6 +238,9 @@ test('importação centralizada separa etiquetas por base e produz somente os pr
   page.off('request', trackRead);
   expect(focusReads).toEqual([]);
   await expect(page.getByText('1 encaminhados para pedidos manuais · 1 aguardando etiqueta')).toBeVisible();
+  await page.getByText('Motivos dos pedidos manuais', { exact: true }).click();
+  await expect(page.getByText('Sem base e molde válidos · 1 pedido(s)', { exact: true })).toBeVisible();
+  await page.getByText('Motivos dos pedidos manuais', { exact: true }).click();
   await page.getByRole('checkbox', { name: /23\/12\/2026/ }).check();
   await expect(page.getByRole('button', { name: 'Enviar 3 unidades à fila de fabricação' })).toBeEnabled();
   const report = await download(page, 'Baixar relatório PDF'); expect((await PDFDocument.load(report.bytes)).getPageCount()).toBeGreaterThan(0);

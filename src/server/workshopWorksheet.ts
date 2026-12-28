@@ -4,7 +4,7 @@ import { labelBarcode } from '../lib/staffLabelTracking.js';
 import { isStaffPdfMarketplace } from '../lib/staffPdfMarketplace.js';
 import { MANUAL_ORDERS } from '../lib/workshopManualOrders.js';
 import { PRODUCTION_ORDERS, validProductionUnit, validBuyerNote, type ProductionOrder } from '../lib/workshopProduction.js';
-import { worksheetVariation, worksheetResolver, type WorksheetOrder, type WorksheetRecord, type WorksheetRoute, type WorksheetSelection, type WorksheetClearTarget, type WorksheetClearResult } from '../lib/workshopWorksheet.js';
+import { worksheetVariation, worksheetResolver, worksheetRecipes, type WorksheetOrder, type WorksheetRecord, type WorksheetRoute, type WorksheetSelection, type WorksheetClearTarget, type WorksheetClearResult } from '../lib/workshopWorksheet.js';
 import { finishOrder, initialOrder, productionBinding, productionOrderId, type ProductionBinding } from './workshopProduction.js';
 import { matchLabelBarcodes } from './staffLabelTracking.js';
 import { touchManualDesigns } from './workshopManualSignals.js';
@@ -46,7 +46,7 @@ function clearReason(record: StoredWorksheet | undefined, production: Partial<Pr
   if (labelLinked && route !== 'review') return 'O pedido já está vinculado e disponível.';
   return '';
 }
-export function worksheetRouting(record: StoredWorksheet | undefined, production: Partial<ProductionOrder> | undefined, resolve: Resolver, truncated = false, products: readonly LabelProduct[] = []): { route: WorksheetRoute; items: WorksheetSelection['items'] } {
+export function worksheetRouting(record: StoredWorksheet | undefined, production: Partial<ProductionOrder> | undefined, resolve: Resolver, truncated = false, products: readonly LabelProduct[] = []): { route: WorksheetRoute; items: WorksheetSelection['items']; reason?: string } {
   if (production?.cancelled || production?.shippedDay || production?.productionComplete || Number.isFinite(record?.completedAt) ) return { route: 'finished', items: [] };
   if (pendingManualBatch(record)) return { route: 'review', items: [] };
   const worksheet = record?.worksheet;
@@ -57,18 +57,14 @@ export function worksheetRouting(record: StoredWorksheet | undefined, production
   if (production?.required?.some(key => !known.has(key))) return { route: 'review', items: [] };
   const pending = pendingUnits(record!, production);
   if (!pending.length) return { route: 'finished', items: [] };
-  // Every product on an active label must have an explicit, usable base + unique mold.
-  const labelRecipes = products.map(product => resolve(product.sku, product.variation, true, product.description));
-  if (labelRecipes.some(recipe => !recipe)) return { route: progressed ? 'review' : 'manual', items: [] };
+  let reason: string | undefined;
+  const recipes = worksheetRecipes(worksheet.items, products, resolve, issue => { reason = issue; });
   const jobs = pending.flatMap(item => {
-    const variation = worksheetVariation(item, products);
-    const match = resolve(item.sku, variation);
-    // A spreadsheet alias can resolve by name only to a recipe actually linked on this label.
-    const linked = !products.length || labelRecipes.some(recipe => recipe?.baseId === match?.baseId && recipe?.layoutId === match?.layoutId);
-    return match && linked ? [{ ...item, ...match }] : [];
+    const recipe = recipes?.get(item.unitKey);
+    return recipe ? [{ ...item, ...recipe }] : [];
   });
   if (jobs.length === pending.length && pending.some(item => item.text.length > 500)) return { route: 'review', items: [] };
-  return jobs.length === pending.length ? { route: 'automatic', items: jobs } : { route: progressed ? 'review' : 'manual', items: [] };
+  return jobs.length === pending.length ? { route: 'automatic', items: jobs } : { route: progressed ? 'review' : 'manual', items: [], reason: reason ?? 'Sem base e molde válidos' };
 }
 
 function validate(sourceId: unknown, value: unknown): asserts value is WorksheetOrder[] {
@@ -164,13 +160,14 @@ export async function listSharedWorksheet(db: Firestore, cursor: unknown): Promi
       const labelLinked = Boolean(matches[record.barcode]?.length);
       orders.push({ ...meta, version: record.worksheetVersion ?? 1,
         ...(meta.marketplacePending && isStaffPdfMarketplace(savedOrder?.marketplace) ? { marketplace: savedOrder.marketplace } : {}),
-        items: route.items, csvItems: route.route === 'finished' ? [] : pendingUnits(record, savedOrder).map(item => {
+        items: route.items, ...(route.reason ? { routingIssue: route.reason } : {}), csvItems: route.route === 'finished' ? [] : pendingUnits(record, savedOrder).map(item => {
           const variation = worksheetVariation(item, products.get(record.barcode));
-          const match = resolve(item.sku, variation);
+          const match = route.items.find(job => job.unitKey === item.unitKey) ?? resolve(item.sku, variation);
           const bound = variation !== undefined && item.sku.trim() ? library.bindings?.[labelBaseIdentity({ sku: item.sku, description: '', variation })] : undefined;
           const base = bound && library.bases.find(base => base.id === bound);
           const resolutionIssue = route.route === 'automatic' ? undefined : library.truncated
             ? 'Biblioteca incompleta. Confira bases e moldes.'
+            : route.reason ? route.reason
             : bound && !match ? base ? `Base ${base.name} vinculada, mas sem molde compatível único.` : 'A base vinculada está indisponível.'
             : !match && variation === undefined ? 'Variação não identificada. Confira o XLSX e a etiqueta.'
             : !match ? 'Não foi localizado um molde para este SKU e variação.'
@@ -254,7 +251,7 @@ export async function prepareWorksheetBatch(db: Firestore, tx: Transaction, job:
       const labelItems = products.get(barcode) ?? [];
       if (labelItems.length) {
         const library = await batchLibrary(db, tx), resolve = worksheetResolver(library);
-        const recipes = labelItems.map(product => resolve(product.sku, product.variation, true, product.description));
+        const recipes = labelItems.map(product => resolve(product.sku, product.variation, product.description));
         if (recipes.some(recipe => !recipe) || !recipes.some(recipe => recipe?.baseId === job.baseId && recipe?.layoutId === job.layoutId))
           throw new OperationsError('Pedido sem base e molde vinculados. Use Pedidos manuais ou cadastre o vínculo correto.', 409);
       }

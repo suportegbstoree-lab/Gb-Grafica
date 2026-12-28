@@ -54,7 +54,13 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
   const pendingOrders = orders.filter(order => order.route !== 'finished' && order.route !== 'manual' && (missingLabel(order) || order.route === 'review'));
   const pending = pendingOrders.filter(missingLabel).length;
   const review = orders.filter(order => order.route === 'review').length;
-  const manual = orders.filter(order => order.route === 'manual').length;
+  const manualOrders = orders.filter(order => order.route === 'manual');
+  const manual = manualOrders.length;
+  const manualReasons = new Map<string, number>();
+  for (const order of manualOrders) {
+    const reason = order.routingIssue ?? 'Sem receita identificada';
+    manualReasons.set(reason, (manualReasons.get(reason) ?? 0) + 1);
+  }
   const clearable = pendingOrders.filter(order => order.clearable && !csvUnits(order).some(item => queued.has(worksheetUnitIdentity(order.barcode, item.unitKey))));
   const clearableCodes = new Set(clearable.map(order => order.barcode));
   const clearTargets = clearable.filter(order => clearSelection.includes(order.barcode)).map(({ barcode, version }) => ({ barcode, version }));
@@ -140,6 +146,14 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
     {(error || loadError) && <p role="alert" className="text-red-300">{error || loadError}</p>}
     {notice && <p role="status" className="text-sm text-green-300">{notice}</p>}
     {!loading && !error && <p className="text-sm text-gray-400">{manual} encaminhados para pedidos manuais · {pending} aguardando etiqueta{review ? ` · ${review} precisam de revisão` : ''}{pending > 0 && ' (não bloqueia o CSV)'}</p>}
+    {!loading && !loadError && manual > 0 && <details className="rounded-lg border border-gray-800 p-3">
+      <summary className="cursor-pointer text-sm font-medium">Motivos dos pedidos manuais</summary>
+      <ul className="mt-2 space-y-1 text-sm text-gray-300">{[...manualReasons].map(([reason, count]) => <li key={reason}>{reason} · {count} pedido(s)</li>)}</ul>
+      <ul className="mt-3 max-h-56 space-y-2 overflow-y-auto text-xs">{manualOrders.map(order => <li key={order.barcode} className="border-b border-gray-800 p-2">
+        <p className="break-all font-medium">{order.reference} · {order.barcode}</p><p className="text-gray-400">{order.routingIssue ?? 'Sem receita identificada'}</p>
+        <p className="break-words text-gray-400">{[...new Set(csvUnits(order).map(item => [item.sku, item.variation].filter(Boolean).join(' · ')))].join(' / ')}</p>
+      </li>)}</ul>
+    </details>}
     {!loading && (pendingOrders.length > 0 || confirmClear) && <details className="rounded-lg border border-gray-800 p-3">
       <summary className="cursor-pointer text-sm font-medium">Registros aguardando etiqueta ou revisão · {pendingOrders.length}</summary>
       <p className="mt-2 text-xs text-gray-400">Somente pedidos com base e molde válidos entram no CSV. Registros sem etiqueta podem ser removidos aqui.</p>
