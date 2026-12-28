@@ -1,3 +1,5 @@
+import { matchLabelBarcodes } from './staffLabelTracking.js';
+import type { LabelProduct } from '../lib/staffLabelImport.js';
 import { touchManualDesigns } from './workshopManualSignals.js';
 import express from 'express';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
@@ -22,14 +24,19 @@ export async function prepareManualCompletion(db: Firestore, tx: Transaction, ba
     tx.set(ref, { barcode, ...(old?.worksheet ? { worksheetPending: false } : {}), completedAt: Date.parse(item.completedAt), lotCompletedAt: Date.parse(item.completedAt), pendingManualBatchId: null, completedBy: actor.uid, batchId: item.batchId, documentId: item.documentId }, { merge: true });
   };
 }
-export async function manualOrderStatus(db: Firestore, barcode: string, tx?: Transaction, library?: () => Promise<WorksheetLibrary>): Promise<ManualOrderStatus> {
+export async function manualOrderStatus(db: Firestore, barcode: string, tx?: Transaction, library?: () => Promise<WorksheetLibrary>, labelProducts?: () => Promise<Map<string, LabelProduct[]>>): Promise<ManualOrderStatus> {
   const refs = [manualOrderRef(db, barcode), db.collection(PRODUCTION_ORDERS).doc(productionOrderId(barcode))];
   const [manual, production] = await Promise.all(refs.map(ref => tx ? tx.get(ref) : ref.get()));
   const record = manual.data(), order = production.data();
   const verified = record?.barcode === barcode ? record : undefined;
   const marketplace = verified && 'marketplace' in verified ? verified.marketplace : order?.barcode === barcode ? order.marketplace : undefined;
   const models = verified?.worksheet ? await (library ? library() : readWorksheetLibrary(db, tx)) : undefined;
-  const route = models ? worksheetRouting(verified as StoredWorksheet, order, worksheetResolver(models), models.truncated).route : undefined;
+  let products = new Map<string, LabelProduct[]>();
+  if (models && (verified as StoredWorksheet).worksheet?.items.some(item => item.variation === undefined)) {
+    if (labelProducts) products = await labelProducts();
+    else await matchLabelBarcodes(db, [barcode], true, products);
+  }
+  const route = models ? worksheetRouting(verified as StoredWorksheet, order, worksheetResolver(models), models.truncated, products.get(barcode)).route : undefined;
   // The production receipt is written only after the archive exists, and checks every required unit.
   const knownOrder = order?.barcode === barcode ? order : undefined;
   const productionDone = knownOrder?.productionComplete === true && Number.isFinite(knownOrder.producedAt);
@@ -94,7 +101,15 @@ export function workshopManualOrdersRouter(database: () => Firestore, now = () =
       const db = database();
       await reconcileProduction(db, now()).catch(() => console.warn('[produção] Há recibos pendentes de recuperação.'));
       let library: Promise<WorksheetLibrary> | undefined;
-      const statuses = await Promise.all([...new Set<string>(codes)].map(async code => [code, await manualOrderStatus(db, code, undefined, () => library ??= readWorksheetLibrary(db))] as const));
+      const unique = [...new Set<string>(codes)];
+      let products: Promise<Map<string, LabelProduct[]>> | undefined;
+      const readProducts = async () => {
+        const result = new Map<string, LabelProduct[]>();
+        for (let start = 0; start < unique.length; start += 25)
+          await matchLabelBarcodes(db, unique.slice(start, start + 25), true, result);
+        return result;
+      };
+      const statuses = await Promise.all(unique.map(async code => [code, await manualOrderStatus(db, code, undefined, () => library ??= readWorksheetLibrary(db), () => products ??= readProducts())] as const));
       res.json({ orders: Object.fromEntries(statuses) });
     })().catch(next);
   });

@@ -1,8 +1,21 @@
 import type { StaffManualOrdersApi } from '../lib/workshopManualOrders';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { db } from '../firebase';
+import { MANUAL_DESIGN_SIGNAL } from '../lib/workshopManualMetrics';
+import { PRODUCTION_EVENTS } from '../lib/workshopProduction';
 import { staffPdfRequest } from './staffPdfRequest';
 
 export function manualOrdersClient(request = staffPdfRequest): StaffManualOrdersApi {
   return {
+    ...(request === staffPdfRequest ? { watchWorksheetChanges(refresh: () => void) {
+      let revision: unknown, initialized = false;
+      return onSnapshot(doc(db, PRODUCTION_EVENTS, MANUAL_DESIGN_SIGNAL), { includeMetadataChanges: true }, snapshot => {
+        if (snapshot.metadata.fromCache) return;
+        const next = snapshot.data()?.revision;
+        if (initialized && revision !== next) refresh();
+        revision = next; initialized = true;
+      }, () => { /* Focus and the unified refresh remain available offline or if denied. */ });
+    } } : {}),
     async lookup(barcodes) {
       const codes = [...new Set(barcodes)]; let orders = {};
       for (let start = 0; start < codes.length; start += 100) orders = { ...orders, ...(await request('/manual-orders/lookup', { barcodes: codes.slice(start, start + 100) })).orders };

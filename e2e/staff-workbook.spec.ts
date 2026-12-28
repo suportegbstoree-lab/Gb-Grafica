@@ -7,13 +7,13 @@ import { selectedColumnsCsv } from '../src/lib/spreadsheetCsv';
 import { parseStaffPdfCsv } from '../src/lib/staffPdfCsv';
 
 const headers = ['Nº de Pedido da Plataforma', 'SKU', 'Número de rastreio', 'Nome para personalização', 'Prazo de envio', 'Quantidade de itens', 'Plataformas'];
-function workbook(rows: string[][]) {
+function workbook(rows: string[][], customHeaders = headers) {
   const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   return Buffer.from(zipSync({
     'xl/workbook.xml': strToU8(`<workbook xmlns="${ns}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Pedidos" r:id="s1"/></sheets></workbook>`),
     'xl/_rels/workbook.xml.rels': strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s1" Target="worksheets/sheet1.xml"/></Relationships>'),
-    'xl/worksheets/sheet1.xml': strToU8(`<worksheet xmlns="${ns}"><sheetData>${[headers, ...rows].map((row, index) => `<row r="${index + 1}">${row.map((value, column) => `<c r="${String.fromCharCode(65 + column)}${index + 1}" t="inlineStr"><is><t>${escape(value)}</t></is></c>`).join('')}</row>`).join('')}</sheetData></worksheet>`),
+    'xl/worksheets/sheet1.xml': strToU8(`<worksheet xmlns="${ns}"><sheetData>${[customHeaders, ...rows].map((row, index) => `<row r="${index + 1}">${row.map((value, column) => `<c r="${String.fromCharCode(65 + column)}${index + 1}" t="inlineStr"><is><t>${escape(value)}</t></is></c>`).join('')}</row>`).join('')}</sheetData></worksheet>`),
   }));
 }
 async function area(page: Page, name: string, value: string) {
@@ -322,9 +322,11 @@ test('Fazer planilha abre revisão somente dos prazos escolhidos sem reimportar 
   await automatic.getByLabel('nome, linha 2', { exact: true }).fill('Ana Revisada');
   await automatic.getByRole('button', { name: 'Salvar linha' }).click();
   await expect(automatic.getByText('Ana Revisada', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Base do registro 2')).toHaveCount(0);
   await review.getByRole('button', { name: 'Fechar', exact: true }).click();
-  await page.getByRole('button', { name: 'Enviar todos os pedidos válidos à fila' }).click();
-  await page.getByRole('button', { name: 'Revisar fila principal' }).click();
+  await expect(page.getByRole('button', { name: 'Enviar todos os pedidos válidos à fila' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Visualizar planilha importada' }).click();
+  await review.getByRole('button', { name: 'Enviar todos os pedidos válidos à fila' }).click();
   await expect(page.getByRole('article')).toHaveCount(2);
   await expect(page.getByRole('article').filter({ hasText: 'Ana Revisada' })).toHaveCount(1);
   await page.getByRole('button', { name: 'Processar fila', exact: true }).click();
@@ -338,4 +340,43 @@ test('Fazer planilha abre revisão somente dos prazos escolhidos sem reimportar 
   await page.getByRole('alertdialog', { name: 'Substituir revisão CSV?' }).getByRole('button', { name: 'Abrir nova revisão' }).click();
   await expect(review.getByTestId('import-review-order')).toHaveCount(1);
   await expect(review.getByText('0001234567890001', { exact: true })).toBeVisible();
+});
+
+test('variação do XLSX e vínculo posterior atualizam a revisão existente sem duplicar filas', async ({ page, request }) => {
+  const scope = randomUUID(), root = '/__e2e/manual/' + scope;
+  const sku = '1738216223545132888';
+  await page.goto('/__e2e/manual-orders?labels&scope=' + scope);
+  await expect(page.getByLabel('Arquivo XLSX', { exact: true })).toBeEnabled();
+  await page.getByLabel('Arquivo XLSX', { exact: true }).setInputFiles({ name: 'Variacoes.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: workbook([
+    ['001', sku, '0001234567890000', 'ANA', '2026-12-23', '1', 'Shopee', 'Cristã 04'],
+    ['002', sku, '0001234567890001', 'EVA', '2026-12-23', '1', 'Shopee', 'Cristã 09'],
+  ], [...headers, 'Variação']) });
+  await page.getByText('Conferir colunas da planilha', { exact: true }).click();
+  await expect(page.getByLabel('SKU', { exact: true })).toHaveValue('B');
+  await expect(page.getByLabel('Variação (opcional)', { exact: true })).toHaveValue('H');
+  await page.getByRole('button', { name: 'Importar pedidos da planilha' }).click();
+  await expect(page.getByText('2 pedidos importados.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Ir para Oficina de PDFs' }).click();
+  await area(page, 'Fazer planilha', 'csv');
+  await expect(page.getByText('0 pedidos disponíveis')).toBeVisible();
+  await page.getByRole('checkbox', { name: /23\/12\/2026/ }).check();
+  await page.getByRole('button', { name: 'Enviar para revisão CSV', exact: true }).click();
+  const review = page.getByRole('dialog', { name: 'Planilha dos pedidos importados' });
+  await expect(review.getByTestId('import-review-order')).toHaveCount(2);
+  await expect(review.getByRole('button', { name: 'Enviar todos os pedidos válidos à fila' })).toBeDisabled();
+  await review.getByRole('button', { name: 'Fechar', exact: true }).click();
+  const result = await request.post(root + '/library/label-categories/base-bindings/save', { data: { product: { sku, description: 'Devocional', variation: 'Cristã 04' }, baseId: 'a'.repeat(32), expectedVersion: 0 } });
+  expect(result.ok(), await result.text()).toBeTruthy();
+  await page.getByRole('button', { name: 'Atualizar oficina', exact: true }).click();
+  await expect(page.getByText('1 pedidos disponíveis')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Atualizar pedidos', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Atualizar biblioteca', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Visualizar planilha importada' }).click();
+  const first = review.getByTestId('import-review-order').filter({ hasText: '0001234567890000' });
+  const second = review.getByTestId('import-review-order').filter({ hasText: '0001234567890001' });
+  await expect(first.getByText('Kit de teste.pdf · Kit de teste', { exact: true })).toBeVisible();
+  await expect(second.getByText('Cristã 09', { exact: true })).toBeVisible();
+  await expect(review.getByRole('button', { name: 'Enviar todos os pedidos válidos à fila' })).toBeEnabled();
+  await review.getByRole('button', { name: 'Enviar todos os pedidos válidos à fila' }).click();
+  await expect(page.getByRole('article')).toHaveCount(1);
 });

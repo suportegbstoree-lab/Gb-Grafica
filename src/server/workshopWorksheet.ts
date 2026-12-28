@@ -4,10 +4,13 @@ import { labelBarcode } from '../lib/staffLabelTracking.js';
 import { isStaffPdfMarketplace } from '../lib/staffPdfMarketplace.js';
 import { MANUAL_ORDERS } from '../lib/workshopManualOrders.js';
 import { PRODUCTION_ORDERS, validProductionUnit, validBuyerNote, type ProductionOrder } from '../lib/workshopProduction.js';
-import { worksheetResolver, type WorksheetOrder, type WorksheetRecord, type WorksheetRoute, type WorksheetSelection, type WorksheetClearTarget, type WorksheetClearResult } from '../lib/workshopWorksheet.js';
+import { worksheetVariation, worksheetResolver, type WorksheetOrder, type WorksheetRecord, type WorksheetRoute, type WorksheetSelection, type WorksheetClearTarget, type WorksheetClearResult } from '../lib/workshopWorksheet.js';
 import { finishOrder, initialOrder, productionBinding, productionOrderId, type ProductionBinding } from './workshopProduction.js';
 import { matchLabelBarcodes } from './staffLabelTracking.js';
 import { touchManualDesigns } from './workshopManualSignals.js';
+import { labelBaseIdentity, type LabelProduct } from '../lib/staffLabelImport.js';
+import { MANUAL_DESIGN_SIGNAL } from '../lib/workshopManualMetrics.js';
+import { PRODUCTION_EVENTS } from '../lib/workshopProduction.js';
 import { readWorksheetLibrary } from './workshopWorksheetLibrary.js';
 import type { WorkActor } from './workRouter.js';
 
@@ -18,7 +21,7 @@ type Resolver = ReturnType<typeof worksheetResolver>;
 export const pendingManualBatch = (record: StoredWorksheet | undefined, now = Date.now()) =>
   Boolean(record?.pendingManualBatchId && (!Number.isFinite(record.pendingManualExpiresAt) || record.pendingManualExpiresAt! > now));
 const unitId = (barcode: string, unitKey: string) => productionBinding({ barcode, unitKey }, barcode)!.unitId;
-const canonicalItems = (list: WorksheetOrder['items']) => JSON.stringify([...list].sort((a, b) => a.unitKey.localeCompare(b.unitKey)).map(({ unitKey, sku, text }) => [unitKey, sku, text]));
+const canonicalItems = (list: WorksheetOrder['items']) => JSON.stringify([...list].sort((a, b) => a.unitKey.localeCompare(b.unitKey)).map(({ unitKey, sku, text, variation }) => [unitKey, sku, text, variation ?? null]));
 function sameWorksheet(a: WorksheetRecord | undefined, b: WorksheetRecord) {
   return a?.reference === b.reference && a.dueDay === b.dueDay && a.marketplace === b.marketplace && a.marketplacePending === b.marketplacePending &&
     canonicalItems(a.items) === canonicalItems(b.items);
@@ -42,7 +45,7 @@ function clearReason(record: StoredWorksheet | undefined, production: Partial<Pr
   if (labelLinked && route !== 'review') return 'O pedido já está vinculado e disponível.';
   return '';
 }
-export function worksheetRouting(record: StoredWorksheet | undefined, production: Partial<ProductionOrder> | undefined, resolve: Resolver, truncated = false): { route: WorksheetRoute; items: WorksheetSelection['items'] } {
+export function worksheetRouting(record: StoredWorksheet | undefined, production: Partial<ProductionOrder> | undefined, resolve: Resolver, truncated = false, products: readonly LabelProduct[] = []): { route: WorksheetRoute; items: WorksheetSelection['items'] } {
   if (production?.cancelled || production?.shippedDay || production?.productionComplete || Number.isFinite(record?.completedAt) ) return { route: 'finished', items: [] };
   if (pendingManualBatch(record)) return { route: 'review', items: [] };
   const worksheet = record?.worksheet;
@@ -53,7 +56,7 @@ export function worksheetRouting(record: StoredWorksheet | undefined, production
   if (production?.required?.some(key => !known.has(key))) return { route: 'review', items: [] };
   const pending = pendingUnits(record!, production);
   if (!pending.length) return { route: 'finished', items: [] };
-  const jobs = pending.flatMap(item => { const match = resolve(item.sku); return match ? [{ ...item, ...match }] : []; });
+  const jobs = pending.flatMap(item => { const match = resolve(item.sku, worksheetVariation(item, products)); return match ? [{ ...item, ...match }] : []; });
   if (jobs.length === pending.length && pending.some(item => item.text.length > 500)) return { route: 'review', items: [] };
   return jobs.length === pending.length ? { route: 'automatic', items: jobs } : { route: progressed ? 'review' : 'manual', items: [] };
 }
@@ -65,7 +68,7 @@ function validate(sourceId: unknown, value: unknown): asserts value is Worksheet
     typeof o.reference !== 'string' || o.reference.length > 120 || (o.buyerNote !== undefined && !validBuyerNote(o.buyerNote)) || !(o.dueDay === null || validDay(o.dueDay)) ||
     (o.marketplace !== undefined && !isStaffPdfMarketplace(o.marketplace)) || (o.marketplacePending !== undefined && (o.marketplacePending !== true || o.marketplace !== undefined)) || !Array.isArray(o.items) || !o.items.length || o.items.length > 1000 ||
     new Set(o.items.map(i => i?.unitKey)).size !== o.items.length || o.items.some(i => !i || !validProductionUnit({ barcode: o.barcode, unitKey: i.unitKey }) ||
-      typeof i.sku !== 'string' || i.sku.length > 1000 || typeof i.text !== 'string' || i.text.length > 2000) ||
+      typeof i.sku !== 'string' || i.sku.length > 1000 || (i.variation !== undefined && (typeof i.variation !== 'string' || i.variation.length > 2000)) || typeof i.text !== 'string' || i.text.length > 2000) ||
     Buffer.byteLength(JSON.stringify(o)) > 180000) || new Set(value.map(o => o.barcode)).size !== value.length)
     throw new OperationsError('Há pedidos com dados inválidos ou acima do limite de itens.');
 }
@@ -83,9 +86,13 @@ export async function recordSharedWorksheet(db: Firestore, sourceId: unknown, va
       // Finished/partially generated orders are immutable except for deadline/channel metadata.
       const started = Number.isFinite(old?.completedAt) || Boolean(old?.pendingManualBatchId) || Boolean(production?.productionComplete || production?.shippedDay || production?.packedDay ||
         Object.keys(old?.worksheetReady ?? {}).length || Object.keys(production?.completed ?? {}).length);
-      const items = started && old?.worksheet ? old.worksheet.items : input.items.map(({ unitKey, sku, text }) => ({ unitKey, sku, text }));
+      const items = started && old?.worksheet ? old.worksheet.items : input.items.map(({ unitKey, sku, text, variation }) => ({ unitKey, sku, text, ...(variation !== undefined ? { variation } : {}) }));
       if (started && old?.worksheet) {
-        if (canonicalItems(items) !== canonicalItems(input.items)) throw new OperationsError(`O pedido ${input.barcode} já foi iniciado e a planilha alterou seus itens. Confira o lote existente antes de corrigir este pedido.`, 409);
+        // Reimporting the original XLSX can add a previously unavailable variation,
+        // but cannot change the identity, text or known variant of a started unit.
+        const prior = new Map(items.map(item => [item.unitKey, item]));
+        const comparable = input.items.map(item => ({ ...item, variation: prior.get(item.unitKey)?.variation === undefined ? undefined : item.variation ?? prior.get(item.unitKey)?.variation }));
+        if (canonicalItems(items) !== canonicalItems(comparable)) throw new OperationsError(`O pedido ${input.barcode} já foi iniciado e a planilha alterou seus itens. Confira o lote existente antes de corrigir este pedido.`, 409);
       }
       const buyerNote = input.buyerNote ?? old?.worksheet?.buyerNote ?? production?.buyerNote;
       const worksheet: WorksheetRecord = { ...(buyerNote !== undefined ? { buyerNote } : {}), barcode: input.barcode, reference: input.reference, dueDay: input.dueDay,
@@ -96,7 +103,7 @@ export async function recordSharedWorksheet(db: Firestore, sourceId: unknown, va
       const completed = { ...previous.completed };
       if (required.length === 1 && Number.isFinite(old?.lotUnboundAt) && !Number.isFinite(completed[required[0]]))
         completed[required[0]] = old!.lotUnboundAt!;
-      const unitTitles = Object.fromEntries(items.map(item => [unitId(input.barcode, item.unitKey), item.sku.slice(0, 500)]));
+      const unitTitles = Object.fromEntries(items.map(item => [unitId(input.barcode, item.unitKey), (item.variation?.trim() || item.sku).slice(0, 500)]));
       const { marketplace: oldMarketplace, ...previousFields } = previous;
       const marketplace = worksheet.marketplace ?? (!worksheet.marketplacePending || started ? oldMarketplace : undefined);
       const order = { ...previousFields, reference: worksheet.reference, dueDay: worksheet.dueDay, imported: true, required, completed,
@@ -135,15 +142,28 @@ export async function listSharedWorksheet(db: Firestore, cursor: unknown): Promi
   const orders: WorksheetSelection[] = [];
   for (let start = 0; start < records.length; start += 25) {
     const group = records.slice(start, start + 25);
-    const matches = await matchLabelBarcodes(db, group.map(record => record.barcode), true);
+    const products = new Map<string, LabelProduct[]>();
+    const matches = await matchLabelBarcodes(db, group.map(record => record.barcode), true, products);
     group.forEach((record, index) => {
       const { items, ...meta } = record.worksheet!;
       const savedOrder = production[start + index].data();
-      const route = worksheetRouting(record, savedOrder, resolve, library.truncated);
+      const route = worksheetRouting(record, savedOrder, resolve, library.truncated, products.get(record.barcode));
       const labelLinked = matches[record.barcode].length > 0;
       orders.push({ ...meta, version: record.worksheetVersion ?? 1,
         ...(meta.marketplacePending && isStaffPdfMarketplace(savedOrder?.marketplace) ? { marketplace: savedOrder.marketplace } : {}),
-        items: route.items, csvItems: route.route === 'finished' ? [] : pendingUnits(record, savedOrder), labelLinked,
+        items: route.items, csvItems: route.route === 'finished' ? [] : pendingUnits(record, savedOrder).map(item => {
+          const variation = worksheetVariation(item, products.get(record.barcode));
+          const match = resolve(item.sku, variation);
+          const bound = variation !== undefined && item.sku.trim() ? library.bindings?.[labelBaseIdentity({ sku: item.sku, description: '', variation })] : undefined;
+          const base = bound && library.bases.find(base => base.id === bound);
+          const resolutionIssue = route.route === 'automatic' ? undefined : library.truncated
+            ? 'Biblioteca incompleta. Confira bases e moldes.'
+            : bound && !match ? base ? `Base ${base.name} vinculada, mas sem molde compatível único.` : 'A base vinculada está indisponível.'
+            : !match && variation === undefined ? 'Variação não identificada. Confira o XLSX e a etiqueta.'
+            : !match ? 'Não foi localizado um molde para este SKU e variação.'
+            : 'O pedido possui outras unidades pendentes ou precisa de revisão.';
+          return { ...item, ...(variation !== undefined ? { variation } : {}), ...(resolutionIssue ? { resolutionIssue } : {}) };
+        }), labelLinked,
         clearable: !clearReason(record, savedOrder, route.route, labelLinked, Date.now()),
         route: route.route === 'manual' && !labelLinked ? 'unlinked' : route.route });
     });
@@ -161,7 +181,8 @@ export async function clearSharedWorksheet(db: Firestore, input: unknown, actor:
     new Set(input.map(row => row.barcode)).size !== input.length)
     throw new OperationsError('Selecione até 25 pedidos válidos para remover.');
   const targets = input as WorksheetClearTarget[];
-  const [library, labels] = await Promise.all([readWorksheetLibrary(db), matchLabelBarcodes(db, targets.map(row => row.barcode), true)]);
+  const products = new Map<string, LabelProduct[]>();
+  const [library, labels] = await Promise.all([readWorksheetLibrary(db), matchLabelBarcodes(db, targets.map(row => row.barcode), true, products)]);
   const resolve = worksheetResolver(library);
   return db.runTransaction(async tx => {
     const refs = targets.map(row => refFor(db, row.barcode)), prods = targets.map(row => prodFor(db, row.barcode));
@@ -170,7 +191,7 @@ export async function clearSharedWorksheet(db: Firestore, input: unknown, actor:
     targets.forEach((target, index) => {
       const record = records[index].data() as StoredWorksheet | undefined;
       const order = production[index].data() as Omit<ProductionOrder, 'id'> | undefined;
-      const route = worksheetRouting(record, order, resolve, library.truncated).route;
+      const route = worksheetRouting(record, order, resolve, library.truncated, products.get(target.barcode)).route;
       const reason = record?.barcode !== target.barcode || (record.worksheetVersion ?? 1) !== target.version
         ? 'O pedido foi atualizado ou removido. Atualize a lista.'
         : clearReason(record, order, route, labels[target.barcode].length > 0, now);
@@ -190,16 +211,19 @@ export async function clearSharedWorksheet(db: Firestore, input: unknown, actor:
 }
 
 // Short-lived library cache only for batch validation. The list and manual views always read the current library.
-const cache = new WeakMap<Firestore, { at: number; promise: ReturnType<typeof readWorksheetLibrary> }>();
-async function freshLibrary(db: Firestore) {
+const cache = new WeakMap<Firestore, { at: number; bindingsRevision: unknown; promise: ReturnType<typeof readWorksheetLibrary> }>();
+const bindingSignal = (db: Firestore) => db.collection(PRODUCTION_EVENTS).doc(MANUAL_DESIGN_SIGNAL);
+async function freshLibrary(db: Firestore, bindingsRevision?: unknown) {
+  const revision = bindingsRevision ?? (await bindingSignal(db).get()).data()?.bindingsRevision;
   const promise = readWorksheetLibrary(db);
-  cache.set(db, { at: Date.now(), promise });
+  cache.set(db, { at: Date.now(), bindingsRevision: revision, promise });
   try { return await promise; } catch (error) { cache.delete(db); throw error; }
 }
-async function batchLibrary(db: Firestore) {
+async function batchLibrary(db: Firestore, tx?: Transaction) {
   const old = cache.get(db);
-  if (old && Date.now() - old.at < 30000) return old.promise;
-  return freshLibrary(db);
+  const revision = tx ? (await tx.get(bindingSignal(db))).data()?.bindingsRevision : (await bindingSignal(db).get()).data()?.bindingsRevision;
+  if (old && old.bindingsRevision === revision && Date.now() - old.at < 30000) return old.promise;
+  return freshLibrary(db, revision);
 }
 /** Prevent concurrent employees, repeated imports and legacy CSV queues from publishing the same unit twice. */
 export async function prepareWorksheetBatch(db: Firestore, tx: Transaction, job: { barcode?: string; baseId?: string; layoutId?: string; marketplace?: string }, binding: ProductionBinding | undefined, ready?: { batchId: string; itemId: string }, expectedVersion?: number) {
@@ -227,8 +251,11 @@ export async function prepareWorksheetBatch(db: Firestore, tx: Transaction, job:
   // A saved recipe already snapshots the verified model. Completion only needs the
   // current order version and atomic duplicate check, not a full library scan.
   if (!ready) {
-    const library = await batchLibrary(db);
-    const route = worksheetRouting(record, order, worksheetResolver(library), library.truncated);
+    const library = await batchLibrary(db, tx);
+    const products = new Map<string, LabelProduct[]>();
+    if (record.worksheet.items.some(item => item.variation === undefined))
+      await matchLabelBarcodes(db, [barcode], true, products);
+    const route = worksheetRouting(record, order, worksheetResolver(library), library.truncated, products.get(barcode));
     if (route.route !== 'automatic' || !route.items.some(item => unitId(barcode, item.unitKey) === binding.unitId && item.baseId === job.baseId && item.layoutId === job.layoutId))
       throw new OperationsError('A base ou o molde mudou. Atualize Fazer planilha antes de produzir.', 409);
   }

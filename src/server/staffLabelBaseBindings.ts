@@ -1,6 +1,8 @@
 import express from "express";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Firestore } from "firebase-admin/firestore";
+import { PRODUCTION_EVENTS } from "../lib/workshopProduction.js";
+import { MANUAL_DESIGN_SIGNAL } from "../lib/workshopManualMetrics.js";
 import { OperationsError } from "../lib/operations.js";
 import { labelBaseIdentity, type LabelBaseBinding } from "../lib/staffLabelImport.js";
 
@@ -79,6 +81,10 @@ export function staffLabelBaseBindingsRouter(database: () => Firestore, resolveB
           );
         const version = expectedVersion + 1;
         tx.set(ref, { key, identity: id, baseId, version, updatedAt: Date.now() });
+        const revision = randomUUID();
+        tx.set(database().collection(PRODUCTION_EVENTS).doc(MANUAL_DESIGN_SIGNAL), {
+          state: 'manual-designs', revision, bindingsRevision: revision,
+        }, { merge: true });
         return version;
       });
       res.json(await view(baseId, version));

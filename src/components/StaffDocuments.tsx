@@ -74,14 +74,14 @@ export default function StaffDocuments({
   }, [api, canGenerate]);
   React.useEffect(() => {
     alive.current = true;
-    void load().catch((e) => {
+    if (visible) void load().catch((e) => {
       if (alive.current) setError(e.message);
     });
     return () => {
       alive.current = false;
       request.current++;
     };
-  }, [load]);
+  }, [load, visible]);
   React.useEffect(
     () => () => {
       if (preview) URL.revokeObjectURL(preview.url);
@@ -153,13 +153,7 @@ export default function StaffDocuments({
       )}
       {canGenerate && <><div className="flex flex-wrap justify-between gap-3">
         <h3 className="text-lg font-bold">PDFs salvos</h3>
-        <button
-          disabled={busy}
-          onClick={() => void run(load)}
-          className="ui-button ui-button--secondary"
-        >
-          Atualizar documentos
-        </button>
+
       </div>
       {next && <button type="button" disabled={busy} className="ui-button ui-button--secondary"
         onClick={() => void run(() => load(next))}>Carregar documentos anteriores</button>}

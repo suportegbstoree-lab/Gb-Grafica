@@ -24,14 +24,16 @@ export function catalogPdfBase(productId: string, t: any): StaffPdfBase {
   };
 }
 
-export async function readWorksheetLibrary(db: Firestore, tx?: Transaction): Promise<WorksheetLibrary> {
+export async function readWorksheetLibrary(db: Firestore, tx?: Transaction, includeBindings = true): Promise<WorksheetLibrary> {
   const baseQuery = db.collection('_staffPdfBases').where('status', '==', 'ready').limit(501);
   const layoutQuery = db.collection('_staffPdfLayouts').where('enabled', '==', true).limit(1001);
   const productQuery = db.collection('anuncios').limit(501);
-  const [bases, layouts, products] = await Promise.all([
+  const bindingQuery = includeBindings ? db.collection("_staffLabelBaseBindings").select("identity", "baseId") : undefined;
+  const [bases, layouts, products, bindings] = await Promise.all([
     tx ? tx.get(baseQuery) : baseQuery.get(),
     tx ? tx.get(layoutQuery) : layoutQuery.get(),
     tx ? tx.get(productQuery) : productQuery.get(),
+    bindingQuery ? (tx ? tx.get(bindingQuery) : bindingQuery.get()) : undefined,
   ]);
       const internal = bases.docs.slice(0, 500).map((d) => {
         const b = d.data();
@@ -60,6 +62,10 @@ export async function readWorksheetLibrary(db: Firestore, tx?: Transaction): Pro
             .map((t: any) => catalogPdfBase(d.id, t)),
         );
   return {
+        ...(bindings ? { bindings: Object.fromEntries(bindings.docs.flatMap(doc => {
+          const { identity, baseId } = doc.data();
+          return typeof identity === 'string' && typeof baseId === 'string' && baseId ? [[identity, baseId]] : [];
+        })) } : {}),
         bases: [...internal, ...catalog] as StaffPdfBase[],
         layouts: layouts.docs.slice(0, 1000).map((d) => ({
           id: d.id,

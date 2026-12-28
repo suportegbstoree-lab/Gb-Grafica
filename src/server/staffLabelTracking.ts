@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Firestore, Transaction } from "firebase-admin/firestore";
 import { OperationsError } from "../lib/operations.js";
 import { labelBarcode, LABEL_TRACKING_VERSION, type LabelTracking, type LabelMatches, type LabelReference } from "../lib/staffLabelTracking.js";
-import type { LabelArchiveRef } from "../lib/staffLabelImport.js";
+import type { LabelArchiveRef, LabelProduct } from "../lib/staffLabelImport.js";
 
 export function sanitizeLabelTracking(input: any): LabelTracking | undefined {
   if (input === undefined) return;
@@ -26,7 +26,7 @@ export function writeLabelTracking(tx:Transaction, db:Firestore, ref:LabelArchiv
 }
 
 /** Only full, active codes match. Stored references are checked against the current archive. */
-export async function matchLabelBarcodes(db:Firestore, input:unknown, openOnly = false):Promise<LabelMatches> {
+export async function matchLabelBarcodes(db:Firestore, input:unknown, openOnly = false, products?: Map<string, LabelProduct[]>):Promise<LabelMatches> {
   if (!Array.isArray(input) || input.length>30 || input.some(code=>typeof code!=="string" || !labelBarcode(code)))
     throw new OperationsError("Consulta de rastreios inválida.");
   const codes=[...new Set<string>(input.map(labelBarcode))];
@@ -46,6 +46,11 @@ export async function matchLabelBarcodes(db:Firestore, input:unknown, openOnly =
     const value=page.data();
     if (header?.state!=="ready" || (openOnly && header.closedAt) || header.revision!==index.revision || value?.state!=="ready" ||
       value.excluded || value.label?.tracking?.barcode!==index.barcode) return;
+    // Optional caller-side recovery for XLSX imported before the variation field existed.
+    if (products && !value.label?.issue && Array.isArray(value.label?.products)) {
+      const items = value.label.products.filter((p: any) => typeof p?.sku === 'string' && typeof p?.description === 'string' && typeof p?.variation === 'string');
+      products.set(index.barcode, [...(products.get(index.barcode) ?? []), ...items]);
+    }
     return {barcode:index.barcode,ref:{importId:index.importId,revision:index.revision,number:index.number,name:header.name} as LabelReference};
   }));
   for (const item of found) if(item) result[item.barcode].push(item.ref);

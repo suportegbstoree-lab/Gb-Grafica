@@ -340,6 +340,11 @@ export const STAFF_SHEET_FIELDS = [
     label: "Notas do comprador (opcional)",
     aliases: ["notas_do_comprador"],
   },
+  {
+    key: "variacao",
+    label: "Variação (opcional)",
+    aliases: ["variacao", "variante", "variation", "variant", "variacao_do_produto", "nome_da_variacao", "sku_variation"],
+  },
 ] as const;
 export type StaffSheetField = (typeof STAFF_SHEET_FIELDS)[number]["key"];
 
@@ -350,6 +355,9 @@ const buyerNoteHeaders = [
   "nota_do_cliente", "notas_do_cliente", "buyer_note", "buyer_notes", "buyer_message", "buyer_remark",
   "observacoes", "observacao",
 ] as const;
+export function staffPdfVariationColumn(headers: string[]) {
+  return headers.findIndex(header => STAFF_SHEET_FIELDS.find(field => field.key === "variacao")!.aliases.some(alias => alias === key(header)));
+}
 export function staffPdfBuyerNoteColumn(headers: string[]) {
   const names = headers.map(key);
   return buyerNoteHeaders.map(alias => names.indexOf(alias)).find(index => index >= 0) ?? -1;

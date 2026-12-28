@@ -10,6 +10,11 @@ export function useStaffLabelMatches(
   const [working,setWorking]=React.useState("");
   const [error,setError]=React.useState("");
   const [revision,retry]=React.useReducer(value=>value+1,0);
+  React.useEffect(() => {
+    const refresh = () => retry();
+    window.addEventListener('gb:workshop-label-matches-refresh', refresh);
+    return () => window.removeEventListener('gb:workshop-label-matches-refresh', refresh);
+  }, []);
   const result=React.useRef(onResult);result.current=onResult;
   const signature=JSON.stringify([...new Set(codes.map(labelBarcode).filter(Boolean))].sort());
   React.useEffect(()=>{

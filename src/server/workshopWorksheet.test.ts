@@ -224,3 +224,65 @@ test('notas distintas são reunidas por rastreio, mantidas no CSV e atualizadas 
   assert.equal(after.buyerNote, '');
   assert.equal(after.version, before.version);
 });
+
+test('SKU de marketplace + variação: vínculo cadastrado depois do XLSX prevalece sobre nomes e reclassifica sem reimportar', async () => {
+  const { labelBaseIdentity } = await import('../lib/staffLabelImport.js');
+  const { MANUAL_DESIGN_SIGNAL } = await import('../lib/workshopManualMetrics.js');
+  const f = fixture();
+  f.base('Cristã 04', 'd'.repeat(32), 'e'.repeat(32));
+  f.base('Cristã 09', 'f'.repeat(32), '1'.repeat(32));
+  const sku = '1738216223545132888';
+  const data = { rows: [
+    ['001', sku, 'BR100000001', 'Ana', '2026-12-23', '2', 'Shopee', 'Cristã 04'],
+    ['002', sku, 'BR100000002', 'Eva', '2026-12-23', '1', 'Shopee', 'Cristã 09'],
+    ['003', sku, 'BR100000003', 'Bia', '2026-12-23', '1', 'Shopee', 'Outro tema'],
+  ], columns: { modelo: 1, barcode: 2, nome: 3, prazo_envio: 4, quantidade_itens: 5, origem: 6, variacao: 7 }, orderColumn: 0, firstRow: 2, name: 'Lote', workbookId: 'book', sheet: 0, sourceId, bases: [], layouts: [] };
+  const entries = worksheetOrders(convertStaffWorkbook(data));
+  assert.equal(entries[0].items[0].sku, sku);
+  assert.equal(entries[0].items[0].variation, 'Cristã 04');
+  assert.deepEqual(entries[0].items.map(item => item.unitKey), [JSON.stringify([sku, 0]), JSON.stringify([sku, 1])]);
+  await f.save(entries);
+  const initial = await f.list();
+  assert.equal(initial.find(o => o.barcode === entries[0].barcode)!.items[0].baseId, 'd'.repeat(32));
+  assert.equal(initial.find(o => o.barcode === entries[2].barcode)!.route, 'unlinked');
+  const bind = (variation: string, id: string, revision: string) => {
+    const identity = labelBaseIdentity({ sku, description: 'Produto', variation });
+    f.docs.set('_staffLabelBaseBindings/' + revision, { identity, baseId: id });
+    f.docs.set(PRODUCTION_EVENTS + '/' + MANUAL_DESIGN_SIGNAL, { bindingsRevision: revision });
+  };
+  // Explicit binding takes precedence over a name match, and immediately invalidates the cached recipe.
+  bind('Cristã 04', baseId, 'one');
+  bind('Outro tema', 'f'.repeat(32), 'two');
+  const routed = await f.list();
+  const first = routed.find(o => o.barcode === entries[0].barcode)!;
+  assert.equal(first.version, initial.find(o => o.barcode === first.barcode)!.version);
+  assert.equal(first.items[0].baseId, baseId);
+  assert.equal(routed.find(o => o.barcode === entries[1].barcode)!.items[0].baseId, 'f'.repeat(32));
+  assert.equal(routed.find(o => o.barcode === entries[2].barcode)!.items[0].baseId, 'f'.repeat(32));
+  assert.equal(worksheetCsvRows([first])[1][2], 'Kit');
+  const unit = productionBinding({ barcode: first.barcode, unitKey: first.items[0].unitKey }, first.barcode)!;
+  await f.db.runTransaction(tx => prepareWorksheetBatch(f.db, tx, { barcode: first.barcode, baseId, layoutId }, unit, undefined, first.version));
+  f.docs.set('_staffLabelBaseBindings/one', { identity: labelBaseIdentity({ sku, description: '', variation: 'Cristã 04' }), baseId: 'd'.repeat(32) });
+  f.docs.set(PRODUCTION_EVENTS + '/' + MANUAL_DESIGN_SIGNAL, { bindingsRevision: 'three' });
+  await assert.rejects(f.db.runTransaction(tx => prepareWorksheetBatch(f.db, tx, { barcode: first.barcode, baseId, layoutId }, unit, undefined, first.version)), /base ou o molde mudou/);
+  assert.equal((await manualOrderStatus(f.db, first.barcode)).route, 'automatic');
+});
+
+test('XLSX antigo recupera somente a variação inequívoca da etiqueta ativa, sem adivinhar quando houver duas', async () => {
+  const { labelBaseIdentity } = await import('../lib/staffLabelImport.js');
+  const f = fixture(), sku = '1738216223545132888';
+  const old = order('BR100100001', sku), ambiguous = order('BR100100002', sku);
+  const product = { sku, description: 'Devocional', variation: 'Cristã 04' };
+  const other = { ...product, variation: 'Cristã 09' };
+  f.docs.set('_staffLabelBaseBindings/one', { identity: labelBaseIdentity(product), baseId });
+  f.docs.set('_staffLabelBaseBindings/two', { identity: labelBaseIdentity(other), baseId });
+  const page = f.label(old.barcode), page2 = f.label(ambiguous.barcode);
+  f.docs.set(page, { state: 'ready', label: { tracking: { barcode: old.barcode }, products: [product] } });
+  f.docs.set(page2, { state: 'ready', label: { tracking: { barcode: ambiguous.barcode }, products: [product, other] } });
+  await f.save([old, ambiguous]);
+  const result = await f.list();
+  assert.equal(result.find(o => o.barcode === old.barcode)!.items[0].baseId, baseId);
+  assert.equal(result.find(o => o.barcode === ambiguous.barcode)!.route, 'manual');
+  assert.equal((await manualOrderStatus(f.db, old.barcode)).route, 'automatic');
+  assert.equal((await manualOrderStatus(f.db, ambiguous.barcode)).route, 'manual');
+});

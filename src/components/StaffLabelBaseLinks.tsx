@@ -98,6 +98,7 @@ export default function StaffLabelBaseLinks({
     setMessage("");
     try {
       const binding = await api.save(action.group.product, action.baseId, action.expectedVersion);
+      window.dispatchEvent(new Event('gb:manual-orders-updated'));
       if (version !== request.current) return;
       setLinks((old) => ({ ...old, [action.group.identity]: binding }));
       setAction(undefined);
@@ -132,7 +133,7 @@ export default function StaffLabelBaseLinks({
       </summary>
       <div className="mt-4 space-y-3">
         <p className="text-sm text-gray-400">
-          O vínculo usa SKU e variação e vale para as próximas importações da equipe.
+          O vínculo usa SKU e variação e atualiza também os pedidos pendentes já importados.
         </p>
         {loading && (
           <p role="status" className="text-sm">

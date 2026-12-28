@@ -28,6 +28,7 @@ export interface ManualWorksheetOrder { barcode: string; matched: boolean; dueDa
 export interface StaffManualOrdersApi {
   lookup(barcodes: string[]): Promise<Record<string, ManualOrderStatus>>;
   importSharedWorksheet?(sourceId: string, orders: WorksheetOrder[], progress?: (completed: number) => void): Promise<void>;
+  watchWorksheetChanges?(refresh: () => void): () => void;
   listSharedWorksheet?(): Promise<WorksheetSelection[]>;
   clearSharedWorksheet?(orders: WorksheetClearTarget[]): Promise<WorksheetClearResult>;
   recordWorksheet(sourceId: string, orders: ManualWorksheetOrder[]): Promise<void>;

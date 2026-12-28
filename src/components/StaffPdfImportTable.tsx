@@ -24,10 +24,15 @@ export default function StaffPdfImportTable({
   title = "Planilha dos pedidos importados",
   showLabelMatches = false,
   editableColumns,
+  onQueue, queueDisabled, queueStatus, downloadDisabled,
 }: {
   name: string;
+  onQueue?: () => Promise<void>;
+  queueDisabled?: boolean;
+  downloadDisabled?: boolean;
+  queueStatus?: string;
   headers: string[];
-  rows: { index: number; cells: string[]; marketplace?: StaffPdfMarketplace; marketplaceLocked?: boolean; labelMatch?:LabelOrderMatch }[];
+  rows: { index: number; cells: string[]; marketplace?: StaffPdfMarketplace; marketplaceLocked?: boolean; modelStatus?: { text: string; warning?: boolean }; labelMatch?:LabelOrderMatch }[];
   showLabelMatches?:boolean;
   editableColumns?: readonly number[];
   barcodeColumn: number;
@@ -191,11 +196,11 @@ export default function StaffPdfImportTable({
       closeLabel="Fechar planilha importada"
       doneLabel="Fechar"
       footerText=""
-      footerActions={
+      footerActions={<>
         <button
           type="button"
           className={button}
-          disabled={applying || !!editing || !!observing || removing !== undefined || confirmBulk}
+          disabled={downloadDisabled || applying || !!editing || !!observing || removing !== undefined || confirmBulk}
           onClick={() => {
             try {
               onDownload();
@@ -206,7 +211,14 @@ export default function StaffPdfImportTable({
         >
           Baixar CSV revisado
         </button>
-      }
+        {onQueue && <button type="button" className="admin-primary-action"
+          disabled={queueDisabled || selectionDisabled} onClick={async () => {
+            if (applyingRef.current) return;
+            applyingRef.current = true; setApplying(true); setNotice("");
+            try { await onQueue(); } catch (error) { setNotice((error as Error).message); }
+            finally { applyingRef.current = false; setApplying(false); }
+          }}>Enviar todos os pedidos válidos à fila</button>}
+      </>}
     >
       <div className="staff-import-review flex min-h-0 min-w-0 flex-1 flex-col gap-3">
       <div className="flex shrink-0 flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
@@ -217,6 +229,7 @@ export default function StaffPdfImportTable({
             " Os destaques identificam entregas com mais de um item."}
         </p>
       </div>
+      {queueStatus && <p role="status" className="shrink-0 text-sm text-amber-200">{queueStatus}</p>}
       {onDeleteRows && <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 text-sm" role="group" aria-label="Excluir linhas selecionadas">
         <label className="flex items-center gap-2"><input type="checkbox" aria-label="Selecionar linhas desta página" checked={pageSelected} disabled={selectionDisabled || !pageRows.length} onChange={event => toggleRows(pageRows.map(row => row.index), event.target.checked)} />Selecionar página</label>
         <span aria-live="polite">{selected.length} selecionada(s)</span>
@@ -259,7 +272,7 @@ export default function StaffPdfImportTable({
           </thead>
             {rows
               .slice(currentPage * 50, (currentPage + 1) * 50)
-              .map(({ index, cells, marketplace, marketplaceLocked, labelMatch }) => {
+              .map(({ index, cells, marketplace, marketplaceLocked, labelMatch, modelStatus }) => {
                 const count = counts.get(cells[barcodeColumn]?.trim()) || 0;
                 const draft = editing?.index === index ? editing : undefined;
                 return (
@@ -348,6 +361,7 @@ export default function StaffPdfImportTable({
                   </tr>
                   <tr role="row" data-import-review-actions>
                     <td role="cell" colSpan={columns.length + 2 + Number(showLabelMatches)}>
+                      {modelStatus && <p className={`mb-1 text-center text-xs ${modelStatus.warning ? "text-amber-300" : "text-gray-400"}`}>{modelStatus.text}</p>}
                       <div role="group" aria-label={`Ações da linha ${index + 1}`} className="staff-import-review-actions flex flex-wrap items-center justify-center gap-2">
                       {observing?.index === index ? (
                         <div className="grid w-full min-w-0 gap-2">

@@ -11,14 +11,14 @@ import { staffPdfOutputName, compareStaffPdfNames } from '../lib/staffPdf';
 
 const button = 'ui-button border border-gray-700 disabled:opacity-40';
 const dayLabel = (day: string) => day ? day.split('-').reverse().join('/') : 'Sem prazo identificado';
-export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd, onReview, onReviewDates, batchName }: {
+export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd, onReview, onReviewDates, batchName, orders, setOrders, loading, loadError }: {
   api: StaffPdfApi; active: boolean; disabled: boolean; queued: ReadonlySet<string>;
+  orders: WorksheetSelection[]; setOrders: React.Dispatch<React.SetStateAction<WorksheetSelection[]>>; loading: boolean; loadError: string;
   onAdd(orders: StaffPdfCsvOrder[]): Promise<void>; onReview(): void; onReviewDates(orders: WorksheetSelection[], days: string[], name: string, confirmReplace: () => Promise<boolean>): Promise<void>; batchName: string;
 }) {
-  const [orders, setOrders] = React.useState<WorksheetSelection[]>([]);
   const [days, setDays] = React.useState<string[]>([]);
-  const [loading, setLoading] = React.useState(false), [working, setWorking] = React.useState(false);
-  const [error, setError] = React.useState(''), [revision, setRevision] = React.useState(0);
+  const [working, setWorking] = React.useState(false);
+  const [error, setError] = React.useState('');
   const [clearSelection, setClearSelection] = React.useState<string[]>([]);
   const [confirmClear, setConfirmClear] = React.useState<WorksheetClearTarget[] | null>(null);
   const [notice, setNotice] = React.useState('');
@@ -32,20 +32,6 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
     const resolve = replaceResolver.current;
     replaceResolver.current = undefined; setReplaceReview(false); resolve?.(confirmed);
   };
-  React.useEffect(() => {
-    if (!active) return;
-    let live = true;
-    setLoading(true); setError('');
-    void api.manualOrders!.listSharedWorksheet!().then(items => { if (live) setOrders(items); })
-      .catch(error => { if (live) { setOrders([]); setError(error.message); } })
-      .finally(() => { if (live) setLoading(false); });
-    return () => { live = false; };
-  }, [active, api, revision]);
-  React.useEffect(() => {
-    const refresh = () => { if (active) setRevision(n => n + 1); };
-    window.addEventListener('focus', refresh); window.addEventListener('gb:manual-orders-updated', refresh);
-    return () => { window.removeEventListener('focus', refresh); window.removeEventListener('gb:manual-orders-updated', refresh); };
-  }, [active]);
   const available = orders.filter(order => order.route === 'automatic').map(order => ({
     ...order, items: order.items.filter(item => !queued.has(worksheetUnitIdentity(order.barcode, item.unitKey))),
   })).filter(order => order.items.length);
@@ -72,7 +58,7 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
   const clearable = pendingOrders.filter(order => order.clearable && !csvUnits(order).some(item => queued.has(worksheetUnitIdentity(order.barcode, item.unitKey))));
   const clearableCodes = new Set(clearable.map(order => order.barcode));
   const clearTargets = clearable.filter(order => clearSelection.includes(order.barcode)).map(({ barcode, version }) => ({ barcode, version }));
-  const clearEnabled = Boolean(api.manualOrders?.clearSharedWorksheet) && !loading && !working && !disabled;
+  const clearEnabled = Boolean(api.manualOrders?.clearSharedWorksheet) && !loading && !loadError && !working && !disabled;
   async function clearPending() {
     if (!confirmClear?.length || !clearEnabled) return;
     setWorking(true); setError(''); setNotice('');
@@ -149,9 +135,9 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
   }
   if (!active) return null;
   return <section aria-label="Fazer planilha" className="space-y-4 rounded-xl border border-gray-800 p-4">
-    <header className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-bold">Fazer planilha</h3><p className="text-2xl font-semibold text-pink-300">{available.length} pedidos disponíveis</p></div><button className={button} disabled={loading || working} onClick={() => setRevision(n => n + 1)}>Atualizar pedidos</button></header>
+    <header className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-bold">Fazer planilha</h3><p className="text-2xl font-semibold text-pink-300">{available.length} pedidos disponíveis</p></div></header>
     {loading && <p role="status">Consultando etiquetas e bases…</p>}
-    {error && <p role="alert" className="text-red-300">{error}</p>}
+    {(error || loadError) && <p role="alert" className="text-red-300">{error || loadError}</p>}
     {notice && <p role="status" className="text-sm text-green-300">{notice}</p>}
     {!loading && !error && <p className="text-sm text-gray-400">{manual} manuais · {pending} aguardando etiqueta{review ? ` · ${review} precisam de revisão` : ''}{pending > 0 && ' (não bloqueia o CSV)'}</p>}
     {!loading && (pendingOrders.length > 0 || confirmClear) && <details className="rounded-lg border border-gray-800 p-3">
@@ -175,7 +161,7 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
         <div className="flex flex-wrap gap-2"><button type="button" className={button + ' border-red-700 text-red-300'} disabled={!clearEnabled} onClick={() => void clearPending()}>Confirmar exclusão</button><button type="button" className={button} disabled={working} onClick={() => setConfirmClear(null)}>Cancelar</button></div>
       </div>}
     </details>}
-    <fieldset className="space-y-3" disabled={loading || working || disabled || !!confirmClear}>
+    <fieldset className="space-y-3" disabled={loading || !!loadError || working || disabled || !!confirmClear}>
       <legend className="font-semibold">Prazo de postagem</legend>
       <div className="flex flex-wrap gap-2"><button type="button" className={button} onClick={() => setDays(dates)}>Selecionar todos</button><button type="button" className={button} onClick={() => setDays([])}>Limpar seleção</button></div>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{dates.map(day => <label key={day} className="flex cursor-pointer items-center gap-3 rounded-lg border border-gray-700 p-3 has-checked:border-pink-400">

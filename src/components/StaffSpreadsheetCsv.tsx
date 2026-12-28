@@ -11,6 +11,7 @@ import {
   staffOrderColumn,
   staffPdfMarketplaceColumn,
   staffPdfBuyerNoteColumn,
+  staffPdfVariationColumn,
   staffSheetColumn,
   STAFF_SHEET_FIELDS,
   type StaffSheetField,
@@ -21,7 +22,7 @@ import { downloadPersonalization } from "../services/personalizationExport";
 
 const field =
   "ui-field mt-1 block w-full border border-gray-700 bg-black";
-type Mapping = Record<Exclude<StaffSheetField, "notas_do_comprador">, string> & Partial<Record<StaffSheetField, string>>;
+type Mapping = Record<Exclude<StaffSheetField, "notas_do_comprador" | "variacao">, string> & Partial<Record<StaffSheetField, string>>;
 export interface StaffWorkbookDraft {
   id: string;
   book: StaffWorkbook;
@@ -63,6 +64,9 @@ export default function StaffSpreadsheetCsv({
 
   const buyerNoteColumn = staffPdfBuyerNoteColumn(header);
   const buyerNoteMapping = draft?.mapping.notas_do_comprador ?? (buyerNoteColumn >= 0 ? excelColumn(buyerNoteColumn) : "");
+
+  const variationColumn = staffPdfVariationColumn(header);
+  const variationMapping = draft?.mapping.variacao ?? (variationColumn >= 0 ? excelColumn(variationColumn) : "");
 
   function sheetSettings(workbook: StaffWorkbook, index: number) {
     const header = workbook.sheets[index].rows[0] ?? [];
@@ -119,7 +123,7 @@ export default function StaffSpreadsheetCsv({
       const header = current.rows[0] ?? [];
       const orderIndex = staffOrderColumn(header);
       const entries = STAFF_SHEET_FIELDS.map(({ key, label }) => {
-        const column = key === "origem" ? originMapping : key === "notas_do_comprador" ? buyerNoteMapping : mapping[key] ?? "";
+        const column = key === "origem" ? originMapping : key === "notas_do_comprador" ? buyerNoteMapping : key === "variacao" ? variationMapping : mapping[key] ?? "";
         const index = staffSheetColumn(column, current.columns, header);
         if (
           (column.trim() || key === "modelo" || (shared && review && key === "barcode")) && index < 0
@@ -211,7 +215,7 @@ export default function StaffSpreadsheetCsv({
                 <input
                   className={field}
                   placeholder="Letra ou nome da coluna"
-                  value={key === "origem" ? originMapping : key === "notas_do_comprador" ? buyerNoteMapping : draft.mapping[key] ?? ""}
+                  value={key === "origem" ? originMapping : key === "notas_do_comprador" ? buyerNoteMapping : key === "variacao" ? variationMapping : draft.mapping[key] ?? ""}
                   onChange={(e) => {
                     const value = e.target.value;
                     void save((previous) => previous && {
@@ -225,7 +229,7 @@ export default function StaffSpreadsheetCsv({
               </label>
             ))}
           </div>
-          <AdminHelp title="Como conferir as colunas"><p>Use a letra da coluna ou o nome do cabeçalho. No UpSeller, escolha Plataformas para identificar TikTok e Shopee. Informe a coluna dos nomes para personalização. Todas as linhas serão mantidas.</p></AdminHelp></>;
+          <AdminHelp title="Como conferir as colunas"><p>Use a letra da coluna ou o nome do cabeçalho. No UpSeller, escolha Plataformas para identificar TikTok e Shopee. A coluna Variação identifica o modelo do produto; no UpSeller costuma ficar ao lado do SKU. Informe a coluna dos nomes para personalização. Todas as linhas serão mantidas.</p></AdminHelp></>;
             return shared ? <details open={!draft.mapping.modelo || !draft.mapping.barcode} className="rounded-lg border border-gray-800 p-3"><summary className="cursor-pointer text-sm font-medium">Conferir colunas da planilha</summary><div className="mt-3 space-y-3">{columns}</div></details> : columns;
           })()}
           <div className="flex flex-wrap gap-3">

@@ -3,6 +3,8 @@ import { OperationsError, validDay } from '../lib/operations.js';
 import { labelBarcode } from '../lib/staffLabelTracking.js';
 import { productionDay, PRODUCTION_EVENTS, PRODUCTION_ORDERS } from '../lib/workshopProduction.js';
 import { MANUAL_DESIGN_SIGNAL, manualDesignMetricKeys, MANUAL_DETAIL_PAGE_SIZE, type ManualDesignMetric, type ManualDesignDetailPage, type ManualDesignMetrics } from '../lib/workshopManualMetrics.js';
+import { matchLabelBarcodes } from './staffLabelTracking.js';
+import type { LabelProduct } from '../lib/staffLabelImport.js';
 import { readWorksheetLibrary } from './workshopWorksheetLibrary.js';
 import { worksheetResolver } from '../lib/workshopWorksheet.js';
 import { worksheetRouting, pendingManualBatch, type StoredWorksheet } from './workshopWorksheet.js';
@@ -52,10 +54,13 @@ async function collectManualDesignMetrics(db: Firestore, input: unknown) {
       db.collection(PRODUCTION_ORDERS).where('barcode', 'in', codes).select('barcode', 'imported', 'dueDay', 'cancelled', 'shippedDay', 'required', 'completed', 'productionComplete').get(),
     ]);
     const manualByCode = new Map(manuals.docs.map(doc => [doc.data().barcode, doc.data()])), orderByCode = new Map(orders.docs.map(doc => [doc.data().barcode, doc.data()]));
+    const products = new Map<string, LabelProduct[]>();
+    const legacy = codes.filter(code => (manualByCode.get(code) as StoredWorksheet | undefined)?.worksheet?.items.some(item => item.variation === undefined));
+    if (legacy.length) await matchLabelBarcodes(db, legacy, true, products);
     for (const code of codes) {
       const manual = manualByCode.get(code), order = orderByCode.get(code);
       if (manual?.worksheet && !library) { library = await readWorksheetLibrary(db); resolve = worksheetResolver(library); }
-      const automatic = manual?.worksheet && resolve ? worksheetRouting(manual as StoredWorksheet, order, resolve, library!.truncated).route !== 'manual' : typeof manual?.worksheetMatch === 'boolean' || order?.imported === true;
+      const automatic = manual?.worksheet && resolve ? worksheetRouting(manual as StoredWorksheet, order, resolve, library!.truncated, products.get(code)).route !== 'manual' : typeof manual?.worksheetMatch === 'boolean' || order?.imported === true;
       if ((automatic && !pendingManualBatch(manual as StoredWorksheet | undefined)) || Number.isFinite(manual?.completedAt) || order?.productionComplete || (Number.isFinite(manual?.lotCompletedAt) && !(order?.required?.length)) || order?.cancelled || order?.shippedDay) continue;
       codesByMetric.pending.push(code);
       const due = manual && 'dueDay' in manual ? manual.dueDay : order?.dueDay;

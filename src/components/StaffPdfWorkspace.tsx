@@ -1,5 +1,5 @@
 import WorkshopWorksheet from './WorkshopWorksheet';
-import { worksheetUnitIdentity } from '../lib/workshopWorksheet';
+import { worksheetUnitIdentity, type WorksheetSelection } from '../lib/workshopWorksheet';
 import { useCompactLayout } from '../hooks/useCompactLayout';
 import { ADMIN_ICON_ACTION, ADMIN_DELETE_ACTION } from './AdminActionButton';
 import { DEFAULT_STAFF_PDF_COMPOUND_MARKER, staffPdfRepeatedBarcodes, normalizeStaffPdfCompoundMarker } from "../lib/staffPdfCompound";
@@ -148,6 +148,12 @@ export default function StaffPdfWorkspace({
     [picker, setPicker] = React.useState<"base" | "layout">(),
     [autoTemplate, setAutoTemplate] = React.useState(true);
   const hasSharedWorksheet = Boolean(api.manualOrders?.listSharedWorksheet);
+  const [sharedOrders, setSharedOrders] = React.useState<WorksheetSelection[]>([]);
+  const [worksheetLoading, setWorksheetLoading] = React.useState(false);
+  const [worksheetError, setWorksheetError] = React.useState("");
+  const worksheetRequest = React.useRef(0);
+  const [refreshing, setRefreshing] = React.useState(false);
+  const [lastRefresh, setLastRefresh] = React.useState("");
   const [legacyCsv, setLegacyCsv] = React.useState(false);
   const [manualOpened, setManualOpened] = React.useState(false);
   const [freeOpened, setFreeOpened] = React.useState(startInFreeEditor && canGenerate);
@@ -245,6 +251,61 @@ export default function StaffPdfWorkspace({
       wakeProcessing.current?.();
     };
   }, [reload]);
+  const refreshWorksheet = React.useCallback(async () => {
+    if (!canGenerate || !api.manualOrders?.listSharedWorksheet) return;
+    const request = ++worksheetRequest.current;
+    setWorksheetLoading(true); setWorksheetError("");
+    try {
+      const result = await api.manualOrders.listSharedWorksheet();
+      if (alive.current && request === worksheetRequest.current) setSharedOrders(result);
+    } catch (failure) {
+      if (alive.current && request === worksheetRequest.current) {
+        setWorksheetError((failure as Error).message); setSharedOrders([]);
+      }
+      throw failure;
+    } finally {
+      if (alive.current && request === worksheetRequest.current) setWorksheetLoading(false);
+    }
+  }, [api, canGenerate]);
+  const worksheetActive = canGenerate && visible && (tab === "csv" || tab === "observations");
+  React.useEffect(() => {
+    if (!worksheetActive) return;
+    void refreshWorksheet().catch(() => {});
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        void refreshWorksheet().catch(() => {}); void reload().catch(e => setError(e.message));
+        window.dispatchEvent(new Event("gb:workshop-label-matches-refresh"));
+      }, 250);
+    };
+    const stop = api.manualOrders?.watchWorksheetChanges?.(refresh);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("gb:manual-orders-updated", refresh);
+    return () => {
+      clearTimeout(timer); stop?.();
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("gb:manual-orders-updated", refresh);
+    };
+  }, [worksheetActive, refreshWorksheet, reload, api]);
+  const wasVisible = React.useRef(visible);
+  React.useEffect(() => {
+    if (visible && !wasVisible.current) void reload().catch(e => setError(e.message));
+    wasVisible.current = visible;
+  }, [visible, reload]);
+  async function refreshWorkshop() {
+    if (refreshing) return;
+    setRefreshing(true); setLastRefresh(""); setError("");
+    const operations = [reload(), refreshWorksheet(), ...(canGenerate ? [onGenerated()] : [])];
+    const results = await Promise.allSettled(operations);
+    if (alive.current) {
+      const failed = results.filter(result => result.status === "rejected");
+      if (failed.length) setError("Não foi possível atualizar toda a oficina. " + failed.map(result => (result as PromiseRejectedResult).reason?.message ?? "Falha de consulta").join(" "));
+      else setLastRefresh("Oficina atualizada às " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }));
+      setRefreshing(false);
+    }
+    window.dispatchEvent(new Event("gb:workshop-label-matches-refresh"));
+  }
   const mold = data.layouts.find((t) => t.id === layoutId);
   const baseName = loaded && staffPdfSourceName(loaded.base);
   const compatibleMolds = data.layouts.filter(
@@ -1382,13 +1443,15 @@ export default function StaffPdfWorkspace({
           Editor livre
         </button>}
         <button
-          disabled={busy}
-          onClick={() => void reload().catch((e) => setError(e.message))}
+          disabled={busy || refreshing || worksheetLoading}
+          onClick={() => void refreshWorkshop()}
+          title={canGenerate ? "Recarrega bases, moldes, pedidos, vínculos e PDFs salvos" : "Recarrega bases e moldes"}
           className="ui-button ui-button--secondary"
         >
-          Atualizar biblioteca
+          {refreshing ? "Atualizando oficina…" : "Atualizar oficina"}
         </button>
       </nav>
+      {lastRefresh && <p role="status" className="text-xs text-gray-400">{lastRefresh}</p>}
       {(error || queueError || batchDraft.error) && (
         <p role="alert" className="text-red-300">
           {queueError || batchDraft.error || error}
@@ -1425,7 +1488,8 @@ export default function StaffPdfWorkspace({
         />
       )}
       {canGenerate && hasSharedWorksheet && tab === "csv" && visible && <>
-        <WorkshopWorksheet api={api} active={visible} disabled={busy || !queueReady}
+        <WorkshopWorksheet api={api} active={visible} disabled={busy || !queueReady || refreshing}
+          orders={sharedOrders} setOrders={setSharedOrders} loading={worksheetLoading} loadError={worksheetError}
           queued={new Set(queue.flatMap(item => item.csvRow?.production ? [worksheetUnitIdentity(item.csvRow.production.barcode, item.csvRow.production.unitKey)] : []))}
           onAdd={importOrders} onReview={() => { setTab("edit"); setMobileSection("queue"); }}
           onReviewDates={async (orders, days, name, confirmReplace) => {
@@ -1456,6 +1520,9 @@ export default function StaffPdfWorkspace({
               });
             }}
             data={data}
+            sharedOrders={sharedOrders}
+            sharedLoading={worksheetLoading || refreshing}
+            sharedError={worksheetError}
             fonts={fonts}
             busy={busy || !queueReady}
             hideWorkbook={hasSharedWorksheet}

@@ -1,20 +1,21 @@
 import { createStaffSkuMatcher, resolveStaffPdfCsvModel, staffPdfBuyerNoteColumn } from './staffPdfCsv.js';
 import { UNCATEGORIZED_PDFS } from './staffPdfCategory.js';
-import type { StaffPdfBase, StaffPdfLayoutView } from './staffPdf.js';
+import { staffPdfSourceName, type StaffPdfBase, type StaffPdfLayoutView } from './staffPdf.js';
+import { labelBaseIdentity, labelProductIdentity, type LabelProduct } from './staffLabelImport.js';
 import type { StaffWorkbookConversion } from './staffWorkbookConversion.js';
 import { staffPdfMarketplace } from './staffPdfMarketplace.js';
 import { readProductionCsv, type ProductionImportOrder, type ProductionUnit } from './workshopProduction.js';
 
-export interface WorksheetUnit { unitKey: string; sku: string; text: string }
+export interface WorksheetUnit { unitKey: string; sku: string; text: string; variation?: string }
 export interface WorksheetOrder extends Omit<ProductionImportOrder, 'units'> { items: WorksheetUnit[]; marketplacePending?: true }
 export interface WorksheetRecord extends WorksheetOrder { sourceId: string }
-export type WorksheetLibrary = { bases: StaffPdfBase[]; layouts: StaffPdfLayoutView[]; truncated: boolean };
+export type WorksheetLibrary = { bases: StaffPdfBase[]; layouts: StaffPdfLayoutView[]; truncated: boolean; bindings?: Record<string, string> };
 export type WorksheetRoute = 'automatic' | 'manual' | 'review' | 'finished';
-export interface WorksheetJob extends WorksheetUnit { baseId: string; layoutId: string; category: string }
+export interface WorksheetJob extends WorksheetUnit { baseId: string; layoutId: string; category: string; modelName?: string }
 export interface WorksheetSelection extends Omit<WorksheetRecord, 'items'> {
   version: number; route: WorksheetRoute | 'unlinked'; items: WorksheetJob[];
   /** Pending source rows are exportable even when a PDF recipe or shipping label is missing. */
-  csvItems?: WorksheetUnit[];
+  csvItems?: (WorksheetUnit & { resolutionIssue?: string })[];
   labelLinked?: boolean;
   clearable?: boolean;
 }
@@ -24,8 +25,10 @@ export function worksheetCsvRows(orders: WorksheetSelection[]): string[][] {
   const hasNotes = orders.some(order => order.buyerNote !== undefined);
   return [
     ['pedido_plataforma', 'barcode', 'af_clean', 'nome', 'prazo_envio', 'quantidade_itens', 'origem', ...(hasNotes ? ['notas_do_comprador'] : [])],
-    ...orders.filter(order => order.route !== 'finished').flatMap(order =>
-      (order.csvItems ?? order.items).map(item => [order.reference, order.barcode, item.sku, item.text, order.dueDay ?? '', '1', order.marketplace ?? '', ...(hasNotes ? [order.buyerNote ?? ''] : [])])),
+    ...orders.filter(order => order.route !== 'finished').flatMap(order => {
+      const recipes = new Map(order.items.map(item => [item.unitKey, item]));
+      return (order.csvItems ?? order.items).map(item => [order.reference, order.barcode, recipes.get(item.unitKey)?.modelName || item.variation?.trim() || item.sku, item.text, order.dueDay ?? '', '1', order.marketplace ?? '', ...(hasNotes ? [order.buyerNote ?? ''] : [])]);
+    }),
   ];
 }
 export function worksheetOrders(conversion: StaffWorkbookConversion): WorksheetOrder[] {
@@ -48,25 +51,58 @@ export function worksheetOrders(conversion: StaffWorkbookConversion): WorksheetO
       channels.set(unit.barcode, set);
     }
     const sku = row[2].trim();
-    grouped.set(unit.barcode, [...(grouped.get(unit.barcode) ?? []), { unitKey: unit.unitKey, sku, text: row[3] ?? '' }]);
+    grouped.set(unit.barcode, [...(grouped.get(unit.barcode) ?? []), { unitKey: unit.unitKey, sku, text: row[3] ?? '', ...(conversion.originalVariations?.[index] !== undefined ? { variation: conversion.originalVariations[index].trim() } : {}) }]);
   }
   return parsed.orders.map(({ units, ...order }) => {
     const origins = channels.get(order.barcode);
     return { ...order, ...(origins && (origins.size !== 1 || origins.has('')) ? { marketplace: undefined, marketplacePending: true as const } : {}), items: grouped.get(order.barcode)! };
   });
 }
+// Older XLSX imports did not retain the variation. Recover it only when the
+// matching label identifies exactly one variation for this SKU.
+export function worksheetVariation(item: WorksheetUnit, products: readonly LabelProduct[] = []) {
+  if (item.variation !== undefined) return item.variation;
+  if (!item.sku.trim()) return;
+  const sku = labelProductIdentity({ sku: item.sku, description: '', variation: '' });
+  const candidates = new Map<string, string>();
+  for (const product of products) if (labelProductIdentity(product) === sku)
+    candidates.set(labelBaseIdentity(product), product.variation);
+  if (candidates.size === 1) return candidates.values().next().value;
+}
+
 export function worksheetResolver(library: WorksheetLibrary) {
-  const cache = new Map<string, { baseId: string; layoutId: string; category: string } | undefined>();
+  const cache = new Map<string, Omit<WorksheetJob, keyof WorksheetUnit> | undefined>();
   const clean = createStaffSkuMatcher(library.layouts);
   const bases = new Map(library.bases.map(base => [base.id, base]));
-  return (sku: string) => {
-    if (library.truncated || !sku.trim()) return;
-    if (!cache.has(sku)) {
-      const model = resolveStaffPdfCsvModel(sku, library.bases, library.layouts) ?? resolveStaffPdfCsvModel(clean(sku), library.bases, library.layouts);
+  const bindings = library.bindings ?? {};
+  const linkedSkus = new Set(Object.keys(bindings).flatMap(identity => {
+    try { const [product] = JSON.parse(identity); return typeof product === 'string' ? [product] : []; } catch { return []; }
+  }));
+  const byName = (name: string, allowed = library.bases) =>
+    resolveStaffPdfCsvModel(name, allowed, library.layouts) ?? resolveStaffPdfCsvModel(clean(name), allowed, library.layouts);
+  return (sku: string, variation?: string) => {
+    if (library.truncated || (!sku.trim() && !variation?.trim())) return;
+    const product = { sku, description: '', variation: variation ?? '' };
+    const key = JSON.stringify([sku, variation]);
+    if (!cache.has(key)) {
+      const bound = variation !== undefined && sku.trim() ? bindings[labelBaseIdentity(product)] : undefined;
+      let model: ReturnType<typeof resolveStaffPdfCsvModel>;
+      if (bound) {
+        const base = bases.get(bound);
+        // A binding selects the base; it never authorizes another base or an ambiguous mold.
+        if (base) model = byName(staffPdfSourceName(base), [base]) ?? byName(base.name, [base]);
+      } else if (variation === undefined && linkedSkus.has(labelProductIdentity(product))) {
+        // A legacy row with unknown/ambiguous variation must not guess a linked model.
+        model = undefined;
+      } else {
+        model = byName(variation?.trim() || sku) ?? (!linkedSkus.has(labelProductIdentity(product)) ? byName(sku) : undefined);
+      }
       const base = model && bases.get(model.baseId);
-      cache.set(sku, base && model.layoutId ? { ...model, category: base.category || (base.source === 'catalog' ? 'Produtos' : UNCATEGORIZED_PDFS) } : undefined);
+      const layout = model && library.layouts.find(item => item.id === model.layoutId);
+      cache.set(key, base && layout ? { ...model!, category: base.category || (base.source === 'catalog' ? 'Produtos' : UNCATEGORIZED_PDFS),
+        ...(bound || variation?.trim() ? { modelName: layout.name } : {}) } : undefined);
     }
-    return cache.get(sku);
+    return cache.get(key);
   };
 }
 export const worksheetUnitIdentity = (barcode: string, unitKey: string) => JSON.stringify([barcode, unitKey]);

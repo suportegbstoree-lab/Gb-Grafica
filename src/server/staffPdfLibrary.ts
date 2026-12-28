@@ -216,7 +216,7 @@ export function createStaffPdfLibraryRouter(deps: StaffDocumentDeps) {
     "/",
     action(async (_req, res) => {
       const [library, barcode, marker, packingMarker] = await Promise.all([
-        readWorksheetLibrary(services().db), barcodeSettings().get(), markerSettings().get(), packingMarkerSettings().get(),
+        readWorksheetLibrary(services().db, undefined, false), barcodeSettings().get(), markerSettings().get(), packingMarkerSettings().get(),
       ]);
       const actor = res.locals.user as WorkActor,
         pending =
