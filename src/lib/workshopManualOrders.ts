@@ -47,6 +47,7 @@ export interface ManualOrderStatus {
 export interface ManualWorksheetOrder { barcode: string; matched: boolean; dueDay: string | null; marketplace?: StaffPdfMarketplace }
 export interface StaffManualOrdersApi {
   mark?(label: ManualLabelLink, stage: 'done' | 'packed'): Promise<void>;
+  markMany?(labels: ManualLabelLink[], stage: 'done' | 'packed'): Promise<{ barcode: string; error?: string }[]>;
   lookup(barcodes: string[]): Promise<Record<string, ManualOrderStatus>>;
   importSharedWorksheet?(sourceId: string, orders: WorksheetOrder[], progress?: (completed: number) => void): Promise<void>;
   watchWorksheetChanges?(refresh: (change?: { labels: boolean; library: boolean }) => void): () => void;

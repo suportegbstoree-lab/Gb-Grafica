@@ -26,7 +26,8 @@ import { LABEL_PARSER_VERSION } from "../lib/staffLabelImport";
 import { OperationsError } from "../lib/operations";
 import { uploadStaffPdfBase } from "../services/staffPdfBaseUpload";
 import { productionOrderId } from './workshopProduction';
-import { PRODUCTION_ORDERS, productionDay } from '../lib/workshopProduction';
+import { MANUAL_DESIGN_SIGNAL } from '../lib/workshopManualMetrics';
+import { PRODUCTION_EVENTS, PRODUCTION_ORDERS, productionDay } from '../lib/workshopProduction';
 async function pdf(pages = 4) {
   const d = await PDFDocument.create();
   for (let i = 0; i < pages; i++) {
@@ -1564,7 +1565,7 @@ test("as etiquetas são PDFs privados de uma página, compartilhados e removidos
   }));
 
 test("reler uma etiqueta corrige apenas os metadados e preserva correções manuais e cancelamentos concorrentes", async () =>
-  scenario(async ({ request, objects }) => {
+  scenario(async ({ request, objects, docs }) => {
     const root = "/library/label-categories/";
     const call = (action: string, data: object) => request(root + "archive/" + action, "generator", data);
     const id = "f".repeat(64);
@@ -1583,7 +1584,11 @@ test("reler uma etiqueta corrige apenas os metadados e preserva correções manu
     assert.equal((await call("exclude",{...ref,numbers:[3]})).status,200);
     const label = {products:[product],warning:"A quantidade precisa de conferência."};
     const updates = [1,2,3].map(number=>({number,expectedVersion:0,label}));
-    assert.equal((await call("reparse",{...ref,pages:updates})).status,200);
+    const repaired = await call("reparse",{...ref,pages:updates});
+    assert.equal(repaired.status,200);
+    assert.deepEqual((await repaired.json()).pages, [
+      {number:1,status:"pending"},{number:2,status:"skipped"},{number:3,status:"skipped"},
+    ]);
     let pages = (await (await call("read",{...ref,after:0})).json()).pages;
     assert.equal(pages[0].issue,undefined);
     assert.equal(pages[0].parserVersion,LABEL_PARSER_VERSION);
@@ -1607,7 +1612,18 @@ test("reler uma etiqueta corrige apenas os metadados e preserva correções manu
     assert.equal(header.count,4);
     assert.equal(header.excludedCount,1);
     assert.deepEqual(objects,before);
-    assert.equal((await call("reparse",{...ref,pages:[{number:1,expectedVersion:LABEL_PARSER_VERSION,label:{products:[{...product,quantity:2}]}}]})).status,200);
+    const signalPath = PRODUCTION_EVENTS + '/' + MANUAL_DESIGN_SIGNAL;
+    const beforeRevision = docs.get(signalPath)?.labelsRevision;
+    const quantityUpdate = {...ref,pages:[{number:1,expectedVersion:LABEL_PARSER_VERSION,label:{products:[{...product,quantity:2}]}}]};
+    const quantityResponse = await call("reparse",quantityUpdate);
+    assert.equal(quantityResponse.status,200);
+    assert.deepEqual((await quantityResponse.json()).pages,[{number:1,status:"confirmed"}]);
+    const newRevision = docs.get(signalPath)?.labelsRevision;
+    assert.notEqual(newRevision,beforeRevision);
+    const repeated = await call("reparse",quantityUpdate);
+    assert.equal(repeated.status,200);
+    assert.deepEqual((await repeated.json()).pages,[{number:1,status:"confirmed"}]);
+    assert.equal(docs.get(signalPath)?.labelsRevision,newRevision,"releituras idênticas não invalidam o índice");
     const refreshed = (await (await call("read",{...ref,after:0})).json()).pages;
     assert.equal(refreshed[0].products[0].quantity,2);
     assert.equal(refreshed[0].warning,undefined);

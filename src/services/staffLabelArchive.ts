@@ -8,6 +8,13 @@ import type {
 import { readSavedLabelPage } from "./staffLabelImport";
 import { readStaffPdf } from "./staffPdfRequest";
 
+export interface LabelReprocessReport {
+  confirmed: number;
+  pending: number;
+  skipped: number;
+  failed: number[];
+}
+
 /** Repair metadata from the already persisted individual PDFs; keep the PDFs untouched. */
 export async function reprocessLabelPages(
   api: LabelArchiveApi,
@@ -15,34 +22,64 @@ export async function reprocessLabelPages(
   pages: ImportedLabel[],
   signal: AbortSignal,
   progress: (done: number, total: number) => void,
-) {
-  const failed: number[] = [];
+): Promise<LabelReprocessReport> {
+  const report: LabelReprocessReport = { confirmed: 0, pending: 0, skipped: 0, failed: [] };
   let done = 0;
   for (let start = 0; start < pages.length; start += 12) {
     signal.throwIfAborted();
     const selection = pages.slice(start, start + 12);
-    const urls = await api.links(ref, selection.map(page => page.number!));
-    signal.throwIfAborted();
-    if (urls.length !== selection.length || urls.some(url => !url?.trim()))
-      throw new Error("Não foi possível localizar as etiquetas salvas. Atualize a importação.");
+    let urls: string[];
+    try {
+      urls = await api.links(ref, selection.map(page => page.number!));
+      signal.throwIfAborted();
+      if (!Array.isArray(urls) || urls.length !== selection.length) throw new Error("Etiquetas não localizadas.");
+    } catch {
+      signal.throwIfAborted();
+      report.failed.push(...selection.map(page => page.number!));
+      progress(done += selection.length, pages.length);
+      continue;
+    }
     const updates: Parameters<LabelArchiveApi["reparse"]>[1] = [];
-    for (const [i, old] of selection.entries()) {
-      try {
-        const blob = await readStaffPdf(urls[i], signal);
-        signal.throwIfAborted();
-        const label = await readSavedLabelPage(blob);
-        signal.throwIfAborted();
-        updates.push({ number: old.number!, expectedVersion: old.parserVersion ?? 0, label });
-      } catch {
-        signal.throwIfAborted();
-        failed.push(old.number!);
-      }
-      progress(++done, pages.length);
+    // Limit parallel PDF.js workers and network downloads; avoid loading a large
+    // concatenated archive or waiting serially for every label.
+    for (let offset = 0; offset < selection.length; offset += 4) {
+      signal.throwIfAborted();
+      const results = await Promise.all(selection.slice(offset, offset + 4).map(async (old, i) => {
+        try {
+          const url = urls[offset + i];
+          if (!url?.trim()) throw new Error("Etiqueta não localizada.");
+          const blob = await readStaffPdf(url, signal);
+          signal.throwIfAborted();
+          const label = await readSavedLabelPage(blob);
+          signal.throwIfAborted();
+          return { number: old.number!, expectedVersion: old.parserVersion ?? 0, label };
+        } catch {
+          signal.throwIfAborted();
+          report.failed.push(old.number!);
+          return undefined;
+        }
+      }));
+      for (const result of results) if (result) updates.push(result);
     }
     signal.throwIfAborted();
-    if (updates.length) await api.reparse(ref, updates);
+    if (updates.length) {
+      try {
+        const result = await api.reparse(ref, updates);
+        signal.throwIfAborted();
+        const statuses = new Map(result.pages.map(page => [page.number, page.status]));
+        for (const update of updates) {
+          const status = statuses.get(update.number);
+          if (status === "confirmed" || status === "pending" || status === "skipped") report[status]++;
+          else report.failed.push(update.number);
+        }
+      } catch {
+        signal.throwIfAborted();
+        report.failed.push(...updates.map(update => update.number));
+      }
+    }
+    progress(done += selection.length, pages.length);
   }
-  return failed;
+  return report;
 }
 
 async function dataUrl(blob: Blob) {

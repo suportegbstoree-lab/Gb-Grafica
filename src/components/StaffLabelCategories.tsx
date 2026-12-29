@@ -1,3 +1,4 @@
+import { manualLabelUnitCount } from "../lib/workshopManualOrders";
 import WorkshopWorksheetImport from './WorkshopWorksheetImport';
 import { ADMIN_ICON_ACTION, ADMIN_DELETE_ACTION } from './AdminActionButton';
 import { Edit2, Trash2, Eye, Printer } from 'lucide-react';
@@ -196,6 +197,8 @@ export default function StaffLabelCategories({ api, owner, worksheetOwner=owner,
       .map((l) => ({ id: l.id, name: l.name, count: l.pages.length, confirmed: false })),
   ];
   const activePages = current?.pages.filter((p) => !p.excluded) ?? [];
+  const rereadable = (h: LabelArchiveHeader) => h.state === "ready" && !h.closedAt && h.count > (h.excludedCount ?? 0);
+  const rereadCount = headers.filter(rereadable).reduce((sum, h) => sum + h.count - (h.excludedCount ?? 0), 0);
   const excludedPages = current?.pages.filter((p) => p.excluded) ?? [];
   const assignments = directory.assignments;
   const missing = current ? missingLabelCategories(current.pages, assignments) : 0;
@@ -278,15 +281,70 @@ export default function StaffLabelCategories({ api, owner, worksheetOwner=owner,
       const controller = new AbortController();
       repairController.current = controller;
       try {
-        const failed = await reprocessLabelPages(
+        const result = await reprocessLabelPages(
           api.archive, { id: header.id, revision: header.revision }, pages, controller.signal,
           (done, total) => setWorking(`Reprocessando leitura · ${done} de ${total} etiquetas…`),
         );
         controller.signal.throwIfAborted();
         await load(header.id);
-        if (failed.length)
-          setError(`Não foi possível reler ${failed.length} etiqueta(s). Use “Reprocessar leitura” para tentar novamente.`);
-        else setMessage("Leitura atualizada a partir dos PDFs salvos. Confira os avisos e as categorias abaixo.");
+        if (result.failed.length)
+          setError(`Não foi possível reler ${result.failed.length} etiqueta(s). Tente novamente.`);
+        else setMessage(`Leitura atualizada a partir dos PDFs salvos. ${result.confirmed} quantidade(s) confirmada(s) · ${result.pending} pendente(s)${result.skipped ? ` · ${result.skipped} alterada(s) durante a leitura` : ""}.`);
+      } finally {
+        if (repairController.current === controller) repairController.current = undefined;
+      }
+    });
+  }
+  function reprocessAll() {
+    const selected = current?.id;
+    return run("Localizando todos os PDFs ativos…", async () => {
+      const controller = new AbortController();
+      const { signal } = controller;
+      repairController.current = controller;
+      try {
+        const targets = (await api.archive.list()).filter(rereadable);
+        signal.throwIfAborted();
+        // Read fresh metadata for each file so we don't reread excluded pages or
+        // rely on the currently selected PDF. Keep metadata requests bounded.
+        const records: { header: LabelArchiveHeader; pages: ImportedLabel[] }[] = [];
+        let failedFiles = 0, failed = 0;
+        for (let start = 0; start < targets.length; start += 4) {
+          signal.throwIfAborted();
+          setWorking(`Localizando etiquetas · PDF ${Math.min(start + 4, targets.length)} de ${targets.length}…`);
+          const group = await Promise.all(targets.slice(start, start + 4).map(async header => {
+            try {
+              const pages = await api.archive.read({ id: header.id, revision: header.revision });
+              signal.throwIfAborted();
+              return { header, pages: pages.filter(page => !page.excluded) };
+            } catch {
+              signal.throwIfAborted();
+              failedFiles++;
+              failed += header.count - (header.excludedCount ?? 0);
+              return undefined;
+            }
+          }));
+          for (const record of group) if (record) records.push(record);
+        }
+        const total = records.reduce((sum, record) => sum + record.pages.length, 0);
+        let processed = 0, confirmed = 0, pending = 0, skipped = 0;
+        for (const [index, record] of records.entries()) {
+          signal.throwIfAborted();
+          setWorking(`Relendo quantidades · ${processed} de ${total} etiquetas · PDF ${index + 1} de ${records.length}…`);
+          const result = await reprocessLabelPages(api.archive,
+            { id: record.header.id, revision: record.header.revision }, record.pages, signal,
+            done => setWorking(`Relendo quantidades · ${processed + done} de ${total} etiquetas · PDF ${index + 1} de ${records.length}…`));
+          processed += record.pages.length;
+          confirmed += result.confirmed;
+          pending += result.pending;
+          skipped += result.skipped;
+          failed += result.failed.length;
+        }
+        signal.throwIfAborted();
+        // Refresh once after the whole operation, preserving the selected file.
+        await load(selected);
+        signal.throwIfAborted();
+        setMessage(`Releitura concluída · ${confirmed} quantidade(s) confirmada(s) · ${pending} pendente(s) · ${records.length} PDF(s)${skipped ? ` · ${skipped} etiqueta(s) alterada(s) durante a leitura` : ""}.`);
+        if (failed) setError(`Não foi possível reler ${failed} etiqueta(s)${failedFiles ? ` (incluindo ${failedFiles} PDF(s) indisponível(is))` : ""}. As demais foram processadas. Tente novamente.`);
       } finally {
         if (repairController.current === controller) repairController.current = undefined;
       }
@@ -542,6 +600,17 @@ export default function StaffLabelCategories({ api, owner, worksheetOwner=owner,
           Atualizar importações e categorias
         </button>
       )}
+      {rereadCount > 0 && (
+        <button
+          type="button"
+          className={button}
+          disabled={busy}
+          title="Relê todas as etiquetas dos PDFs ativos salvos, sem alterar os vínculos ou reimportar os arquivos."
+          onClick={() => void reprocessAll()}
+        >
+          Reler quantidades de todas as etiquetas ({rereadCount})
+        </button>
+      )}
       {current && (
         <>
           <label className="grid gap-1 text-sm">
@@ -761,6 +830,9 @@ export default function StaffLabelCategories({ api, owner, worksheetOwner=owner,
                       )}
                       {header?.state === "ready" && !incompleteLabelReading(p) && <button className={button} disabled={busy} onClick={() => void reprocess([p])}>Reler quantidade do PDF</button>}
                       {incompleteLabelReading(p) && <p className="text-amber-200">Identificação pendente</p>}
+                      {!incompleteLabelReading(p) && (manualLabelUnitCount(p) === null
+                        ? <p className="text-amber-200">Quantidade do PDF não confirmada</p>
+                        : <p className="text-green-300">Quantidade do PDF: {manualLabelUnitCount(p)} unidade(s)</p>)}
                       {p.products.map((product, j) => (
                             <div key={j} className="break-words">
                               {productName(product)} ·{" "}

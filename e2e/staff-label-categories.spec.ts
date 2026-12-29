@@ -955,3 +955,80 @@ test("a exclusão rápida concilia cancelamentos feitos por outra pessoa sem ger
   await expect(pane.getByRole("listitem").filter({has:page.getByText("Página 2",{exact:true})})).toHaveCount(0);
   await expect(pane.getByRole("listitem").filter({has:page.getByText("Página 3",{exact:true})})).toBeVisible();
 });
+
+test("relê todos os PDFs ativos de uma vez, preserva excluídos, vínculos e continua após falha", async ({page}) => {
+  test.setTimeout(180000);
+  const store=randomUUID(), prefix="/__e2e/label-api/"+store;
+  const cat=await (await page.request.post(prefix+"/create",{data:{name:"Planners"}})).json();
+  const key=createHash("sha256").update(JSON.stringify(["sku","010"])).digest("hex");
+  expect((await page.request.post(prefix+"/assign",{data:{key,categoryId:cat.id}})).ok()).toBe(true);
+  await page.goto("/__e2e/imported-labels?resume&label-store="+store);
+  const pane=page.getByRole("region",{name:"Importação de etiquetas"});
+  let uploads=0;
+  const batches: {id:string;numbers:number[]}[]=[];
+  await page.route("**/archive/upload/pages", async route=>{
+    uploads++;
+    const body=route.request().postDataJSON();
+    for(const page of body.pages) {
+      for(const product of page.label.products) delete product.quantity;
+      page.label.warning="Quantidade não confirmada";
+    }
+    await route.continue({postData:JSON.stringify(body)});
+  });
+  const files=[
+    {name:"hoje.pdf",mimeType:"application/pdf",buffer:await makeLabels(Array.from({length:14},(_,i)=>({tracking:"BR1234567890"+String(i).padStart(2,"0")+"A",rows:[["010","Planner",i+1,"Rosa"]]})))},
+    {name:"amanha.pdf",mimeType:"application/pdf",buffer:await makeLabels([
+      {tracking:"BR123456789080A",rows:[["010","Planner",2,"Rosa"]]},
+      {tracking:"BR123456789081A",rows:[["010","Planner","?","Rosa"]]},
+    ])},
+    {name:"encerrado.pdf",mimeType:"application/pdf",buffer:await makeLabels([{tracking:"BR123456789099A",rows:[["010","Planner",5,"Rosa"]]}])},
+  ];
+  await expect(pane.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+  await pane.getByLabel("PDFs de etiquetas",{exact:true}).setInputFiles(files);
+  await expect(pane.getByLabel("PDF em revisão").locator("option")).toHaveCount(3);
+  await expect(pane.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
+  const headers=await (await page.request.post(prefix+"/archive/list",{data:{}})).json();
+  const today=headers.find(h=>h.name==="hoje.pdf"), tomorrow=headers.find(h=>h.name==="amanha.pdf"), closed=headers.find(h=>h.name==="encerrado.pdf");
+  const ref=h=>({id:h.id,revision:h.revision});
+  expect((await page.request.post(prefix+"/archive/exclude",{data:{...ref(today),numbers:[1]}})).ok()).toBe(true);
+  expect((await page.request.post(prefix+"/archive/lifecycle",{data:{...ref(closed),expectedVersion:0,closed:true}})).ok()).toBe(true);
+  for(const h of [today,tomorrow]) expect((await page.request.post(prefix+"/archive/confirm",{data:ref(h)})).ok()).toBe(true);
+  await pane.getByRole("button",{name:"Atualizar importações e categorias",exact:true}).click();
+  await pane.getByLabel("PDF em revisão").selectOption(today.id);
+  const bulk=pane.getByRole("button",{name:"Reler quantidades de todas as etiquetas (15)",exact:true});
+  await expect(bulk).toBeEnabled();
+  page.on("request",req=>{
+    if(req.url().endsWith("/archive/reparse")) {
+      const body=req.postDataJSON(); batches.push({id:body.id,numbers:body.pages.map(p=>p.number)});
+    }
+  });
+  const failing="**/__e2e/uploads/*"+today.revision+"-2.pdf";
+  await page.route(failing,route=>route.fulfill({status:503,body:""}));
+  const uploadsBefore=uploads;
+  await bulk.click();
+  await expect(pane.getByRole("status").filter({hasText:"Releitura concluída"})).toContainText("13 quantidade(s) confirmada(s) · 1 pendente(s) · 2 PDF(s)", {timeout:60000});
+  await expect(pane.getByRole("alert")).toContainText("Não foi possível reler 1 etiqueta(s)");
+  expect(batches.flatMap(b=>b.numbers)).toHaveLength(14);
+  expect(batches.every(b=>b.numbers.length<=12 && b.id!==closed.id)).toBe(true);
+  expect(batches.filter(b=>b.id===today.id).flatMap(b=>b.numbers)).not.toContain(1);
+  expect(uploads).toBe(uploadsBefore);
+  const read=async h=>(await (await page.request.post(prefix+"/archive/read",{data:{...ref(h),after:0}})).json()).pages;
+  const first=await read(today);
+  expect(first[0].excluded).toBe(true); expect(first[0].products[0].quantity).toBeUndefined();
+  expect(first[1].products[0].quantity).toBeUndefined();
+  expect(first[2].products[0].quantity).toBe(3);
+  expect(first[2].products[0].key).toBe(key);
+  expect(first[2].tracking.barcode).toBe("BR123456789002A");
+  const next=await read(tomorrow);
+  expect(next[0].products[0].quantity).toBe(2); expect(next[1].warning).toBeTruthy();
+  expect((await read(closed))[0].products[0].quantity).toBeUndefined();
+  const after=await (await page.request.post(prefix+"/archive/list",{data:{}})).json();
+  expect(after.find(h=>h.id===today.id).confirmed).toBe(true);
+  expect(after.find(h=>h.id===tomorrow.id).confirmed).toBe(true);
+  await page.unroute(failing);
+  await bulk.click();
+  await expect(pane.getByRole("status").filter({hasText:"Releitura concluída"})).toContainText("14 quantidade(s) confirmada(s) · 1 pendente(s)", {timeout:60000});
+  await expect(pane.getByRole("alert")).toHaveCount(0);
+  expect((await read(today))[1].products[0].quantity).toBe(2);
+  expect(uploads).toBe(uploadsBefore);
+});

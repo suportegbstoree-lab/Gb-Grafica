@@ -14,7 +14,7 @@ export interface FreePdfBarcode { type: 'barcode'; id: string; name: string; val
 export type FreePdfLayer = FreePdfText | FreePdfImage | FreePdfBarcode;
 /** Page sizes are PDF points; all editable geometry uses the existing 300-DPI coordinates. */
 export interface FreePdfPage { id: string; width: number; height: number; background: string; sourceId?: string; sourcePage?: number; layers: FreePdfLayer[] }
-export interface FreePdfProject { schemaVersion: 1; name: string; pages: FreePdfPage[]; assets: Record<string, FreePdfAsset>; sources: Record<string, FreePdfSource> }
+export interface FreePdfProject { schemaVersion: 1; name: string; pages: FreePdfPage[]; assets: Record<string, FreePdfAsset>; sources: Record<string, FreePdfSource>; manualUnitPages?: number[] }
 export interface FreePdfManifest { manualLabel?: ManualLabelLink; schemaVersion: 1; outputName: string; sha256: string; pages: { width: number; height: number }[] }
 const finite = (n: unknown, min: number, max: number) => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
 export const mmToPoints = (mm: number) => mm * 72 / 25.4;
@@ -85,6 +85,7 @@ export function validateFreePdfProject(value: unknown): FreePdfProject {
   const id = (value: unknown) => typeof value === 'string' && /^[a-f0-9-]{36}$/.test(value);
   const name = (value: unknown) => typeof value === 'string' && value.trim() && value.length <= 160;
   if (!p || p.schemaVersion !== 1 || !name(p.name) || !Array.isArray(p.pages) || !p.pages.length || p.pages.length > STAFF_PDF_MAX_PAGES || !p.assets || !p.sources || typeof p.assets !== 'object' || typeof p.sources !== 'object' || Array.isArray(p.assets) || Array.isArray(p.sources)) throw new Error('Projeto do editor livre inválido.');
+  if (p.manualUnitPages !== undefined && (!Array.isArray(p.manualUnitPages) || !p.manualUnitPages.length || p.manualUnitPages.some(count => !Number.isSafeInteger(count) || count < 2) || p.manualUnitPages.reduce((sum, count) => sum + count, 0) !== p.pages.length)) throw new Error("Divisão das estações de trabalho inválida.");
   let bytes = 0;
   for (const [key, asset] of Object.entries(p.assets)) {
     if (!id(key) || !asset || asset.id !== key || !name(asset.name) || !(asset.blob instanceof Blob) || asset.blob.type !== 'image/png' || !asset.blob.size || asset.blob.size > 50 * 1024 * 1024 || !finite(asset.width, 1, 32767) || !finite(asset.height, 1, 32767) || asset.width * asset.height > FREE_PDF_MAX_PIXELS) throw new Error('Imagem inválida no projeto.');

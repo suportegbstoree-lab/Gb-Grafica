@@ -5,6 +5,7 @@ import { useStaffPdfFixture } from './StaffPdfFixture';
 import { labelCategoryClient, type StaffPdfApi } from '../services/staffPdfService';
 import { manualOrdersClient } from '../services/staffManualOrders';
 import { productionFixtureClient } from './productionClient';
+import type { CheckoutApi } from '../lib/workshopCheckout';
 import { staffPdfBatchApi, zipChecksum } from '../services/staffPdfBatchService';
 
 export default function ManualOrdersFixture() {
@@ -18,7 +19,23 @@ export default function ManualOrdersFixture() {
     }
     const manualOrders = manualOrdersClient((path, body) => call('/library' + path, body as object));
     if (legacy) { delete manualOrders.importSharedWorksheet; delete manualOrders.listSharedWorksheet; }
-    return { ...library, manualOrders, production: { ...productionFixtureClient(scope), importOrders: async orders => { for (let start = 0; start < orders.length; start += 25) await call('/production/import', { orders: orders.slice(start, start + 25) }); }, deadlines: async codes => { let days = {}; for (let start = 0; start < codes.length; start += 100) days = { ...days, ...(await call('/production/deadlines', { barcodes: codes.slice(start, start + 100) })).deadlines }; return days; } }, labelCategories: labelCategoryClient((path, body) => call('/library' + path, body as object)),
+    const poll = (path: string, next: (value: any) => void, error: (failure: Error) => void) => {
+      let live = true;
+      const read = () => void call(path).then(value => { if (live && value) next(value); }).catch(failure => { if (live) error(failure); });
+      read(); const timer = setInterval(read, 200);
+      return () => { live = false; clearInterval(timer); };
+    };
+    const checkoutRequest = (path: string, body: object) => call('/library/checkout/' + path, body);
+    const checkout = {
+      stations: (next, error) => poll('/print-stations', next, error),
+      watch: (id, next, error) => poll('/checkout-state/' + id, next, error),
+      scan: (code, stationId, printer, requestId, fresh) => checkoutRequest('scan', { code, stationId, printer, requestId, fresh }),
+      confirm: (id, unitId) => checkoutRequest('confirm', { id, unitId }),
+      print: (id, requestId, label) => checkoutRequest('print', { id, requestId, label }),
+      refresh: id => checkoutRequest('refresh', { id }),
+      cancel: id => checkoutRequest('cancel', { id }),
+    } as CheckoutApi;
+    return { ...library, manualOrders, checkout, production: { ...productionFixtureClient(scope), importOrders: async orders => { for (let start = 0; start < orders.length; start += 25) await call('/production/import', { orders: orders.slice(start, start + 25) }); }, deadlines: async codes => { let days = {}; for (let start = 0; start < codes.length; start += 100) days = { ...days, ...(await call('/production/deadlines', { barcodes: codes.slice(start, start + 100) })).deadlines }; return days; } }, labelCategories: labelCategoryClient((path, body) => call('/library' + path, body as object)),
       generateFree: async (freePdf, pdf, requestId) => {
         const created = await call('/documents', { freePdf, requestId });
         if (created.document.status === 'ready') return created.document;

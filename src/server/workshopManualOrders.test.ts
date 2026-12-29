@@ -178,3 +178,27 @@ test('ações manuais registram feito e embalado separadamente, são idempotente
   assert.equal(prod(first.barcode).producedAt, now);
   await assert.rejects(checkManualOrder(db, second.barcode), /já foi feito/);
 });
+
+test('marcação em lote conclui apenas etiquetas válidas, sem duplicidade nem ignorar permissões', async () => {
+  const { markManualOrders } = await import('./workshopManualOrders.js');
+  const { productionOrderId } = await import('./workshopProduction.js');
+  const { PRODUCTION_ORDERS } = await import('../lib/workshopProduction.js');
+  const { db, docs } = memoryFirestore();
+  const importId = 'a'.repeat(64), revision = 'b'.repeat(32), root = '_staffLabelImports/' + importId;
+  docs.set(root, { state: 'ready', revision, name: 'Etiquetas.pdf' });
+  const labels = ['BR01000001', 'BR01000002'].map((barcode, index) => {
+    const number = index + 1;
+    docs.set(root + '/versions/' + revision + '/pages/' + number, { state: 'ready', excluded: index === 1, label: { tracking: { barcode }, products: [{ sku: 'FOTO', variation: 'Azul', description: 'Manual', quantity: 1 }] } });
+    return { barcode, importId, revision, number };
+  });
+  const admin = { uid: 'ana', admin: true, permissions: [] } as any;
+  const designer = { uid: 'designer', admin: false, permissions: ['documents.generate'] } as any;
+  await assert.rejects(markManualOrders(db, { labels, stage: 'packed' }, designer, now), /não permite/);
+  await assert.rejects(markManualOrders(db, { labels: [labels[0], labels[0]], stage: 'packed' }, admin, now), /uma etiqueta/);
+  const result = await markManualOrders(db, { labels, stage: 'packed' }, admin, now);
+  assert.equal(result[0].error, undefined);
+  assert.match(result[1].error!, /não está mais ativa/);
+  const first = docs.get(PRODUCTION_ORDERS + '/' + productionOrderId(labels[0].barcode))!;
+  assert.equal(first.packedDay, first.shippedDay); assert.ok(first.packedDay);
+  assert.equal(docs.has(PRODUCTION_ORDERS + '/' + productionOrderId(labels[1].barcode)), false);
+});

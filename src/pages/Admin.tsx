@@ -1422,7 +1422,7 @@ export default function Admin({ salesApi = salesAdminApi, emailApi, activityApi 
         {resetState.ready && (activeTab === 'documents' || pdfOpened) && tabAllowed('documents') && (
           <div hidden={activeTab !== 'documents'}>
             <React.Fragment key={workshopOwner}>
-              <StaffDocuments startInFreeEditor={routeTab === 'free-pdf'} storageOwner={workshopOwner} fonts={config.fontes_personalizacao||[]} api={documentApi} timingApi={workClient} libraryApi={pdfLibraryApi} canGenerate={can('documents.generate')} canManageTemplates={can('documents.templates.manage')} visible={activeTab === 'documents'} onProgress={setPdfProgress} />
+              <StaffDocuments startInFreeEditor={routeTab === 'free-pdf'} storageOwner={workshopOwner} fonts={config.fontes_personalizacao||[]} api={documentApi} timingApi={workClient} libraryApi={pdfLibraryApi} canGenerate={can('documents.generate')} canOperateCheckout={fullAdmin || can('checkout.operate')} canManageTemplates={can('documents.templates.manage')} visible={activeTab === 'documents'} onProgress={setPdfProgress} />
             </React.Fragment>
           </div>
         )}

@@ -23,7 +23,7 @@ export const workshopCheckoutApi: CheckoutApi = {
     if (!snapshot.exists()) error(new Error('A conferência não foi encontrada. Bipe o pedido novamente.'));
     else next(snapshot.data() as CheckoutSession);
   }, () => error(new Error('Não foi possível acompanhar a conferência. Confira a conexão e sua permissão.'))),
-  scan: (code, stationId, printer, requestId) => request('scan', { code, stationId, printer, requestId }),
+  scan: (code, stationId, printer, requestId, fresh) => request('scan', { code, stationId, printer, requestId, ...(fresh ? { fresh: true } : {}) }),
   verifyQuantity: (id, unitId, quantity, version) => request('verifyQuantity', { id, unitId, quantity, version }),
   confirm: (id, unitId) => request('confirm', { id, unitId }),
   print: (id, requestId, label, grantId, reprint) => request('print', { id, requestId, label, ...(grantId ? { grantId } : {}), ...(reprint ? { reprint: true } : {}) }),

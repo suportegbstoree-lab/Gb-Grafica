@@ -27,6 +27,7 @@ export default function StaffDocuments({
   api = staffDocumentApi,
   timingApi = workApi,
   canGenerate = true,
+  canOperateCheckout = true,
   canManageTemplates = false,
   libraryApi,
   visible = true,
@@ -38,6 +39,7 @@ export default function StaffDocuments({
   api?: StaffDocumentApi;
   timingApi?: WorkApi;
   canGenerate?: boolean;
+  canOperateCheckout?: boolean;
   canManageTemplates?: boolean;
   libraryApi?: StaffPdfApi;
   visible?: boolean;
@@ -139,7 +141,7 @@ export default function StaffDocuments({
         </p>
       </header>
       <React.Fragment key={String(canGenerate)}>
-        <StaffPdfWorkspace startInFreeEditor={startInFreeEditor} storageOwner={storageOwner} fonts={fonts} canGenerate={canGenerate} canManage={canManageTemplates} onGenerated={load} timingApi={timingApi} api={libraryApi} visible={visible} onProgress={onProgress}/>
+        <StaffPdfWorkspace startInFreeEditor={startInFreeEditor} storageOwner={storageOwner} fonts={fonts} canGenerate={canGenerate} canOperateCheckout={canOperateCheckout} canManage={canManageTemplates} onGenerated={load} timingApi={timingApi} api={libraryApi} visible={visible} onProgress={onProgress}/>
       </React.Fragment>
       {error && (
         <p role="alert" className="rounded-xl bg-red-950 p-4 text-red-200">

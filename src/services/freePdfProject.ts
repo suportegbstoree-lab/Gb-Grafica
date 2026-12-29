@@ -38,7 +38,7 @@ export async function exportFreePdfProject(original: FreePdfProject) {
   const assets = [], sources = [];
   for (const asset of Object.values(project.assets)) { const file = 'assets/' + asset.id + '.png'; files[file] = new Uint8Array(await asset.blob.arrayBuffer()); assets.push({ id: asset.id, name: asset.name, width: asset.width, height: asset.height, file }); }
   for (const source of Object.values(project.sources)) { const file = 'sources/' + source.id + '.pdf'; files[file] = new Uint8Array(await source.blob.arrayBuffer()); sources.push({ id: source.id, name: source.name, ...(source.baseId ? { baseId: source.baseId } : {}), file }); }
-  files['project.json'] = strToU8(JSON.stringify({ schemaVersion: 1, name: project.name, pages: project.pages, assets, sources }));
+  files['project.json'] = strToU8(JSON.stringify({ schemaVersion: 1, name: project.name, pages: project.pages, manualUnitPages: project.manualUnitPages, assets, sources }));
   if (files['project.json'].length > MAX_MANIFEST_BYTES) throw new Error('O projeto contém informações demais. Divida o trabalho em projetos menores.');
   return new Blob([new Uint8Array(zipSync(files, { level: 0 }))], { type: 'application/zip' });
 }
@@ -52,7 +52,7 @@ async function readFreePdfProject(file: Blob): Promise<FreePdfProject> {
   if (!entries['project.json'] || entries['project.json'].length > MAX_MANIFEST_BYTES) throw new Error('Projeto editável não encontrado.');
   const data = JSON.parse(strFromU8(entries['project.json']));
   if (data.schemaVersion !== 1 || typeof data.name !== 'string' || !Array.isArray(data.pages) || !data.pages.length || data.pages.length > STAFF_PDF_MAX_PAGES || !Array.isArray(data.assets) || !Array.isArray(data.sources) || data.assets.length + data.sources.length > 320) throw new Error('Estrutura do projeto inválida.');
-  const project = { schemaVersion: 1, name: data.name, pages: data.pages, assets: {}, sources: {} } as FreePdfProject;
+  const project = { schemaVersion: 1, name: data.name, pages: data.pages, assets: {}, sources: {}, ...(data.manualUnitPages === undefined ? {} : { manualUnitPages: data.manualUnitPages }) } as FreePdfProject;
   const used = new Set<string>();
   for (const asset of data.assets) {
     if (!asset || typeof asset.name !== 'string' || !/^[a-f0-9-]{36}$/.test(asset.id) || used.has(asset.id) || asset.file !== `assets/${asset.id}.png` || !entries[asset.file]) throw new Error('Imagem do projeto não encontrada.');

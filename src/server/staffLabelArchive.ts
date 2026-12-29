@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { manualLabelUnitCount } from '../lib/workshopManualOrders.js';
 import { touchManualDesigns } from './workshopManualSignals.js';
 import express from "express";
 import { createHash, randomUUID } from "node:crypto";
@@ -12,6 +14,7 @@ import {
   incompleteLabelReading,
   type ImportedLabel,
   type LabelArchiveHeader,
+  type LabelReparseResult,
 } from "../lib/staffLabelImport.js";
 import { LABEL_TRACKING_VERSION } from "../lib/staffLabelTracking.js";
 import { sanitizeLabelTracking, labelTrackingIndex, writeLabelTracking } from "./staffLabelTracking.js";
@@ -299,18 +302,23 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
         label: pageLabel({ ...page.label, parserVersion: LABEL_PARSER_VERSION }),
       };
     });
-    await database().runTransaction(async tx => {
+    return database().runTransaction(async tx => {
       const header = a.check((await tx.get(a.ref)).data());
       if (header.state !== "ready") throw conflict();
       const documents = await Promise.all(updates.map(update => tx.get(a.pages.doc(String(update.number)))));
       let changed = false;
       let identificationChanged = false;
+      const results: LabelReparseResult["pages"] = [];
       documents.forEach((doc, i) => {
         const current = doc.get("label") as ImportedLabel | undefined, update = updates[i];
         // A concurrent manual identification or cancellation wins over the old reading.
         if (doc.get("state") !== "ready" || doc.get("excluded") || !current ||
-          (current.parserVersion ?? 0) !== update.expectedVersion) return;
+          (current.parserVersion ?? 0) !== update.expectedVersion) {
+          results.push({ number: update.number, status: "skipped" });
+          return;
+        }
         const {tracking:_ignored,...parsed}=update.label;
+        let next: ImportedLabel;
         if (!incompleteLabelReading(current)) {
           // Reread only quantities for already identified products. Never replace product
           // identities, classifications, tracking or completed imports in this path.
@@ -319,24 +327,32 @@ export function staffLabelArchiveRouter(database: () => Firestore, bucket: () =>
           const sameProducts = !parsed.issue && current.products.length === parsed.products.length &&
             current.products.every((product, index) => identity(product) === identity(parsed.products[index]));
           if (!sameProducts) {
-            tx.update(a.pages.doc(String(update.number)), { label: { ...current, parserVersion: LABEL_PARSER_VERSION,
-              warning: "Não foi possível confirmar os produtos e as quantidades no PDF." } });
-            return;
+            next = { ...current, parserVersion: LABEL_PARSER_VERSION,
+              warning: "Não foi possível confirmar os produtos e as quantidades no PDF." };
+          } else {
+            const {warning:_oldWarning, ...old} = current;
+            next = { ...old, parserVersion: LABEL_PARSER_VERSION,
+              products: current.products.map((product, index) => {
+                const {quantity:_oldQuantity,...fields} = product;
+                const quantity = parsed.products[index].quantity;
+                return {...fields,...(quantity === undefined ? {} : {quantity})};
+              }), ...(parsed.warning ? {warning:parsed.warning} : {}) };
           }
-          const {warning:_oldWarning, ...old} = current;
-          tx.update(a.pages.doc(String(update.number)), { label: { ...old, parserVersion: LABEL_PARSER_VERSION,
-            products: current.products.map((product, index) => {
-              const {quantity:_oldQuantity,...fields} = product;
-              const quantity = parsed.products[index].quantity;
-              return {...fields,...(quantity === undefined ? {} : {quantity})};
-            }), ...(parsed.warning ? {warning:parsed.warning} : {}) } });
         } else {
-          tx.update(a.pages.doc(String(update.number)), { label: {...parsed,...(current.tracking?{tracking:current.tracking}:{})} });
-          identificationChanged = true;
+          next = {...parsed,...(current.tracking?{tracking:current.tracking}:{})};
+          if (!isDeepStrictEqual(current, next)) identificationChanged = true;
         }
-        changed = true;
+        if (!isDeepStrictEqual(current, next)) {
+          tx.update(a.pages.doc(String(update.number)), { label: next });
+          changed = true;
+        }
+        results.push({ number: update.number, status: manualLabelUnitCount(next) === null ? "pending" : "confirmed" });
       });
-      if (changed && identificationChanged) { tx.update(a.ref, { confirmed: false }); touchManualDesigns(database(), tx, true); }
+      if (identificationChanged) tx.update(a.ref, { confirmed: false });
+      // Quantity-only repairs also need to refresh the manual editor and checkout.
+      // Unchanged rereads must not cause writes or invalidate everybody's cache.
+      if (changed) touchManualDesigns(database(), tx, true);
+      return { pages: results } satisfies LabelReparseResult;
     });
   });
   post("/tracking",async body=>{

@@ -9,6 +9,10 @@ import { labelTrackingIndex } from '../src/server/staffLabelTracking.js';
 import type { ImportedLabel } from '../src/lib/staffLabelImport.js';
 import { manualOrderRef } from '../src/server/workshopManualOrders.js';
 import { workshopProductionRouter } from '../src/server/workshopProduction.js';
+import { workshopCheckoutService } from '../src/server/workshopCheckout.js';
+import { CHECKOUT_SESSIONS, PRINT_STATION_VIEWS } from '../src/lib/workshopCheckout.js';
+import { PRODUCTION_ORDERS } from '../src/lib/workshopProduction.js';
+import { testSpoolReceipt } from '../test/helpers/workshopCheckoutFixture.js';
 
 /** Isolated real routers, Firestore and Storage substitutes. No production credentials or network. */
 export function mountE2EWorkshopManual(app: express.Express) {
@@ -71,6 +75,28 @@ export function mountE2EWorkshopManual(app: express.Express) {
       const path = manualOrderRef(db, barcode).path;
       docs.set(path, { ...docs.get(path), barcode, dueDay, ...(marketplace ? { marketplace } : {}) });
       res.json({ ok: true });
+    });
+    // A fake Windows spooler drives the real checkout service and database.
+    const checkout = workshopCheckoutService({ db: () => db, bucket: () => bucket as any });
+    const administrator = { uid: 'ana', admin: true, name: 'Ana Teste', permissions: [] };
+    docs.set('_staffProfiles/ana', { name: administrator.name });
+    const paired = await checkout.pair(administrator, { name: 'Embalagem teste' });
+    const station = await checkout.pairAgent({ code: paired.code, platform: 'win32', deviceName: 'Windows', printers: ['Térmica teste'] });
+    router.get('/print-stations', (_req, res) => res.json([...docs].filter(([path]) => path.startsWith(PRINT_STATION_VIEWS + '/')).map(([path, value]) => ({ ...value, id: path.split('/').at(-1) }))));
+    router.get('/checkout-state/:id', (req, res) => res.json(docs.get(CHECKOUT_SESSIONS + '/' + req.params.id) ?? null));
+    router.get('/print-state', (_req, res) => res.json({
+      jobs: [...docs].filter(([path]) => path.startsWith('_workshopPrintJobs/')).map(([, value]) => value),
+      orders: [...docs].filter(([path]) => path.startsWith(PRODUCTION_ORDERS + '/')).map(([, value]) => value),
+    }));
+    router.post('/finish-print', async (req, res, next) => {
+      try {
+        const claimToken = 'a'.repeat(64), result = await checkout.next(station.stationId, { claimToken });
+        if (!result.job) return void res.status(409).json({ error: 'Nenhuma tarefa' });
+        const input = { id: result.job.id, claimToken };
+        if (req.body.outcome === 'accepted') await checkout.start(station.stationId, input);
+        await checkout.finish(station.stationId, { ...input, outcome: req.body.outcome, ...(req.body.outcome === 'accepted' ? { spool: testSpoolReceipt(input.id, 'Térmica teste') } : {}) });
+        res.json({ ok: true });
+      } catch (error) { next(error); }
     });
     router.use('/production', (_req, res, next) => { res.locals.user = { uid: 'ana', admin: false, permissions: ['documents.generate'] }; next(); }, workshopProductionRouter(() => db));
     router.get('/files/:file', (req, res) => { const entry = objects.get(Buffer.from(req.params.file, 'base64url').toString()); if (!entry) return void res.sendStatus(404); res.type(entry.meta.contentType || 'application/pdf').send(entry.bytes); });

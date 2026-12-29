@@ -26,7 +26,7 @@ export interface CheckoutApi {
   preview(id: string, label: LabelReference): Promise<{ url: string }>;
   pending(next: (sessions: CheckoutSession[]) => void, error: (failure: Error) => void): () => void;
   watch(id: string, next: (session: CheckoutSession) => void, error: (failure: Error) => void): () => void;
-  scan(code: string, stationId: string, printer: string, requestId: string): Promise<CheckoutSession>;
+  scan(code: string, stationId: string, printer: string, requestId: string, fresh?: boolean): Promise<CheckoutSession>;
   confirm(id: string, unitId: string): Promise<void>;
   verifyQuantity(id: string, unitId: string, quantity: number, version: number): Promise<CheckoutSession>;
   print(id: string, requestId: string, label: LabelReference, grantId?: string, reprint?: boolean): Promise<void>;

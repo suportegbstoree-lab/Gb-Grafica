@@ -114,6 +114,7 @@ export default function StaffPdfWorkspace({
   fonts,
   canManage = false,
   canGenerate = true,
+  canOperateCheckout = true,
   api = staffPdfApi,
   onGenerated,
   timingApi = workApi,
@@ -125,6 +126,7 @@ export default function StaffPdfWorkspace({
   fonts: PersonalizationFont[];
   canManage?: boolean;
   canGenerate?: boolean;
+  canOperateCheckout?: boolean;
   api?: StaffPdfApi;
   onGenerated: () => Promise<void>;
   timingApi?: WorkApi;
@@ -607,24 +609,39 @@ export default function StaffPdfWorkspace({
     if (editingId === existing.id) setEditingId(null);
     return !!replacement;
   }
-  async function enqueueManual(manual: PreparedManualPdf, marketplace?: StaffPdfMarketplace) {
+  async function enqueueManualBatch(items: { manual: PreparedManualPdf; marketplace?: StaffPdfMarketplace }[]) {
     if (running.current || !queueReady) throw new Error('Aguarde a recuperação da fila principal.');
-    const barcode = manual.manifest.manualLabel?.barcode;
-    if (!barcode) throw new Error('O pedido manual precisa estar vinculado a uma etiqueta.');
-    const next: ManualQueueItem = {
-      id: crypto.randomUUID(), requestId: crypto.randomUUID(), kind: 'manual',
-      manual: { ...manual, rendered: false }, fitMargin: 0, status: 'queued',
-      job: { kind: 'manual', outputName: manual.manifest.outputName, barcode, lines: [], ...(marketplace ? { marketplace } : {}) },
-    };
-    await setQueue(old => {
-      const existing = old.find(item => isManualQueueItem(item) && item.status !== 'ready' && item.job.barcode === barcode);
-      if (existing?.batchId || existing?.batchPlan) throw new Error('Este pedido já iniciou o lote. Continue o processamento pela fila principal.');
-      return existing ? old.map(item => item.id === existing.id ? { ...next, id: existing.id, job: { ...next.job, marketplace: marketplace ?? existing.job.marketplace } } : item) : [...old, next];
+    if (!items.length) throw new Error('Nenhum pedido manual selecionado.');
+    const seen = new Set<string>();
+    const next = items.map(({ manual, marketplace }): ManualQueueItem => {
+      const barcode = manual.manifest.manualLabel?.barcode;
+      if (!barcode || seen.has(barcode)) throw new Error('Cada pedido manual deve estar vinculado a uma etiqueta única.');
+      seen.add(barcode);
+      return {
+        id: crypto.randomUUID(), requestId: crypto.randomUUID(), kind: 'manual',
+        manual: { ...manual, rendered: false }, fitMargin: 0, status: 'queued',
+        job: { kind: 'manual', outputName: manual.manifest.outputName, barcode, lines: [], ...(marketplace ? { marketplace } : {}) },
+      };
     });
-    const index = savedQueue.current.findIndex(item => isManualQueueItem(item) && item.status !== 'ready' && item.job.barcode === barcode);
+    // Apply all items in one local queue transaction; no partial queue if one
+    // order already belongs to an open fabrication batch.
+    await setQueue(old => {
+      let result = [...old];
+      for (const item of next) {
+        const existing = result.find(value => value.status !== 'ready' && value.job.barcode === item.job.barcode);
+        if (existing && (!isManualQueueItem(existing) || existing.batchId || existing.batchPlan)) throw new Error('Este pedido já está vinculado à fila ou iniciou o lote. Continue pela fila principal.');
+        result = existing ? result.map(value => value.id === existing.id ? { ...item, id: existing.id, job: { ...item.job, marketplace: item.job.marketplace ?? existing.job.marketplace } } : value) : [...result, item];
+      }
+      return result;
+    });
+    const index = savedQueue.current.findIndex(item => isManualQueueItem(item) && item.status !== 'ready' && item.job.barcode === next[0].job.barcode);
     setQueuePage(Math.floor(Math.max(0, index) / QUEUE_PAGE_SIZE)); setManualEditingId(undefined); setMobileSection('queue'); setTab('edit');
-    setMessage('Pedido manual adicionado à fila principal. Processe a fila para gerar o lote.');
-    return 'Pedido adicionado à fila principal.';
+    const message = items.length === 1 ? 'Pedido manual adicionado à fila principal.' : `${items.length} pedidos manuais adicionados à fila principal.`;
+    setMessage(message + ' Processe a fila para gerar o lote.');
+    return message;
+  }
+  async function enqueueManual(manual: PreparedManualPdf, marketplace?: StaffPdfMarketplace) {
+    return enqueueManualBatch([{ manual, marketplace }]);
   }
   async function saveQueue() {
     if (running.current || !queueReady) return;
@@ -1568,7 +1585,7 @@ export default function StaffPdfWorkspace({
         </div>
       </EditorModal>}
       {manualOpened && canGenerate && <div hidden={!visible || tab !== "manual"}>
-        <React.Suspense fallback={<p role="status">Abrindo pedidos manuais…</p>}>{manualEditing ? <div className="space-y-4"><button className="ui-button ui-button--secondary" onClick={() => setManualEditingId(undefined)}>Voltar aos pedidos manuais</button><FreePdfEditor key={manualEditing.requestId} owner={storageOwner} fonts={fonts} api={api} draftKey={"queue-edit:" + manualEditing.requestId} initialProject={manualEditing.manual.project} manualLabel={manualEditing.manual.manifest.manualLabel} onQueue={manual => enqueueManual(manual, manualEditing.job.marketplace)} /></div> : <WorkshopManualOrders active={visible && tab === "manual" && !manualEditing} api={api} fonts={fonts} owner={storageOwner} onQueue={enqueueManual} queuedBarcodes={queue.map(item => labelBarcode(item.job.barcode ?? "")).filter(Boolean)} automaticQueuedBarcodes={queue.filter(item => !isManualQueueItem(item)).map(item => labelBarcode(item.job.barcode ?? "")).filter(Boolean)} />}</React.Suspense>
+        <React.Suspense fallback={<p role="status">Abrindo pedidos manuais…</p>}>{manualEditing ? <div className="space-y-4"><button className="ui-button ui-button--secondary" onClick={() => setManualEditingId(undefined)}>Voltar aos pedidos manuais</button><FreePdfEditor key={manualEditing.requestId} owner={storageOwner} fonts={fonts} api={api} draftKey={"queue-edit:" + manualEditing.requestId} initialProject={manualEditing.manual.project} manualLabel={manualEditing.manual.manifest.manualLabel} onQueue={manual => enqueueManual(manual, manualEditing.job.marketplace)} /></div> : <WorkshopManualOrders canOperateCheckout={canOperateCheckout} active={visible && tab === "manual" && !manualEditing} api={api} fonts={fonts} owner={storageOwner} onQueue={enqueueManualBatch} queuedBarcodes={queue.map(item => labelBarcode(item.job.barcode ?? "")).filter(Boolean)} automaticQueuedBarcodes={queue.filter(item => !isManualQueueItem(item)).map(item => labelBarcode(item.job.barcode ?? "")).filter(Boolean)} />}</React.Suspense>
       </div>}
       {freeOpened && canGenerate && (
         <div hidden={!visible || tab !== "free"}><React.Suspense fallback={<p role="status">Abrindo editor livre…</p>}>

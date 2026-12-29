@@ -130,6 +130,26 @@ export async function markManualOrder(db: Firestore, input: any, actor: WorkActo
     complete();
   });
 }
+/** Keep each order's authoritative validation and atomic transaction, but
+ * reduce browser requests for a whole category. One stale label does not
+ * discard successful updates for the other labels. */
+export async function markManualOrders(db: Firestore, input: any, actor: WorkActor, now: number) {
+  if (!actor.admin && !actor.permissions?.includes('documents.generate')) throw new OperationsError('Sua função não permite concluir pedidos manuais.', 403);
+  if (!['done', 'packed'].includes(input?.stage)) throw new OperationsError('Situação do pedido inválida.');
+  if (input.stage === 'packed' && !canPack(actor)) throw new OperationsError('Sua função não permite registrar embalagem e envio.', 403);
+  if (!Array.isArray(input.labels) || !input.labels.length || input.labels.length > 25) throw new OperationsError('Informe até 25 etiquetas.');
+  let labels: ReturnType<typeof manualLabelLink>[];
+  try { labels = input.labels.map(manualLabelLink); } catch (error) { throw new OperationsError((error as Error).message); }
+  if (new Set(labels.map(label => label.barcode)).size !== labels.length) throw new OperationsError('Selecione uma etiqueta por rastreio.');
+  const results: { barcode: string; error?: string }[] = [];
+  for (let start = 0; start < labels.length; start += 4) {
+    results.push(...await Promise.all(labels.slice(start, start + 4).map(async label => {
+      try { await markManualOrder(db, { label, stage: input.stage }, actor, now); return { barcode: label.barcode }; }
+      catch (failure) { return { barcode: label.barcode, error: failure instanceof OperationsError ? failure.message : 'Não foi possível atualizar este pedido. Tente novamente.' }; }
+    })));
+  }
+  return results;
+}
 export function workshopManualOrdersRouter(database: () => Firestore, now = () => Date.now()) {
   const router = express.Router();
   router.use((_req, res, next) => {
@@ -153,6 +173,9 @@ export function workshopManualOrdersRouter(database: () => Firestore, now = () =
   });
   router.post('/mark', (req, res, next) => {
     void markManualOrder(database(), req.body, res.locals.user, now()).then(() => res.json({ ok: true })).catch(next);
+  });
+  router.post('/mark-many', (req, res, next) => {
+    void markManualOrders(database(), req.body, res.locals.user, now()).then(results => res.json({ results })).catch(next);
   });
   router.post('/shared-worksheet', (req, res, next) => {
     void recordSharedWorksheet(database(), req.body?.sourceId, req.body?.orders, res.locals.user, now()).then(() => res.json({ ok: true })).catch(next);

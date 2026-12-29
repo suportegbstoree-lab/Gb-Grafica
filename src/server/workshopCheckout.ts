@@ -202,7 +202,7 @@ export function workshopCheckoutService(deps: Dependencies) {
       if (Boolean(currentValue) !== Boolean(saved) || currentValue?.version !== saved?.version || currentValue?.cancelled) fail('O pedido mudou. Bipe novamente.', 409);
       const active = locked.data();
       if (active?.jobId || (active?.expiresAt ?? 0) > now()) {
-        if (active.ownerId === actor.uid && active.stationId === input.stationId) {
+        if (!input.fresh && active.ownerId === actor.uid && active.stationId === input.stationId) {
           const previous = (await tx.get(sessionRef(active.sessionId))).data();
           if (previous) return previous as any;
         }

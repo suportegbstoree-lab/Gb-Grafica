@@ -245,6 +245,9 @@ export interface LabelTransferPage {
   data?: string;
   parts?: number;
 }
+export interface LabelReparseResult {
+  pages: Array<{ number: number; status: "confirmed" | "pending" | "skipped" }>;
+}
 export interface LabelArchiveApi {
   lifecycle(ref:LabelArchiveRef,expectedVersion:number,change:{closed?:boolean;protected?:boolean}):Promise<void>;
   history():Promise<LabelImportHistory[]>;
@@ -259,7 +262,7 @@ export interface LabelArchiveApi {
   reparse(
     ref: LabelArchiveRef,
     pages: Array<{ number: number; expectedVersion: number; label: ImportedLabel }>,
-  ): Promise<void>;
+  ): Promise<LabelReparseResult>;
   confirm(ref: LabelArchiveRef): Promise<void>;
   links(ref: LabelArchiveRef, numbers: number[]): Promise<string[]>;
   exclude(ref: LabelArchiveRef, numbers: number[]): Promise<LabelExclusionResult>;

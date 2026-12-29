@@ -346,3 +346,11 @@ test('sem nome cadastrado não envia etiqueta sem identificação', async () => 
   assert.equal(f.order().packedDay, null);
   assert.equal([...f.docs.keys()].filter(key => key.startsWith('_workshopPrintJobs/')).length, 0);
 });
+
+test('impressão em lote nunca reutiliza conferência aberta pelo scanner na mesma estação', async () => {
+  const f = await checkoutFixture(), previous = await f.scan();
+  await assert.rejects(() => f.service.scan(actor, { code: previous.barcode, stationId: previous.stationId, printer: previous.printer, requestId: randomUUID(), fresh: true }), /já foi bipado/);
+  assert.equal(f.current(previous.id).status, 'checking');
+  assert.equal(f.current(previous.id).confirmed.length, 0);
+  assert.equal(f.order().packedDay, null);
+});
