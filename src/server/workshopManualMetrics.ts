@@ -40,7 +40,7 @@ async function collectManualDesignMetrics(db: Firestore, input: unknown) {
       const explicitManual = route ? route === 'manual' : (labelManual ?? !(typeof manual?.worksheetMatch === 'boolean' || order?.imported === true)) && !Object.keys(order?.completed ?? {}).length;
       const genericBatch = manual?.reviewBatchId && (!Number.isFinite(manual.reviewBatchExpiresAt) || manual.reviewBatchExpiresAt > Date.now());
       if ((!pendingManualBatch(manual as StoredWorksheet | undefined) && (!explicitManual || genericBatch)) ||
-        Number.isFinite(manual?.completedAt) || order?.productionComplete || (Number.isFinite(manual?.lotCompletedAt) && !(order?.required?.length)) || order?.cancelled || order?.shippedDay) continue;
+        Number.isFinite(manual?.completedAt) || order?.productionComplete || (Number.isFinite(manual?.lotCompletedAt) && !(order?.required?.length)) || order?.cancelled) continue;
       codesByMetric.pending.push(code);
       const due = manual && 'dueDay' in manual ? manual.dueDay : order?.dueDay;
       if (validDay(due) && String(due) < day) codesByMetric.overdue.push(code);

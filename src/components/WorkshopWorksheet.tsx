@@ -166,7 +166,7 @@ export default function WorkshopWorksheet({ api, active, disabled, queued, onAdd
           const canClear = clearableCodes.has(order.barcode);
           return <li key={order.barcode} className="flex flex-wrap justify-between gap-2 border-b border-gray-800 p-2 text-sm">
             <label className="flex min-w-0 items-center gap-2"><input type="checkbox" aria-label={`Selecionar pedido ${order.barcode}`} disabled={!canClear} checked={canClear && clearSelection.includes(order.barcode)} onChange={event => setClearSelection(old => event.target.checked ? [...old.filter(value => value !== order.barcode), order.barcode] : old.filter(value => value !== order.barcode))}/><span className="break-all">{order.reference} · {order.barcode}</span></label>
-            <span className="text-gray-400">{dayLabel(order.dueDay ?? '')} · {order.route === 'review' ? 'Revisar vínculos' : 'Sem etiqueta ativa'}{!canClear ? ' · Protegido' : order.route === 'automatic' ? ' · Disponível para fabricação' : ''}</span>
+            <span className="text-gray-400">{dayLabel(order.dueDay ?? '')} · {order.route === 'review' ? order.routingIssue ?? 'Revisar vínculos' : 'Sem etiqueta ativa'}{!canClear ? ' · Protegido' : order.route === 'automatic' ? ' · Disponível para fabricação' : ''}</span>
           </li>;
         })}</ul>
       </fieldset>

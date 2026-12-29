@@ -16,6 +16,7 @@ export function manualOrdersClient(request = staffPdfRequest): StaffManualOrders
         revision = next; labels = data?.labelsRevision; library = data?.libraryRevision; initialized = true;
       }, () => { /* The unified refresh remain available offline or if denied. */ });
     } } : {}),
+    async mark(label, stage) { await request('/manual-orders/mark', { label, stage }); },
     async lookup(barcodes) {
       const codes = [...new Set(barcodes)]; let orders = {};
       for (let start = 0; start < codes.length; start += 300) {

@@ -47,7 +47,7 @@ function clearReason(record: StoredWorksheet | undefined, production: Partial<Pr
   return '';
 }
 export function worksheetRouting(record: StoredWorksheet | undefined, production: Partial<ProductionOrder> | undefined, resolve: Resolver, truncated = false, products: readonly LabelProduct[] = []): { route: WorksheetRoute; items: WorksheetSelection['items']; reason?: string } {
-  if (production?.cancelled || production?.shippedDay || production?.productionComplete || Number.isFinite(record?.completedAt) ) return { route: 'finished', items: [] };
+  if (production?.cancelled || production?.productionComplete || Number.isFinite(record?.completedAt) ) return { route: 'finished', items: [] };
   if (pendingManualBatch(record)) return { route: 'review', items: [] };
   const worksheet = record?.worksheet;
   if (!worksheet || truncated) return { route: 'review', items: [] };
@@ -64,7 +64,16 @@ export function worksheetRouting(record: StoredWorksheet | undefined, production
     return recipe ? [{ ...item, ...recipe }] : [];
   });
   if (jobs.length === pending.length && pending.some(item => item.text.length > 500)) return { route: 'review', items: [] };
-  return jobs.length === pending.length ? { route: 'automatic', items: jobs } : { route: progressed ? 'review' : 'manual', items: [], reason: reason ?? 'Sem base e molde válidos' };
+  if (jobs.length === pending.length) return { route: 'automatic', items: jobs };
+  // An order whose every label product already has a usable recipe is not
+  // manual merely because we cannot safely pair the sheet rows. Keep it in
+  // review, with its reason, instead of fabricating a wrong variant.
+  const labelRecipes = products.length > 0 && products.every(product => resolve(product.sku, product.variation, product.description));
+  const invalidSheetLink = worksheet.items.some(item => {
+    const variant = worksheetVariation(item, products);
+    return resolve.bindingFor(item.sku, variant) !== undefined && !resolve(item.sku, variant);
+  });
+  return { route: progressed || (labelRecipes && !invalidSheetLink) ? 'review' : 'manual', items: [], reason: reason ?? 'Sem base e molde válidos' };
 }
 
 function validate(sourceId: unknown, value: unknown): asserts value is WorksheetOrder[] {
@@ -107,6 +116,8 @@ export async function recordSharedWorksheet(db: Firestore, sourceId: unknown, va
       const ids = items.map(item => unitId(input.barcode, item.unitKey));
       const required = started && previous.required.length ? previous.required : ids;
       const completed = { ...previous.completed };
+      if (previous.productionConfirmation) for (const id of required)
+        if (!Number.isFinite(completed[id])) completed[id] = previous.productionConfirmation.at;
       if (required.length === 1 && Number.isFinite(old?.lotUnboundAt) && !Number.isFinite(completed[required[0]]))
         completed[required[0]] = old!.lotUnboundAt!;
       const unitTitles = Object.fromEntries(items.map(item => [unitId(input.barcode, item.unitKey), (item.variation?.trim() || item.sku).slice(0, 500)]));
@@ -269,7 +280,7 @@ export async function prepareWorksheetBatch(db: Firestore, tx: Transaction, job:
     throw new OperationsError('As unidades do pedido devem usar a mesma origem.', 409);
   if (record.worksheetReady?.[binding.unitId] || Number.isFinite(order?.completed?.[binding.unitId]))
     throw new OperationsError('Esta unidade já foi gerada em outro lote.', 409);
-  if (order?.shippedDay || order?.cancelled || order?.productionComplete || Number.isFinite(record.completedAt) || pendingManualBatch(record))
+  if (order?.cancelled || order?.productionComplete || Number.isFinite(record.completedAt) || pendingManualBatch(record))
     throw new OperationsError('Este pedido não está mais disponível para produção.', 409);
   // A saved recipe already snapshots the verified model. Completion only needs the
   // current order version and atomic duplicate check, not a full library scan.

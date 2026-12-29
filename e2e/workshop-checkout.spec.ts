@@ -64,7 +64,7 @@ test('bipar duas unidades abre conferência flutuante, exige duas confirmações
   await page.request.post('/__e2e/checkout-api/' + store + '/mock-agent', { data: {} });
   await expect(page.getByText('Pedido embalado. Confira se a etiqueta saiu corretamente antes de colar na embalagem.')).toBeVisible();
   await expect(dashboard.getByRole('article', { name: 'Pedidos embalados', exact: true }).getByTestId('metric-value')).toHaveText('1');
-  expect((await state(page, store)).orders[0].shippedDay).toBeNull();
+  const completed = (await state(page, store)).orders[0]; expect(completed.shippedDay).toBe(completed.packedDay); expect(completed.productionComplete).toBe(true);
   expect(context.pages()).toHaveLength(2);
 });
 
@@ -153,7 +153,7 @@ test('etiqueta avulsa sem CSV embala no painel e fica no histórico compartilhad
   expect(orders.filter(order => order.packedDay)).toHaveLength(1);
   await viewer.goto('/__e2e/checkout?dashboard&store=' + store);
   await expect(viewer.getByRole('article', { name: 'Pedidos embalados', exact: true }).getByTestId('metric-value')).toHaveText('1');
-  await expect(viewer.getByRole('row').filter({ hasText: seed.labelOnlyBarcode })).toContainText('Produção personalizada');
+  await viewer.getByLabel('Mostrar', { exact: true }).selectOption('all'); await expect(viewer.getByRole('row').filter({ hasText: seed.labelOnlyBarcode })).toContainText('Produção concluída');
 });
 test('etiqueta antiga sem quantidade bloqueia impressão e edição, mas permite visualizar o PDF', async ({ page }) => {
   const store = randomUUID(), seed = await start(page, store);
@@ -305,6 +305,7 @@ test('bipagem contínua enfileira dois pedidos sem aguardar o agente e nunca dup
   await expect(scannerInput(page)).toBeFocused();
   await expect.poll(async () => (await state(page, store)).jobCount).toBe(1);
   await scan(page, seed.labelOnlyBarcode);
+  await expect(page.getByRole('alert').filter({ hasText: 'Etiqueta já bipada' })).toContainText('Impressão em andamento');
   await expect(scannerInput(page)).toBeFocused();
   expect((await state(page, store)).jobCount).toBe(1);
   await scan(page, seed.barcode);
@@ -320,7 +321,9 @@ test('bipagem contínua enfileira dois pedidos sem aguardar o agente e nunca dup
   await expect(packedStatus(page)).toHaveCount(2);
   expect((await state(page, store)).orders.filter(order => order.packedDay)).toHaveLength(2);
   await scan(page, seed.labelOnlyBarcode);
-  await expect(page.getByText(/Pedido já embalado/)).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'Etiqueta já bipada' })).toContainText('Pedido já embalado e enviado');
+  await scan(page, seed.barcode);
+  await expect(page.getByRole('alert').filter({ hasText: 'Etiqueta já bipada' })).toContainText('pedido composto');
   expect((await state(page, store)).jobCount).toBe(2);
 });
 

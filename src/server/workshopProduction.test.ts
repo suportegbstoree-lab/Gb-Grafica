@@ -120,6 +120,8 @@ test('API separa consulta, importação e registros manuais, rejeita versões an
     assert.equal((await post('packer', '/mark', mark)).status, 200);
     assert.equal((await post('packer', '/mark', mark)).status, 409);
     assert.equal(memory.docs.get(orderPath)!.open, false);
+    assert.equal(memory.docs.get(orderPath)!.productionComplete, true);
+    assert.equal(memory.docs.get(orderPath)!.packedDay, memory.docs.get(orderPath)!.shippedDay);
     assert.equal((await post('packer', '/mark', { ...mark, version: 2, day: null })).status, 200);
     assert.equal(memory.docs.get(orderPath)!.open, true);
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
@@ -140,7 +142,7 @@ test('vínculo retroativo encontra etiquetas já ativas, atualiza só referênci
   const result = await syncProductionLabels(memory.db);
   assert.deepEqual(result, { checked: 1, linked: 1, missing: 0 });
   const after = memory.docs.get(orderPath)!;
-  assert.deepEqual(after, { ...before, labels: [label], version: (before.version as number) + 1, open: true, cancelled: false });
+  assert.deepEqual(after, { ...before, labels: [label], version: (before.version as number) + 1, open: false, cancelled: false });
   const version = after.version;
   await syncProductionLabels(memory.db, { barcodes: [barcode] });
   assert.equal(memory.docs.get(orderPath)!.version, version, 'Repetir não produz atualizações vazias');

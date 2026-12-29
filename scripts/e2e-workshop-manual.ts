@@ -79,7 +79,7 @@ export function mountE2EWorkshopManual(app: express.Express) {
       documents: [...docs].filter(([path, value]) => path.startsWith('_staffDocuments/') && value.status === 'ready').map(([path, value]) => ({ id: path.split('/').at(-1), label: (value.customization as any)?.manualLabel })),
       items: [...docs].filter(([path]) => path.startsWith('_staffPdfBatchItems/')).map(([path, value]) => ({ id: path.split('/').at(-1), ...value })),
     }));
-    const deps = { services: () => ({ db, bucket }) as any, origin: () => 'https://example.test', authorize: async () => ({ uid: 'ana', admin: false, permissions: ['documents.generate'] }) };
+    const deps = { services: () => ({ db, bucket }) as any, origin: () => 'https://example.test', authorize: async () => ({ uid: 'ana', admin: false, permissions: ['documents.generate', 'checkout.operate'] }) };
     router.use('/library', createStaffPdfLibraryRouter(deps));
     router.use('/documents', createStaffDocumentRouters(deps).admin);
     return router;

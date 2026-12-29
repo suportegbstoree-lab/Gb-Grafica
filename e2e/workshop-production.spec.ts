@@ -47,9 +47,8 @@ test('planilha, consolidados e registros manuais atualizam duas telas sem recarr
     await expect(metric(panel, 'Pedidos atrasados')).toHaveText('1');
   }
   const row = packer.getByRole('row').filter({ hasText: code });
-  await row.getByRole('button', { name: 'Marcar embalado', exact: true }).click(); await confirm(packer);
+  await row.getByRole('button', { name: 'Marcar embalado e enviado', exact: true }).click(); await confirm(packer);
   await expect(metric(viewer, 'Pedidos embalados')).toHaveText('1');
-  await row.getByRole('button', { name: 'Marcar enviado', exact: true }).click(); await confirm(packer);
   await expect(metric(viewer, 'Pedidos atrasados')).toHaveText('0');
   await expect(metric(viewer, 'Pedidos enviados na semana')).toHaveText('1');
   await expect(metric(viewer, 'Pedidos enviados no mês')).toHaveText('1');
@@ -61,7 +60,7 @@ test('planilha, consolidados e registros manuais atualizam duas telas sem recarr
   await expect(page.getByRole('region', { name: 'Sincronização da produção' })).toContainText('2 pedido(s) sincronizado(s)');
   await expect(metric(viewer, 'Pedidos impressos')).toHaveText('2');
   await expect(metric(viewer, 'Pedidos para hoje')).toHaveText('1');
-  await expect(viewer.getByRole('button', { name: 'Marcar enviado', exact: true })).toHaveCount(0);
+  await expect(viewer.getByRole('button', { name: 'Marcar embalado e enviado', exact: true })).toHaveCount(0);
   await viewer.close(); await packer.close();
 });
 test('falha na sincronização não bloqueia a geração e a nova tentativa recupera a conclusão já registrada', async ({ page, context }) => {
@@ -92,10 +91,10 @@ test('registros manuais podem ser desfeitos e a apresentação mantém os indica
   const selectPage = page.getByRole('checkbox', { name: 'Selecionar pedidos desta página', exact: true });
   await selectPage.check(); await expect(row.getByRole('checkbox')).toBeChecked();
   await selectPage.uncheck(); await expect(row.getByRole('checkbox')).not.toBeChecked();
-  await row.getByRole('button', { name: 'Marcar enviado', exact: true }).click(); await confirm(page);
+  await row.getByRole('button', { name: 'Marcar embalado e enviado', exact: true }).click(); await confirm(page);
   await expect(metric(page, 'Pedidos enviados no mês')).toHaveText('1');
   await page.getByLabel('Mostrar', { exact: true }).selectOption('all');
-  await row.getByRole('button', { name: 'Desfazer registro', exact: true }).click(); await confirm(page);
+  await row.getByRole('button', { name: 'Desfazer embalagem e envio', exact: true }).click(); await confirm(page);
   await expect(metric(page, 'Pedidos enviados no mês')).toHaveText('0');
   await expect(metric(page, 'Pedidos atrasados')).toHaveText('1');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -166,7 +165,7 @@ for (const [day, previous, width] of [['2026-12-04', '2026-12-03', 1920], ['2024
     await page.goto('/__e2e/production?production-store=' + store);
     await page.getByLabel('Mostrar', { exact: true }).selectOption('all');
     const row = page.getByRole('row').filter({ hasText: code });
-    await row.getByRole('button', { name: 'Marcar enviado', exact: true }).click(); await confirm(page);
+    await row.getByRole('button', { name: 'Marcar embalado e enviado', exact: true }).click(); await confirm(page);
     await expect(metric(page, 'Pedidos enviados ontem')).toHaveText('0');
     await page.clock.setFixedTime(new Date(day + 'T00:00:00-03:00'));
     await expect(metric(page, 'Pedidos enviados ontem')).toHaveText('1');
@@ -174,12 +173,12 @@ for (const [day, previous, width] of [['2026-12-04', '2026-12-03', 1920], ['2024
     const viewer = await context.newPage(); await viewer.clock.setFixedTime(new Date(day + 'T00:00:00-03:00'));
     await viewer.goto('/__e2e/production?production-role=view&production-store=' + store);
     await expect(metric(viewer, 'Pedidos enviados ontem')).toHaveText('1');
-    await page.getByRole('row').filter({ hasText: other }).getByRole('button', { name: 'Marcar enviado', exact: true }).click(); await confirm(page);
+    await page.getByRole('row').filter({ hasText: other }).getByRole('button', { name: 'Marcar embalado e enviado', exact: true }).click(); await confirm(page);
     await expect(metric(viewer, 'Pedidos enviados ontem')).toHaveText('1'); // Today's shipment is not yesterday's.
-    await row.getByRole('button', { name: 'Desfazer registro', exact: true }).click(); await confirm(page);
+    await row.getByRole('button', { name: 'Desfazer embalagem e envio', exact: true }).click(); await confirm(page);
     for (const panel of [page, viewer]) await expect(metric(panel, 'Pedidos enviados ontem')).toHaveText('0');
     await page.getByLabel('Data do registro', { exact: true }).fill(previous);
-    await row.getByRole('button', { name: 'Marcar enviado', exact: true }).click(); await confirm(page);
+    await row.getByRole('button', { name: 'Marcar embalado e enviado', exact: true }).click(); await confirm(page);
     for (const panel of [page, viewer]) await expect(metric(panel, 'Pedidos enviados ontem')).toHaveText('1');
     if (day === '2024-01-01') {
       await expect(metric(page, 'Pedidos enviados na semana')).toHaveText('1');

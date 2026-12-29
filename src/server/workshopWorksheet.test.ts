@@ -294,9 +294,9 @@ test('XLSX antigo recupera somente a variação inequívoca da etiqueta ativa, s
   await f.save([old, ambiguous]);
   const result = await f.list();
   assert.equal(result.find(o => o.barcode === old.barcode)!.items[0].baseId, baseId);
-  assert.equal(result.find(o => o.barcode === ambiguous.barcode)!.route, 'manual');
+  assert.equal(result.find(o => o.barcode === ambiguous.barcode)!.route, 'review');
   assert.equal((await manualOrderStatus(f.db, old.barcode)).route, 'automatic');
-  assert.equal((await manualOrderStatus(f.db, ambiguous.barcode)).route, 'manual');
+  assert.equal((await manualOrderStatus(f.db, ambiguous.barcode)).route, 'review');
 });
 
 test('receita válida por nome dispensa vínculo duplicado; base sem molde e remoção explícita continuam manuais', async () => {
@@ -391,4 +391,47 @@ test('vínculo explícito da etiqueta seleciona receita pelo rastreio; variantes
   }
   assert.equal(result.find(row => row.barcode === a.barcode)!.items[0].baseId, baseId);
   assert.equal(worksheetCsvRows(result).length, 2);
+});
+
+test('variações compostas com SKU de etiqueta diferente e quantidade intrusa são vinculadas à receita correta; base sem molde continua manual', async () => {
+  const { labelBaseIdentity } = await import('../lib/staffLabelImport.js');
+  const f = fixture(), leo = 'd'.repeat(32), secreto = 'e'.repeat(32), leoMold = 'f'.repeat(32), secretoMold = '1'.repeat(32);
+  f.base('Leão 02', leo, leoMold);
+  f.base('No Secreto com Deus', secreto, secretoMold);
+  const entry = order('BR900001020', 'SKU-XLS-LEAO');
+  entry.items[0].variation = 'Leão 02';
+  entry.items.push({ ...order(entry.barcode, 'SKU-XLS-SEGREDO', 2).items[0], variation: 'No Secreto com Deus' }, { ...order(entry.barcode, 'SKU-XLS-SEGREDO', 2).items[1], variation: 'No Secreto com Deus' });
+  const page = f.label(entry.barcode);
+  const products = [{ sku: 'PLATAFORMA-1', variation: 'Leão 02', description: 'Devocional', quantity: 1 }, { sku: 'PLATAFORMA-2', variation: 'No (2) Secreto com Deus', description: 'Devocional', quantity: 2 }];
+  f.docs.set(page, { state: 'ready', label: { tracking: { barcode: entry.barcode }, products } });
+  f.docs.set('_staffLabelBaseBindings/one', { identity: labelBaseIdentity(products[0]), baseId: leo });
+  f.docs.set('_staffLabelBaseBindings/two', { identity: labelBaseIdentity({ ...products[1], variation: 'No Secreto com Deus' }), baseId: secreto });
+  await f.save([entry]);
+  const row = (await f.list())[0];
+  assert.equal(row.route, 'automatic');
+  assert.deepEqual(row.items.map(item => item.baseId), [leo, secreto, secreto]);
+  assert.equal((await manualOrderStatus(f.db, entry.barcode)).manualPending, false);
+  assert.equal((await readManualDesignMetrics(f.db, '2026-12-22')).pending, 0);
+  for (const job of row.items) await f.db.runTransaction(tx => prepareWorksheetBatch(f.db, tx, job, productionBinding({ barcode: entry.barcode, unitKey: job.unitKey }, entry.barcode)!, undefined, row.version));
+  f.docs.delete('_staffPdfLayouts/' + secretoMold);
+  assert.equal((await f.list())[0].route, 'manual');
+});
+
+test('confirmação física remove pedido da planilha sem fabricar lote e não o reinsere na reimportação', async () => {
+  const { preparePhysicalCompletion } = await import('./workshopPhysicalCompletion.js');
+  const f = fixture(), entry = order('BR900001021', 'Kit', 2);
+  f.label(entry.barcode); await f.save([entry]);
+  const id = productionOrderId(entry.barcode), ref = f.db.collection(PRODUCTION_ORDERS).doc(id);
+  await f.db.runTransaction(async tx => {
+    const saved = (await tx.get(ref)).data()!;
+    const apply = await preparePhysicalCompletion(f.db, tx, { ...saved, id } as any, actor.uid, now, 'checkout', [], '2026-12-22', 'job');
+    apply();
+  });
+  assert.equal((await f.list()).length, 0);
+  const status = await manualOrderStatus(f.db, entry.barcode);
+  assert.equal(status.done, true); assert.equal(status.packedDay, '2026-12-22'); assert.equal(status.manualPending, false);
+  assert.equal((await readManualDesignMetrics(f.db, '2026-12-22')).doneToday, 0);
+  await f.save([entry]); assert.equal((await f.list()).length, 0);
+  const job = { barcode: entry.barcode, baseId, layoutId };
+  await assert.rejects(f.db.runTransaction(tx => prepareWorksheetBatch(f.db, tx, job, productionBinding({ barcode: entry.barcode, unitKey: entry.items[0].unitKey }, entry.barcode)!, undefined, 1)), /já foi gerada/);
 });

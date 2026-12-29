@@ -140,3 +140,41 @@ test('lote manual expirado sem consolidado não vira feito nem bloqueia outra te
   assert.equal(status.done, false); assert.equal(status.inBatch, undefined); assert.equal(status.manualPending, true);
   await checkManualOrder(db, code);
 });
+
+test('ações manuais registram feito e embalado separadamente, são idempotentes e não inventam um lote', async () => {
+  const { markManualOrder } = await import('./workshopManualOrders.js');
+  const { productionOrderId } = await import('./workshopProduction.js');
+  const { PRODUCTION_ORDERS } = await import('../lib/workshopProduction.js');
+  const { db, docs } = memoryFirestore();
+  const importId = 'a'.repeat(64), revision = 'b'.repeat(32), root = '_staffLabelImports/' + importId;
+  docs.set(root, { state: 'ready', revision, name: 'Etiquetas.pdf' });
+  const admin = { uid: 'ana', admin: true, permissions: [] } as any;
+  const designer = { uid: 'designer', admin: false, permissions: ['documents.generate'] } as any;
+  const links = ['BR01000001', 'BR01000002'].map((barcode, index) => {
+    const number = index + 1;
+    docs.set(root + '/versions/' + revision + '/pages/' + number, { state: 'ready', label: { tracking: { barcode }, products: [{ sku: 'FOTO', variation: 'Azul', description: 'Manual', quantity: 1 }] } });
+    return { barcode, importId, revision, number };
+  });
+  const [first, second] = links;
+  const prod = (barcode: string) => docs.get(PRODUCTION_ORDERS + '/' + productionOrderId(barcode))!;
+  await assert.rejects(markManualOrder(db, { label: second, stage: 'packed' }, designer, now), /não permite/);
+  await markManualOrder(db, { label: first, stage: 'done' }, designer, now);
+  assert.equal(prod(first.barcode).productionComplete, true);
+  assert.equal(prod(first.barcode).packedDay, null);
+  assert.equal((await manualOrderStatus(db, first.barcode)).done, true);
+  await markManualOrder(db, { label: first, stage: 'packed' }, admin, now + 1000);
+  await markManualOrder(db, { label: second, stage: 'packed' }, admin, now + 1000);
+  for (const link of links) {
+    const order = prod(link.barcode);
+    assert.equal(order.productionComplete, true); assert.equal(order.packedDay, order.shippedDay);
+    assert.ok(order.packedDay); assert.equal(order.open, false);
+    const status = await manualOrderStatus(db, link.barcode);
+    assert.equal(status.done, true); assert.ok(status.packedDay);
+    assert.equal(status.manualPending, false); assert.equal(status.batchId, undefined);
+    const version = order.version;
+    await markManualOrder(db, { label: link, stage: 'packed' }, admin, now + 2000);
+    assert.equal(prod(link.barcode).version, version);
+  }
+  assert.equal(prod(first.barcode).producedAt, now);
+  await assert.rejects(checkManualOrder(db, second.barcode), /já foi feito/);
+});

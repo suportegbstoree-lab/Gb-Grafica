@@ -27,7 +27,7 @@ test('tentativa liberada sem unidades conferidas pode confirmar e imprimir mesmo
   assert.notEqual(retry.jobId, first.jobId);
   await f.service.next(stationId, { claimToken }); await f.service.start(stationId, { id: retry.jobId, claimToken });
   await f.service.finish(stationId, { id: retry.jobId, claimToken, outcome: 'accepted', spool: testSpoolReceipt(retry.jobId) });
-  assert.equal(f.current(value.id).status, 'packed'); assert.ok(f.order().packedDay); assert.equal(f.order().shippedDay, null);
+  assert.equal(f.current(value.id).status, 'packed'); assert.ok(f.order().packedDay); assert.equal(f.order().shippedDay, f.order().packedDay);
 });
 
 test('tentativa falha expirada pode reenviar com unidades já conferidas; conferência substituída não é retomada', async () => {
@@ -65,7 +65,7 @@ test('duas unidades exigem duas confirmações distintas e a etiqueta individual
   assert.equal(f.order().packedDay, null);
 });
 
-test('aceite do agente atualiza embalados uma vez, preserva envio e reimpressão não duplica contagem/data', async () => {
+test('aceite conclui produção, embalagem e envio uma vez; reimpressão não duplica contagem/data', async () => {
   const f = await checkoutFixture(), task = await f.queued(), id = f.paired.stationId;
   const next = await f.service.next(id, { claimToken }); assert.equal(next.job?.id, task.jobId);
   assert.equal((await f.service.next(id, { claimToken: 'd'.repeat(64) })).blocked, true);
@@ -73,15 +73,17 @@ test('aceite do agente atualiza embalados uma vez, preserva envio e reimpressão
   await assert.rejects(() => f.service.finish(id, input), /não foi iniciada/);
   const source = await f.service.file(id, input); assert.equal(new URL(source.url).hostname, 'storage.googleapis.com'); assert.equal(new URL(source.url).searchParams.get('generation'), (f.docs.get('_workshopPrintJobs/' + task.jobId)!.printCopy as PackingPrintCopy).generation);
   await f.service.start(id, input); await f.service.finish(id, input);
-  const version = f.order().version, packedDay = f.order().packedDay;
+  const version = f.order().version, packedDay = f.order().packedDay, producedAt = f.order().producedAt;
+  assert.equal(f.order().productionComplete, true); assert.equal(f.order().open, false);
+  assert.equal(Object.keys(f.order().completed).length, 2); assert.equal(f.order().productionConfirmation.source, 'checkout');
   await f.service.finish(id, input); assert.equal(f.order().version, version);
-  assert.equal(f.order().shippedDay, null); assert.equal(f.current(task.value.id).status, 'packed');
+  assert.equal(f.order().shippedDay, f.order().packedDay); assert.equal(f.current(task.value.id).status, 'packed');
   await assert.rejects(() => f.service.print(actor, { id: task.value.id, requestId: randomUUID(), label: f.label }), /já embalado/);
   f.advance(86400000); await f.service.heartbeat(id, { printers: ['Térmica USB'] });
   const reprint = await f.service.print(actor, { id: task.value.id, requestId: randomUUID(), label: f.label, reprint: true });
   await f.service.next(id, { claimToken }); await f.service.start(id, { id: reprint.jobId, claimToken });
   await f.service.finish(id, { id: reprint.jobId, claimToken, outcome: 'accepted', spool: testSpoolReceipt(reprint.jobId) });
-  assert.equal(f.order().packedDay, packedDay); assert.equal(f.order().shippedDay, null);
+  assert.equal(f.order().packedDay, packedDay); assert.equal(f.order().producedAt, producedAt); assert.equal(f.order().shippedDay, f.order().packedDay);
 });
 
 test('senha é validada no servidor, limitada por usuário/estação e invalidada por mudança de senha ou expiração', async () => {
@@ -136,7 +138,7 @@ test('falha anterior à impressão permite repetição explícita; lease perdida
   await f.service.heartbeat(id, { printers: ['Térmica USB'] });
   await assert.rejects(() => f.service.print(actor, { id: task.value.id, requestId: randomUUID(), label: f.label }), /pendente/);
   await f.service.resolve(actor, { id: task.value.id, printed: true, reason: 'Etiqueta encontrada na impressora' });
-  assert.ok(f.order().packedDay); assert.equal(f.order().shippedDay, null);
+  assert.ok(f.order().packedDay); assert.equal(f.order().shippedDay, f.order().packedDay);
 });
 
 test('tarefa expirada antes de ser recebida nunca é impressa e pode ser cancelada com segurança', async () => {
@@ -204,7 +206,7 @@ test('agente completa o protocolo HTTP real e somente o recibo posterior à impr
   let prints = 0; const journal = { claimToken, phase: 'new' } as any;
   try {
     await processTask(journal, { api, save: async () => {}, preflight: async () => '/tmp/label.pdf', storePdf: async () => {}, print: async (_printer, _file, job) => { assert.equal(f.order().packedDay, null); prints++; return testSpoolReceipt(job.id, job.printer); } });
-    assert.equal(prints, 1); assert.equal(journal.phase, 'acked'); assert.equal(f.current(task.value.id).status, 'packed'); assert.ok(f.order().packedDay); assert.equal(f.order().shippedDay, null);
+    assert.equal(prints, 1); assert.equal(journal.phase, 'acked'); assert.equal(f.current(task.value.id).status, 'packed'); assert.ok(f.order().packedDay); assert.equal(f.order().shippedDay, f.order().packedDay);
     await processTask(journal, { api }); assert.equal(prints, 1);
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });
@@ -242,7 +244,7 @@ test('recibo Sumatra é validado contra tarefa, impressora e SHA autorizado ante
     const submission = { version: 1, engine: 'sumatra', taskId: task.jobId, printer: job.printer, sourceSha256: job.sha256, renderedSha256: 'e'.repeat(64), exitCode: 0, pages: 1, ...patch };
     const answer = await f.service.finish(id, { id: task.jobId, claimToken, outcome: 'accepted', submission });
     assert.equal(answer.outcome, patch ? 'uncertain' : 'accepted');
-    assert.equal(Boolean(f.order().packedDay), !patch); assert.equal(f.order().shippedDay, null);
+    assert.equal(Boolean(f.order().packedDay), !patch); assert.equal(f.order().productionComplete, !patch); assert.equal(f.order().shippedDay, f.order().packedDay);
     assert.equal(f.docs.get('_workshopPrintJobs/' + task.jobId)!.spool, undefined);
   }
 });

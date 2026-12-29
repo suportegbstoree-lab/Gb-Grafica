@@ -21,7 +21,7 @@ test('indicadores retroativos deduplicam rastreios, respeitam XLSX, exclusões, 
   label(m, 1, 'ENCERRADA', {}, 'c'); m.docs.get('_staffLabelImports/' + 'c'.repeat(64))!.closedAt = now;
   m.docs.set(PRODUCTION_ORDERS + '/' + productionOrderId(legacy), { barcode: legacy, imported: true });
   m.docs.set(PRODUCTION_ORDERS + '/' + productionOrderId('CANCELADA'), { barcode: 'CANCELADA', cancelled: true });
-  m.docs.set(PRODUCTION_ORDERS + '/' + productionOrderId('ENVIADA'), { barcode: 'ENVIADA', shippedDay: day });
+  m.docs.set(PRODUCTION_ORDERS + '/' + productionOrderId('ENVIADA'), { barcode: 'ENVIADA', shippedDay: day, productionComplete: true });
   m.docs.set(manualOrderRef(m.db, manual).path, { barcode: manual, dueDay: '2026-12-03' });
   await recordManualWorksheet(m.db, 'a'.repeat(36), [{ barcode: automatic, matched: true, dueDay: day }], actor, now);
   assert.deepEqual(await readManualDesignMetrics(m.db, day), { pending: 1, overdue: 1, doneToday: 0, withoutTracking: 1 });

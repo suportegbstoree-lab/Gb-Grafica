@@ -7,7 +7,8 @@ import type { StaffDocumentDeps } from './staffDocuments.js';
 import type { WorkActor } from './workRouter.js';
 import { OperationsError } from '../lib/operations.js';
 import { CHECKOUT_SESSIONS, PRINT_STATION_VIEWS, checkoutUnitGroups, type CheckoutSession, type PrintStationView } from '../lib/workshopCheckout.js';
-import { PRODUCTION_ORDERS, productionDay, type ProductionOrder } from '../lib/workshopProduction.js';
+import { preparePhysicalCompletion } from './workshopPhysicalCompletion.js';
+import { PRODUCTION_ORDERS, productionDay, fulfillmentDay, type ProductionOrder } from '../lib/workshopProduction.js';
 import { labelBarcode, type LabelReference } from '../lib/staffLabelTracking.js';
 import { matchLabelBarcodes } from './staffLabelTracking.js';
 import { labelCheckoutManifest } from './workshopCheckoutLabels.js';
@@ -41,12 +42,6 @@ const sourceMatches = (order: ProductionOrder, page: any) => {
   return saved?.manifest === parsed.manifest && saved.reviewed === parsed.reviewed &&
     JSON.stringify(saved.items.map(item => [item.id, item.quantity])) === JSON.stringify(parsed.items.map(item => [item.id, item.quantity]));
 };
-// Packaging is committed only on a print receipt (or a manager's physical confirmation).
-// Keeping this policy here lets a future scan-based mode change without rewriting generation.
-const packedUpdate = (order: ProductionOrder, jobId: string, uid: string, at: number) => ({
-  packedDay: order.packedDay ?? productionDay(at), packedPrintJobId: jobId,
-  updatedBy: uid, updatedAt: at, lastEventDay: productionDay(at), version: order.version + 1,
-});
 const sameLabel = (a: LabelReference, b: LabelReference) => a.importId === b.importId && a.revision === b.revision && a.number === b.number;
 function validLabel(value: any): value is LabelReference {
   return value && /^[a-f0-9]{64}$/.test(value.importId) && /^[a-f0-9]{32}$/.test(value.revision) && Number.isSafeInteger(value.number) && value.number > 0 && value.number <= 100000;
@@ -79,7 +74,7 @@ export function workshopCheckoutService(deps: Dependencies) {
     if (!expected) fail('Conferência indisponível. Consulte o responsável.', 409);
     if (!trackedOrder(value) || value.cancelled) fail('Pedido indisponível ou cancelado. Confira o rastreio e a etiqueta.', 409);
     if (fingerprint(value) !== expected.fingerprint) fail('Os itens deste pedido mudaram. Abra uma nova conferência.', 409);
-    if (value.shippedDay && !expected.previouslyPacked) fail('O envio deste pedido já foi registrado. Use a reimpressão explícita.', 409);
+    if (fulfillmentDay(value) && !expected.previouslyPacked) fail('O envio deste pedido já foi registrado. Use a reimpressão explícita.', 409);
     return value as ProductionOrder;
   }
   function stationReady(value: any, printer: string) {
@@ -183,7 +178,7 @@ export function workshopCheckoutService(deps: Dependencies) {
     if (saved?.cancelled) fail('Este pedido foi cancelado. Confira a etiqueta antes de continuar.', 409);
     const barcode = saved?.barcode || exactBarcode;
     if (barcode !== exactBarcode) matches = (await matchLabelBarcodes(db(), [barcode]))[barcode];
-    if (!matches.length && saved?.packedDay) fail('A embalagem continua no histórico, mas não há etiqueta ativa para reimprimir. Importe o PDF de etiquetas novamente.', 409);
+    if (!matches.length && saved && fulfillmentDay(saved)) fail('Etiqueta já bipada: pedido já embalado e enviado.' + ((saved.imported ? saved.required?.length : saved.labelCheckout?.units?.length) > 1 ? ' Pertence ao pedido composto ' + (saved.reference || saved.barcode) + ' (' + saved.barcode + ').' : '') + ' Atualmente não há etiqueta ativa para reimprimir. Importe o PDF de etiquetas novamente.', 409);
     if (!matches.length) fail('Nenhum pedido com etiqueta ativa ou etiqueta avulsa corresponde a este código. Confira o rastreio completo e as importações.', 404);
     let order = { ...saved } as ProductionOrder;
     if (!saved?.imported) {
@@ -211,7 +206,7 @@ export function workshopCheckoutService(deps: Dependencies) {
           const previous = (await tx.get(sessionRef(active.sessionId))).data();
           if (previous) return previous as any;
         }
-        fail('Este pedido já está em conferência ou impressão em outra estação.', 409);
+        fail('Este pedido já foi bipado e está em conferência ou impressão em outra estação.' + (unitsOf(order).length > 1 ? ' Pertence ao pedido composto ' + order.reference + ' (' + order.barcode + ').' : ''), 409);
       }
       // Recheck the source inside the transaction before creating a label-only order.
       if (!order.imported) {
@@ -229,11 +224,11 @@ export function workshopCheckoutService(deps: Dependencies) {
         ...(order.buyerNote ? { buyerNote: order.buyerNote } : {}),
         ...(order.imported ? {} : { labelItems: order.labelCheckout!.items }),
         ...(review ? { quantityReview: order.labelCheckout!.items } : {}), confirmed: [], labels: matches,
-        status: order.packedDay ? 'packed' : 'checking', previouslyPacked: Boolean(order.packedDay),
+        status: fulfillmentDay(order) ? 'packed' : 'checking', previouslyPacked: Boolean(fulfillmentDay(order)),
         expiresAt: now() + SESSION_TTL, version: 1, createdAt: now(), updatedAt: now() };
       if (!order.imported || labelsChanged) tx.set(ref, { ...order, version: order.version + 1 });
       tx.create(dest, data);
-      if (!order.packedDay) tx.set(lockRef(ref.id), { sessionId: id, ownerId: actor.uid, stationId: input.stationId, expiresAt: data.expiresAt });
+      if (!fulfillmentDay(order)) tx.set(lockRef(ref.id), { sessionId: id, ownerId: actor.uid, stationId: input.stationId, expiresAt: data.expiresAt });
       audit(tx, 'checkout.opened', actor.uid, id, { orderId: ref.id, source: data.source });
       return data as CheckoutSession;
     });
@@ -348,7 +343,7 @@ export function workshopCheckoutService(deps: Dependencies) {
       const bypass = grant?.data();
       const skipped = Boolean(input.grantId && can(actor, 'checkout.bypass') && bypass?.ownerId === actor.uid && bypass.stationId === value.stationId && bypass.expiresAt > now() && bypass.settingsVersion === config.data()?.version);
       if (input.grantId && !skipped) fail('A autorização para pular a conferência expirou ou foi revogada.', 403);
-      if (order.packedDay && !input.reprint) fail('Pedido já embalado. Confirme uma reimpressão para evitar duplicidade.', 409);
+      if (fulfillmentDay(order) && !input.reprint) fail('Pedido já embalado. Confirme uma reimpressão para evitar duplicidade.', 409);
       if (input.reprint && !value.previouslyPacked) fail('Esta conferência não é uma reimpressão.', 409);
       const singleUnit = value.units.length === 1;
       if (!input.reprint && !skipped && (!value.units.length || (!singleUnit && value.units.some(unit => !value.confirmed.includes(unit.id))))) fail('Confirme cada unidade antes de imprimir. Ainda há itens pendentes.', 409);
@@ -424,7 +419,8 @@ export function workshopCheckoutService(deps: Dependencies) {
         const [parent, page] = await Promise.all([tx.get(source.parent), tx.get(source.page)]);
         labelReady(parent.data(), page.data(), job.data()!.label, value.barcode);
         if (!sourceMatches(order, page.data())) fail('Os produtos da etiqueta mudaram. Confira a importação antes de embalar.', 409);
-        tx.update(orderRef(value.orderId), packedUpdate(order, value.jobId, actor.uid, now()));
+        const complete = await preparePhysicalCompletion(db(), tx, { ...order, id: value.orderId }, actor.uid, now(), 'checkout', page.data()?.label?.products ?? [], productionDay(now()), value.jobId);
+        complete();
         tx.update(sessionRef(value.id), { status: 'packed', previouslyPacked: true, error: '', updatedAt: now(), version: value.version + 1 });
         if (locked.data()?.sessionId === value.id) tx.delete(lockRef(value.orderId));
       } else {
@@ -572,10 +568,11 @@ export function workshopCheckoutService(deps: Dependencies) {
       const submission = sumatraPrintReceipt(input.submission, { id: input.id, printer: job.printer, sha256: job.sha256 });
       const outcome = input.outcome === 'accepted' && (!valid || (!spool && !submission)) ? 'uncertain' : input.outcome;
       const error = input.outcome === 'accepted' && !spool && !submission ? 'O agente não confirmou o envio da etiqueta. Confira fisicamente a impressão deste pedido antes de tentar novamente. Outros pedidos podem continuar sendo bipados.' : outcome === 'failed' ? 'A etiqueta não foi enviada à impressora. Confira o agente e tente novamente.' : outcome === 'uncertain' ? 'Confira fisicamente a impressão antes de tentar novamente. O pedido não foi marcado como embalado.' : '';
+      const complete = outcome === 'accepted' ? await preparePhysicalCompletion(db(), tx, { ...order, id: job.orderId }, job.ownerId, now(), 'checkout', page.data()?.label?.products ?? [], productionDay(now()), input.id) : undefined;
       tx.update(jobRef(input.id), { state: outcome, error, finishedAt: now(), ...(input.receipt ? { receipt: input.receipt } : {}), ...(spool ? { spool } : {}), ...(submission ? { submission } : {}) });
       tx.update(sessionRef(job.sessionId), { status: outcome === 'accepted' ? 'packed' : outcome, ...(outcome === 'accepted' ? { previouslyPacked: true } : {}), error, expiresAt: now() + SESSION_TTL, updatedAt: now(), version: value.version + 1 });
       if (outcome === 'accepted') {
-        tx.update(orderRef(job.orderId), packedUpdate(order, input.id, job.ownerId, now()));
+        complete!();
         if (locked.data()?.sessionId === job.sessionId) tx.delete(lockRef(job.orderId));
       } else if (outcome === 'failed' && locked.data()?.sessionId === job.sessionId) tx.update(lockRef(job.orderId), { jobId: null, expiresAt: now() + SESSION_TTL });
       if (device.data()?.activeJobId === input.id) tx.update(stationRef(id), { activeJobId: null });

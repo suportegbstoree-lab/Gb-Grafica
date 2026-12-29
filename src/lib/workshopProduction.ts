@@ -18,6 +18,8 @@ export interface ProductionOrder {
   buyerNote?: string;
   labelCheckout?: LabelCheckout;
   imported: boolean; productionComplete: boolean; producedAt: number | null;
+  // A physical confirmation is distinct from a consolidated PDF receipt.
+  productionConfirmation?: { at: number; by: string; source: 'checkout' | 'manual' };
   packedDay: string | null; shippedDay: string | null;
   cancelled: boolean; labels: LabelReference[]; excludedLabels: string[];
   open: boolean; lastEventDay: string; version: number;
@@ -25,6 +27,10 @@ export interface ProductionOrder {
 export function hasActiveProductionLabel(order: ProductionOrder) {
   return Boolean(order.labels?.some(label => !order.excludedLabels?.includes(JSON.stringify([label.importId, label.revision, label.number]))));
 }
+// In this operation packing and shipping are a single milestone. Prefer the
+// original packing date when reading historical records with divergent dates.
+export const fulfillmentDay = (order: Partial<ProductionOrder>) => order.packedDay || order.shippedDay || null;
+export const productionOpen = (order: Partial<ProductionOrder>) => !order.cancelled && (!fulfillmentDay(order) || Boolean(order.imported && !order.productionComplete));
 export type ProductionStage = 'packed' | 'shipped';
 export interface ProductionSnapshot { orders: ProductionOrder[]; pending: boolean; fromCache: boolean }
 export interface WorkshopProductionApi {
@@ -121,13 +127,13 @@ export function productionMetricOrders(orders: ProductionOrder[], day: string) {
   return {
     today: due, designed: produced, printed: produced,
     pendingDesign: due.filter(order => !order.productionComplete),
-    pendingPack: due.filter(order => !order.packedDay && !order.shippedDay),
-    packed: tracked.filter(order => order.packedDay === day),
-    overdue: active.filter(order => order.dueDay && order.dueDay < day && !order.shippedDay),
-    shippedYesterday: tracked.filter(order => order.shippedDay === yesterday),
-    week: tracked.filter(order => order.shippedDay && order.shippedDay >= week && order.shippedDay <= day),
-    month: tracked.filter(order => order.shippedDay && order.shippedDay >= month && order.shippedDay <= day),
-    missingDates: active.filter(order => !order.dueDay && !order.shippedDay),
+    pendingPack: due.filter(order => !fulfillmentDay(order)),
+    packed: tracked.filter(order => fulfillmentDay(order) === day),
+    overdue: active.filter(order => order.dueDay && order.dueDay < day && !fulfillmentDay(order)),
+    shippedYesterday: tracked.filter(order => fulfillmentDay(order) === yesterday),
+    week: tracked.filter(order => Boolean(fulfillmentDay(order) && fulfillmentDay(order)! >= week && fulfillmentDay(order)! <= day)),
+    month: tracked.filter(order => Boolean(fulfillmentDay(order) && fulfillmentDay(order)! >= month && fulfillmentDay(order)! <= day)),
+    missingDates: active.filter(order => !order.dueDay && !fulfillmentDay(order)),
   };
 }
 

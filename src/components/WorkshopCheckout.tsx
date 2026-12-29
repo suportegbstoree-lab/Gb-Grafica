@@ -17,6 +17,11 @@ function BuyerNote({ note }: { note?: string }) {
     <p className="mt-1 whitespace-pre-wrap break-words text-sm text-white">{note}</p>
   </aside> : null;
 }
+const duplicateNotice = (value: CheckoutSession) => {
+  const detail = value.units.length > 1 ? ` Esta etiqueta pertence ao pedido composto ${value.reference} · ${value.barcode} (${value.units.length} itens).` : ` Pedido ${value.reference} · ${value.barcode}.`;
+  const situation = value.status === 'packed' ? 'Pedido já embalado e enviado. Para reimprimir, abra o histórico de embalados.' : value.status === 'printing' ? 'Impressão em andamento. Nenhuma nova cópia foi enviada.' : value.status === 'uncertain' ? 'Impressão aguardando conferência física.' : 'Conferência já iniciada.';
+  return 'Etiqueta já bipada.' + detail + ' ' + situation;
+};
 const labelKey = (label: CheckoutSession['labels'][number]) => `${label.importId}:${label.revision}:${label.number}`;
 export default function WorkshopCheckout({ api, owner = 'current', resetId, canManage = false, canBypass = false }: {
   api?: CheckoutApi; owner?: string; resetId?: string; canManage?: boolean; canBypass?: boolean;
@@ -34,6 +39,7 @@ export default function WorkshopCheckout({ api, owner = 'current', resetId, canM
   const [dialogOpen, setDialogOpen] = React.useState(Boolean(activeId));
   const [session, setSession] = React.useState<CheckoutSession>();
   const [code, setCode] = React.useState(''), [selectedLabel, setSelectedLabel] = React.useState('');
+  const [duplicate, setDuplicate] = React.useState('');
   const [error, setError] = React.useState(''), [message, setMessage] = React.useState('');
   const printQueue = useCheckoutPrintQueue(api, storageKey + ':print-queue', setError);
   const [busy, setBusy] = React.useState(false), [connected, setConnected] = React.useState(false);
@@ -89,7 +95,7 @@ export default function WorkshopCheckout({ api, owner = 'current', resetId, canM
   }
   function clear() {
     activeRef.current = '';
-    setDialogOpen(false); setSession(undefined); latest.current = undefined; setActiveId(''); setCode(''); setError(''); setMessage(''); setSelectedLabel(''); sessionStorage.removeItem(storageKey + ':active');
+    setDialogOpen(false); setSession(undefined); latest.current = undefined; setActiveId(''); setCode(''); setError(''); setMessage(''); setSelectedLabel(''); setDuplicate(''); sessionStorage.removeItem(storageKey + ':active');
     requestAnimationFrame(() => input.current?.focus());
   }
   function handoff(value: CheckoutSession) {
@@ -103,7 +109,7 @@ export default function WorkshopCheckout({ api, owner = 'current', resetId, canM
   }, [busy, session?.id, session?.status]);
   async function run(action: () => Promise<void>) {
     if (lock.current || !api) return;
-    lock.current = true; setBusy(true); setError(''); setMessage('');
+    lock.current = true; setBusy(true); setError(''); setMessage(''); setDuplicate('');
     try { await action(); setConfirmation(undefined); }
     catch (failure) { setError((failure as Error).message || 'Não foi possível concluir. Confira a conexão.'); }
     finally { lock.current = false; setBusy(false); }
@@ -122,14 +128,14 @@ export default function WorkshopCheckout({ api, owner = 'current', resetId, canM
     if (!api || !wanted || busy || lock.current || (activeId && !session)) return;
     let previous = latest.current;
     if (previous?.status === 'printing') { handoff(previous); previous = undefined; }
-    if (previous?.status === 'uncertain' && (previous.barcode === wanted.toUpperCase() || previous.reference === wanted)) { setCode(''); setDialogOpen(true); return; }
+    if (previous?.status === 'uncertain' && (previous.barcode === wanted.toUpperCase() || previous.reference === wanted)) { setCode(''); setDuplicate(duplicateNotice(previous)); setDialogOpen(true); return; }
     const lookup = async () => {
       if (previous?.status === 'uncertain') printQueue.track(previous);
       const value = await api.scan(wanted, stationId, printer, crypto.randomUUID());
       setCode('');
-      if (value.status === 'printing') { handoff(value); return; }
+      if (value.status === 'printing') { handoff(value); setMessage(''); setDuplicate(duplicateNotice(value)); setTab('checking'); return; }
       if (value.status === 'packed' && !openPacked) {
-        clear(); setMessage('Pedido já embalado. Para reimprimir, abra o histórico de embalados.'); return;
+        clear(); setDuplicate(duplicateNotice(value)); setTab('checking'); return;
       }
       const automatic = (value.units.length === 1 || enabledGrant) && !value.quantityReview?.length &&
         value.units.length > 0 && value.status === 'checking' && value.labels.length === 1;
@@ -140,7 +146,7 @@ export default function WorkshopCheckout({ api, owner = 'current', resetId, canM
       }
     };
     if (previous && !['packed', 'cancelled', 'uncertain'].includes(previous.status)) {
-      if (previous.barcode === wanted.toUpperCase() || previous.reference === wanted) { setCode(''); setDialogOpen(true); return; }
+      if (previous.barcode === wanted.toUpperCase() || previous.reference === wanted) { setCode(''); setDuplicate(duplicateNotice(previous)); setDialogOpen(true); return; }
       setConfirmation({ title: 'Trocar de pedido?', message: 'A conferência atual será cancelada. Nenhuma etiqueta será impressa.', action: async () => { await api.cancel(previous.id); clear(); await lookup(); } }); return;
     }
     await run(lookup);
@@ -161,7 +167,7 @@ export default function WorkshopCheckout({ api, owner = 'current', resetId, canM
     if (!session) return;
     const note = reason.trim();
     const record = note.length >= 3 ? note : (printed ? 'Responsável conferiu a saída física: etiqueta impressa.' : 'Responsável conferiu impressora e fila do Windows: etiqueta não impressa.') + (note ? ' Observação: ' + note : '');
-    setConfirmation({ title: 'Confirmar conferência física?', message: printed ? 'Registrar que a etiqueta foi impressa e marcar o pedido como embalado?' : 'Confirma que a etiqueta não saiu e que não há impressão pendente na fila do Windows? A conferência será liberada para outra tentativa.', action: () => api!.resolve(session.id, printed, record) });
+    setConfirmation({ title: 'Confirmar conferência física?', message: printed ? 'Registrar que a etiqueta foi impressa e concluir produção, embalagem e envio?' : 'Confirma que a etiqueta não saiu e que não há impressão pendente na fila do Windows? A conferência será liberada para outra tentativa.', action: () => api!.resolve(session.id, printed, record) });
   }
   const sessionActions = session && (<div className="flex flex-wrap gap-3">
         {['checking', 'failed'].includes(session.status) && <><button className={primary} disabled={busy || !chosen || !online || needsReview || (!singleUnit && !allConfirmed && !enabledGrant)} onClick={() => void run(() => send(session))}>{session.status === 'failed' ? 'Tentar imprimir novamente' : 'Imprimir etiqueta'}</button><button className={button} disabled={busy} onClick={() => setConfirmation({ title: 'Cancelar conferência?', message: 'Este pedido não será marcado como embalado.', action: async () => { await api!.cancel(session.id); clear(); } })}>Cancelar conferência</button></>}
@@ -170,7 +176,7 @@ export default function WorkshopCheckout({ api, owner = 'current', resetId, canM
         {session.status === 'uncertain' && <>{canManage && <><button className={primary} disabled={busy} onClick={() => resolvePrint(false)}>Não foi impressa</button><button className={button} disabled={busy} onClick={() => resolvePrint(true)}>Etiqueta foi impressa</button></>}<button className={button} disabled={busy} onClick={() => { printQueue.track(session); clear(); }}>Continuar bipando outros pedidos</button></>}
       </div>);
   return <section aria-label="Checkout de pedidos" className="space-y-5 text-white">
-    <header><p className="text-sm font-semibold uppercase tracking-widest text-pink-300">Conferência e embalagem</p><h2 className="mt-1 text-2xl font-bold">Checkout de pedidos</h2><p className="mt-2 text-sm text-gray-400">Bipe o rastreio, confira os itens e imprima a etiqueta para registrar o pedido como embalado.</p></header>
+    <header><p className="text-sm font-semibold uppercase tracking-widest text-pink-300">Conferência e embalagem</p><h2 className="mt-1 text-2xl font-bold">Checkout de pedidos</h2><p className="mt-2 text-sm text-gray-400">Bipe o rastreio, confira os itens e imprima a etiqueta para concluir produção, embalagem e envio.</p></header>
     {!api && <p role="alert">O serviço de checkout não está disponível nesta sessão.</p>}
     {!dialogOpen && error && <p role="alert" className="rounded-xl border border-red-400/40 bg-red-400/5 p-4 text-red-200">{error}</p>}
     {!dialogOpen && message && <p role="status" className="text-pink-200">{message}</p>}
@@ -184,6 +190,7 @@ export default function WorkshopCheckout({ api, owner = 'current', resetId, canM
         <label className="grid min-w-0 flex-1 gap-2 font-semibold"><span><ScanBarcode className="mr-2 inline" size={20} />Código de rastreio ou número do pedido</span><input ref={input} value={code} onChange={event => setCode(event.target.value)} className={field + ' font-mono text-lg'} autoComplete="off" disabled={busy} /></label>
         <button className={primary} disabled={busy || !online || !printer || !code.trim() || !connected}>Buscar pedido</button>
       </form>
+      {!dialogOpen && duplicate && <div role="alert" className="mt-4 rounded-lg border border-amber-400/60 bg-amber-400/10 px-4 py-3 font-semibold text-amber-200">{duplicate}</div>}
       {canBypass && <label className="mt-5 flex cursor-pointer items-center gap-3 text-sm"><input type="checkbox" checked={Boolean(enabledGrant)} disabled={busy || !stationId || session?.status === 'printing'} onChange={event => { if (event.target.checked) { setSecret(''); setAskPassword(true); } else setGrant(undefined); }} />Pular conferência de itens <ShieldCheck size={16} />{enabledGrant && <span className="text-amber-200">Liberado por {Math.ceil((enabledGrant.expiresAt - clock) / 60000)} min</span>}</label>}
     </div>
     {session && !dialogOpen && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-pink-400/30 p-4">
@@ -218,9 +225,10 @@ export default function WorkshopCheckout({ api, owner = 'current', resetId, canM
       footerActions={sessionActions} onClose={() => setDialogOpen(false)}>
       {error && <p role="alert" className="mb-4 rounded-lg border border-red-400/40 p-3 text-red-200">{error}</p>}
       {message && <p role="status" className="mb-4 text-sm text-pink-200">{message}</p>}
+      {duplicate && <p role="alert" className="mb-4 rounded-lg border border-amber-400/60 bg-amber-400/10 p-3 font-semibold text-amber-200">{duplicate}</p>}
       <article className="space-y-4" aria-label="Pedido em conferência">
       <header className="grid gap-4 rounded-lg border border-gray-800 bg-[#111113] p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center">
-        <div className="min-w-0"><span className="text-xs text-gray-400">Número do pedido</span><h3 className="break-all text-lg font-bold">{session.reference}</h3><p className="mt-1 text-xs text-gray-400">{session.source === 'label' ? 'Etiqueta avulsa' : 'Pedido da planilha / lote'}</p></div>
+        <div className="min-w-0"><span className="text-xs text-gray-400">Número do pedido</span><h3 className="break-all text-lg font-bold">{session.reference}</h3><p className="mt-1 text-xs text-gray-400">{session.source === 'label' ? 'Etiqueta avulsa' : 'Pedido da planilha / lote'}</p>{session.units.length > 1 && <p className="mt-1 text-xs font-semibold text-pink-200">Pedido composto · {session.units.length} itens</p>}</div>
         <div className="min-w-0"><span className="text-xs text-gray-400">Código de rastreio</span><p className="break-all font-mono text-base font-semibold text-pink-200">{session.barcode}</p></div>
         <div className="border-t border-gray-800 pt-3 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0"><span className="text-xs text-gray-400">{singleUnit ? 'Total do pedido' : 'Unidades conferidas'}</span><p className="text-2xl font-bold tabular-nums text-pink-200">{singleUnit ? 1 : session.confirmed.length}{!singleUnit && <span className="text-base font-medium text-gray-400"> / {session.units.length}</span>}</p></div>
       </header>

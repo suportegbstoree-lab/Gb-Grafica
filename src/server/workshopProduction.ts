@@ -1,3 +1,4 @@
+import { preparePhysicalCompletion } from './workshopPhysicalCompletion.js';
 import { readActiveLabelIndex } from './workshopActiveLabels.js';
 import { MANUAL_ORDERS } from '../lib/workshopManualOrders.js';
 import { touchManualDesigns } from './workshopManualSignals.js';
@@ -8,7 +9,7 @@ import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { OperationsError, validDay } from '../lib/operations.js';
 import { labelBarcode, type LabelReference } from '../lib/staffLabelTracking.js';
 import { isStaffPdfMarketplace } from '../lib/staffPdfMarketplace.js';
-import { PRODUCTION_ORDERS, PRODUCTION_EVENTS, productionDay, validProductionUnit, validBuyerNote, type ProductionOrder, type ProductionImportOrder } from '../lib/workshopProduction.js';
+import { PRODUCTION_ORDERS, PRODUCTION_EVENTS, productionDay, productionOpen, validProductionUnit, validBuyerNote, type ProductionOrder, type ProductionImportOrder } from '../lib/workshopProduction.js';
 import { matchLabelBarcodes } from './staffLabelTracking.js';
 import type { WorkActor } from './workRouter.js';
 
@@ -21,10 +22,10 @@ export function initialOrder(barcode: string, now: number): Omit<ProductionOrder
     labels: [], excludedLabels: [], open: true, lastEventDay: productionDay(now), version: 0 };
 }
 export function finishOrder(order: Omit<ProductionOrder, 'id'>, now: number) {
-  order.productionComplete = order.required.length > 0 && order.required.every(key => Number.isFinite(order.completed[key]));
+  order.productionComplete = order.required.length > 0 ? order.required.every(key => Number.isFinite(order.completed[key])) : Number.isFinite(order.productionConfirmation?.at);
   if (order.productionComplete && order.producedAt === null)
     order.producedAt = Math.max(...order.required.map(key => order.completed[key]));
-  order.open = !order.cancelled && !order.shippedDay;
+  order.open = productionOpen(order);
   order.lastEventDay = productionDay(now);
   order.version++;
   return order;
@@ -65,6 +66,9 @@ export async function importProductionOrders(db: Firestore, input: unknown, now 
         ...(input.marketplace ? { marketplace: input.marketplace } : {}),
       };
       if (order.required.length > 4000) throw new OperationsError('Este pedido excede o limite de itens de produção.');
+      // A completed physical order must not become pending merely because
+      // the original spreadsheet is imported after its label was scanned.
+      if (old?.productionConfirmation) order.completed = { ...order.completed, ...Object.fromEntries(order.required.filter(id => !Number.isFinite(order.completed[id])).map(id => [id, old.productionConfirmation!.at])) };
       const lot = shared[index].data();
       if (order.required.length === 1 && lot?.barcode === input.barcode && Number.isFinite(lot.lotUnboundAt) &&
         !Number.isFinite(order.completed[order.required[0]]))
@@ -123,7 +127,7 @@ export async function applyProductionEvent(db: Firestore, id: string, now = Date
             barcode: label.barcode, lotCompletedAt: at,
             ...(label.unbound ? { lotUnboundAt: Math.min(old?.lotUnboundAt ?? Infinity, event.createdAt) } : {}),
             ...(!Number.isFinite(old?.lotCompletedAt) ? { batchId: event.batchId } : {}),
-            ...(manual ? { completedAt: event.createdAt, completedBy: event.actorId, batchId: event.batchId, documentId: label.documentId, pendingManualBatchId: null, ...(old?.worksheet ? { worksheetPending: false } : {}) } : {}),
+            ...(manual ? { completedAt: old?.completionSource && Number.isFinite(old.completedAt) ? Math.min(old.completedAt, event.createdAt) : event.createdAt, completedBy: old?.completionSource && Number.isFinite(old.completedAt) && old.completedAt <= event.createdAt ? old.completedBy ?? event.actorId : event.actorId, batchId: event.batchId, documentId: label.documentId, pendingManualBatchId: null, ...(old?.worksheet ? { worksheetPending: false } : {}) } : {}),
           }, { merge: true });
           // A PDF outside the worksheet can identify an individual unit only when the order has exactly one.
           const order = orders[index]?.data() as Omit<ProductionOrder, 'id'> | undefined;
@@ -216,7 +220,7 @@ export async function syncProductionLabels(db: Firestore, input: any = {}) {
       if (labels.length) linked++; else missing++;
       if (JSON.stringify(old.labels) === JSON.stringify(labels)) return;
       statusChanged ||= Boolean(old.cancelled && labels.length);
-      tx.update(refs[index], { labels, ...(labels.length ? { cancelled: false, open: !old.shippedDay } : {}), version: old.version + 1 });
+      tx.update(refs[index], { labels, ...(labels.length ? { cancelled: false, open: productionOpen({ ...old, cancelled: false }) } : {}), version: old.version + 1 });
     });
     if (statusChanged) touchManualDesigns(db, tx);
   });
@@ -276,19 +280,28 @@ export function workshopProductionRouter(database: () => Firestore, now = () => 
       if (!old || (!old.imported && !old.labelCheckout)) throw new OperationsError('Pedido não encontrado.', 404);
       if (old.version !== version) throw new OperationsError('Este pedido foi atualizado por outra pessoa. Confira os dados e tente novamente.', 409);
       if (old.cancelled) throw new OperationsError('Este pedido foi cancelado.', 409);
+      let products: any[] = [];
       if (day !== null) {
         const refs = (await readActiveLabelIndex(db)).matches[old.barcode] ?? [];
         const active = await Promise.all(refs.filter(label => !old.excludedLabels?.includes(productionLabelKey(label))).map(async label => {
           const parent = db.collection('_staffLabelImports').doc(label.importId);
           const [header, page] = await Promise.all([tx.get(parent), tx.get(parent.collection('versions').doc(label.revision).collection('pages').doc(String(label.number)))]);
-          return header.data()?.state === 'ready' && !header.data()?.closedAt && header.data()?.revision === label.revision &&
+          const valid = header.data()?.state === 'ready' && !header.data()?.closedAt && header.data()?.revision === label.revision &&
             page.data()?.state === 'ready' && !page.data()?.excluded && page.data()?.label?.tracking?.barcode === old.barcode;
+          if (valid) products = page.data()?.label?.products ?? [];
+          return valid;
         }));
         if (!active.some(Boolean)) throw new OperationsError('O pedido não possui uma etiqueta ativa. Importe ou vincule a etiqueta antes de registrar embalagem ou envio.', 409);
       }
-      if (stage === 'shipped') touchManualDesigns(db, tx);
-      tx.set(ref, { ...finishOrder({ ...old, [stage === 'packed' ? 'packedDay' : 'shippedDay']: day }, now()),
-        updatedBy: actor.uid, updatedAt: now() });
+      if (day !== null) {
+        const lock = (await tx.get(db.collection('_workshopCheckoutLocks').doc(id))).data();
+        if (lock?.jobId || (lock?.expiresAt ?? 0) > now()) throw new OperationsError('Este pedido está em conferência ou impressão. Finalize a tentativa no checkout.', 409);
+        const apply = await preparePhysicalCompletion(db, tx, { ...old, id }, actor.uid, now(), 'manual', products, day);
+        apply();
+      } else {
+        touchManualDesigns(db, tx);
+        tx.set(ref, { ...finishOrder({ ...old, packedDay: null, shippedDay: null }, now()), updatedBy: actor.uid, updatedAt: now() });
+      }
     });
   });
   return router;

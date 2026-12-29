@@ -270,7 +270,7 @@ test('importação centralizada separa etiquetas por base e produz somente os pr
   await page.getByRole('button', { name: 'Voltar à fila', exact: true }).click();
   await area(page, 'Pedidos manuais', 'manual');
   await expect(page.getByRole('button', { name: /^Adesivos/ })).toContainText('0 etiqueta(s)');
-  await page.getByLabel('Ordenar categorias').selectOption('done');
+  await page.getByLabel('Situação do pedido').selectOption('done');
   await expect(page.getByRole('button', { name: /^Adesivos/ })).toContainText('1 etiqueta(s)');
   await expect(page.getByRole('button', { name: /^Cadernos com foto/ })).toContainText('1 etiqueta(s)');
   await page.getByRole('button', { name: /^Cadernos com foto/ }).click();

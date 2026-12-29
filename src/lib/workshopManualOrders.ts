@@ -23,11 +23,12 @@ export interface ManualOrderStatus {
   /** Manual work eligible for the pending list, including an open manual batch. */
   manualPending?: boolean;
   inWorksheet: boolean; done: boolean; review?: boolean; inBatch?: boolean; dueDay: string | null;
-  completedAt?: number; batchId?: string; documentId?: string;
+  completedAt?: number; batchId?: string; documentId?: string; packedDay?: string | null; canMarkPacked?: boolean;
 }
 // matched is retained for older clients; every submitted row establishes worksheet membership.
 export interface ManualWorksheetOrder { barcode: string; matched: boolean; dueDay: string | null; marketplace?: StaffPdfMarketplace }
 export interface StaffManualOrdersApi {
+  mark?(label: ManualLabelLink, stage: 'done' | 'packed'): Promise<void>;
   lookup(barcodes: string[]): Promise<Record<string, ManualOrderStatus>>;
   importSharedWorksheet?(sourceId: string, orders: WorksheetOrder[], progress?: (completed: number) => void): Promise<void>;
   watchWorksheetChanges?(refresh: (change?: { labels: boolean; library: boolean }) => void): () => void;
@@ -54,7 +55,7 @@ export function manualLabelEntries(imports: { header: LabelArchiveHeader; pages:
   }))).sort((a, b) => compareStaffPdfNames(a.title, b.title) || compareStaffPdfNames(a.label.tracking?.barcode ?? '', b.label.tracking?.barcode ?? '') || a.key.localeCompare(b.key));
 }
 export type ManualCategorySort = 'name-asc' | 'name-desc' | 'count-asc' | 'count-desc';
-export type ManualCategoryFilter = ManualCategorySort | 'done' | 'todo';
+export type ManualCategoryFilter = ManualCategorySort | 'done' | 'todo' | 'packed';
 export function manualCategories(directory: LabelCategoryDirectory, entries: ManualLabelEntry[], sort: ManualCategorySort, includeUncategorized = false) {
   const groups = directory.categories.map(category => ({ ...category, entries: entries.filter(entry => entry.label.products.some(product => directory.assignments[product.key] === category.id)) }));
   if (includeUncategorized) {
@@ -67,13 +68,13 @@ export function manualCategories(directory: LabelCategoryDirectory, entries: Man
     : sort === 'count-desc' ? b.entries.length - a.entries.length || alphabetic(a, b)
     : (sort === 'name-desc' ? -1 : 1) * alphabetic(a, b));
 }
-export function filteredManualCategories(directory: LabelCategoryDirectory, entries: ManualLabelEntry[], statuses: Record<string, ManualOrderStatus>, filter: ManualCategoryFilter, range: ManualDeadlineRange | null, queued: ReadonlySet<string> = new Set()) {
+export function filteredManualCategories(directory: LabelCategoryDirectory, entries: ManualLabelEntry[], statuses: Record<string, ManualOrderStatus>, filter: ManualCategoryFilter, range: ManualDeadlineRange | null, queued: ReadonlySet<string> = new Set(), sort?: ManualCategorySort) {
   const visible = entries.filter(entry => {
     const stage = manualOrderStage(entry, statuses, queued);
-    return (filter === 'done' ? stage === 'done' : stage === 'todo' || stage === 'review') &&
+    return (filter === 'packed' ? Boolean(statuses[entry.label.tracking?.barcode ?? '']?.packedDay) : filter === 'done' ? stage === 'done' : stage === 'todo' || stage === 'review') &&
       matchesDeadlineRange(statuses[entry.label.tracking?.barcode ?? '']?.dueDay, range);
   });
-  return manualCategories(directory, visible, filter === 'done' || filter === 'todo' ? 'name-asc' : filter, true);
+  return manualCategories(directory, visible, sort ?? (filter === 'done' || filter === 'todo' || filter === 'packed' ? 'name-asc' : filter), true);
 }
 export const manualSearchText = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
 export type ManualLabelSort = 'name-asc' | 'deadline-asc' | 'deadline-desc';

@@ -1,6 +1,6 @@
 import { createStaffSkuMatcher, resolveStaffPdfCsvModel, staffPdfBuyerNoteColumn } from './staffPdfCsv.js';
 import { UNCATEGORIZED_PDFS } from './staffPdfCategory.js';
-import { staffPdfSourceName, type StaffPdfBase, type StaffPdfLayoutView } from './staffPdf.js';
+import { staffPdfSourceName, matchPdfLayout, type StaffPdfBase, type StaffPdfLayoutView } from './staffPdf.js';
 import type { LabelReference } from './staffLabelTracking.js';
 import { labelBaseIdentity, labelProductIdentity, type LabelProduct } from './staffLabelImport.js';
 import type { StaffWorkbookConversion } from './staffWorkbookConversion.js';
@@ -72,6 +72,17 @@ export function worksheetVariation(item: WorksheetUnit, products: readonly Label
   if (!candidates.size) return item.variation;
 }
 
+// Some declarations position the parenthesized quantity inside the variation
+// column (e.g. "No (2) Secreto com Deus"). Try the intact value first; only use
+// the cleaned alias to find an existing, exact/compatible recipe or binding.
+const variationWithoutQuantity = (value: string) => value.replace(/(?<=\S\s)\(\s*[1-9]\d{0,3}\s*\)(?=\s+\S)/g, ' ').trim().replace(/\s+/g, ' ');
+const variantKey = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const variantKeys = (value: string) => new Set([variantKey(value), variantKey(variationWithoutQuantity(value))].filter(Boolean));
+const sameVariant = (left: string, right: string) => {
+  const keys = variantKeys(left);
+  return [...variantKeys(right)].some(key => keys.has(key));
+};
+
 type Recipe = Omit<WorksheetJob, keyof WorksheetUnit>;
 type Resolver = ((sku: string, variation?: string, description?: string) => Recipe | undefined) & {
   bindingFor(sku: string, variation?: string, description?: string): string | null | undefined;
@@ -88,8 +99,13 @@ export function worksheetResolver(library: WorksheetLibrary): Resolver {
   const linkedSkus = new Set(Object.keys(bindings).flatMap(identity => {
     try { const [product] = JSON.parse(identity); return typeof product === 'string' ? [product] : []; } catch { return []; }
   }));
-  const bindingFor = (sku: string, variation?: string, description = '') =>
-    bindings[labelBaseIdentity({ sku, description, variation: variation ?? '' })];
+  const bindingFor = (sku: string, variation?: string, description = '') => {
+    const raw = variation ?? '';
+    const direct = bindings[labelBaseIdentity({ sku, description, variation: raw })];
+    if (direct !== undefined) return direct;
+    const cleaned = variationWithoutQuantity(raw);
+    return cleaned !== raw ? bindings[labelBaseIdentity({ sku, description, variation: cleaned })] : undefined;
+  };
   const nameCache = new Map<string, Recipe | undefined>();
   const findByName = (name: string, allowed: StaffPdfBase[]): Recipe | undefined => {
     if (!name.trim()) return;
@@ -117,11 +133,21 @@ export function worksheetResolver(library: WorksheetLibrary): Resolver {
         const base = bases.get(bound);
         // A saved link is authoritative; select a valid named mold on that base,
         // even if the description or SKU printed on the label differs from XLSX.
-        if (base) model = byName(variation ?? '', [base]) ?? byName(sku, [base]) ?? byName(staffPdfSourceName(base), [base]) ?? byName(base.name, [base]);
+        if (base) {
+          model = byName(variation ?? '', [base]) ?? byName(variationWithoutQuantity(variation ?? ''), [base]) ?? byName(sku, [base]) ?? byName(staffPdfSourceName(base), [base]) ?? byName(base.name, [base]);
+          // Explicit base assignment may use a differently named mold. Only
+          // the enabled, uniquely associated layout is a permissible fallback.
+          if (!model) {
+            const linked = library.layouts.filter(layout => layout.layout.base_id === base.id ||
+              !layout.layout.base_id && layout.layout.base_pdf_name?.normalize('NFC').toLocaleLowerCase('pt-BR') === staffPdfSourceName(base).normalize('NFC').toLocaleLowerCase('pt-BR'));
+            const mold = matchPdfLayout(staffPdfSourceName(base), base.pageCount, linked, base.id);
+            if (mold) model = { baseId: base.id, layoutId: mold.id, category: base.category || (base.source === 'catalog' ? 'Produtos' : UNCATEGORIZED_PDFS), modelName: mold.name };
+          }
+        }
       } else if (bound === undefined) {
         // A distinct variant with its own valid base + mold is not manual merely
         // because another variation of the same marketplace SKU has a saved link.
-        model = byName(variation ?? '');
+        model = byName(variation ?? '') ?? byName(variationWithoutQuantity(variation ?? ''));
         if (!model && !linkedSkus.has(labelProductIdentity({ sku, description, variation: variation ?? '' })))
           model = byName(sku || description);
       }
@@ -164,6 +190,14 @@ export function worksheetRecipes(items: readonly WorksheetUnit[], products: read
     const recipe = resolve(item.sku, variation);
     if (binding !== undefined && !recipe) return fail(binding === null ? 'Vínculo removido' : 'Base vinculada sem molde válido ou indisponível');
     const exact = sameSku.find(label => label.identity === identity);
+    // Match unique identical variants in a compound order even when the label
+    // uses marketplace IDs and XLSX uses seller SKUs (and quantity was mixed
+    // into the variation column). Never resolve from a shared ambiguous theme.
+    const variant = variation?.trim() || '';
+    const variantMatches = variant ? labels.filter(label => sameVariant(variant, label.product.variation)) : [];
+    const withinSku = variantMatches.filter(label => label.sku === sku);
+    const variantRows = new Set(items.filter(other => other.variation && sameVariant(variant, other.variation)).map(other => labelBaseIdentity({ sku: other.sku, description: '', variation: other.variation ?? '' })));
+    const byVariant = withinSku.length === 1 ? withinSku[0] : variantMatches.length === 1 && variantRows.size === 1 ? variantMatches[0] : undefined;
     const compatible = sameSku.length === 1 && (!variation?.trim() || !sameSku[0].product.variation.trim()) ? sameSku[0] : undefined;
     // The tracking code plus one distinct product on each source establishes
     // correspondence even if one source uses an internal SKU and the other a marketplace SKU.
@@ -171,7 +205,7 @@ export function worksheetRecipes(items: readonly WorksheetUnit[], products: read
       (!sameSku.length || (typeof labels[0].binding === 'string' && binding === undefined && (!recipe || sameRecipe(recipe, labels[0].recipe))))
       ? labels[0] : undefined;
     const byRecipe = labels.filter(label => sameRecipe(label.recipe, recipe));
-    const matched = exact ?? compatible ?? sole ?? (byRecipe.length === 1 ? byRecipe[0] : undefined);
+    const matched = exact ?? byVariant ?? compatible ?? sole ?? (byRecipe.length === 1 ? byRecipe[0] : undefined);
     let selected = recipe;
     if (matched) {
       if (recipe && matched.recipe && !sameRecipe(recipe, matched.recipe)) {
@@ -190,7 +224,7 @@ export function worksheetRecipes(items: readonly WorksheetUnit[], products: read
     result.set(item.unitKey, selected);
   }
   // An unresolved extra product on the label must still prevent automatic production.
-  if (labels.some(label => !label.recipe && !covered.has(label.identity))) return fail('Outro produto da etiqueta sem base e molde válidos');
+  if (labels.some(label => !covered.has(label.identity))) return fail(labels.some(label => !label.recipe && !covered.has(label.identity)) ? 'Outro produto da etiqueta sem base e molde válidos' : 'Outro produto da etiqueta sem correspondência no XLSX');
   return result;
 }
 export const worksheetUnitIdentity = (barcode: string, unitKey: string) => JSON.stringify([barcode, unitKey]);
