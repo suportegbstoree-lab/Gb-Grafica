@@ -221,16 +221,16 @@ export default function StaffLabelBaseLinks({
                         setPicker(group);
                       }}
                     >
-                      {binding?.baseId ? "Alterar base" : "Selecionar base"}
+                      {binding?.baseId || inferred ? "Alterar base" : "Selecionar base"}
                     </button>
-                    {binding?.baseId && (
+                    {(binding?.baseId || inferred) && (
                       <button
                         type="button"
                         className={button}
                         disabled={loading || saving}
                         onClick={() => {
                           setError("");
-                          setAction({ group, baseId: null, expectedVersion: binding.version });
+                          setAction({ group, baseId: null, expectedVersion: binding?.version ?? 0 });
                         }}
                       >
                         Remover vínculo
@@ -252,7 +252,7 @@ export default function StaffLabelBaseLinks({
             picker.product.variation,
             picker.product.sku && "SKU " + picker.product.sku,
           ].filter(Boolean).join(" · ")}
-          selected={links[picker.identity]?.baseId ?? ""}
+          selected={links[picker.identity]?.baseId ?? recipe(picker)?.baseId ?? ""}
           onChoose={(baseId) =>
             setAction({ group: picker, baseId, expectedVersion: links[picker.identity]?.version ?? 0 })
           }
@@ -270,7 +270,7 @@ export default function StaffLabelBaseLinks({
                 "” será vinculada a este produto e variação nas " +
                 action.group.pages.size +
                 " etiqueta(s) deste arquivo e nas próximas importações da equipe."
-              : "O vínculo deste produto e variação será removido para toda a equipe.")
+              : "O vínculo deste produto e variação será removido para toda a equipe. A identificação automática ficará bloqueada até que uma nova base seja selecionada. Os pedidos pendentes seguirão para a produção manual.")
           }
           confirmLabel={action.baseId ? "Salvar vínculo" : "Remover vínculo"}
           busy={saving}

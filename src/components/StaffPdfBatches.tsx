@@ -9,7 +9,7 @@ import type {
   StaffPdfBatchItemView,
   StaffPdfBatchView,
 } from "../lib/staffPdfBatch";
-import { loadStaffPdfArchive, renderStaffPdfRecipe, restoreStaffPdfBatchFile } from "../services/staffPdfBatchService";
+import { downloadStaffPdfBatchFile, loadStaffPdfArchive, renderStaffPdfRecipe, restoreStaffPdfBatchFile } from "../services/staffPdfBatchService";
 import { readStaffPdf } from "../services/staffPdfRequest";
 
 const button =
@@ -17,15 +17,6 @@ const button =
 const iconButton = ADMIN_ICON_ACTION;
 const searchable = (value: string) =>
   value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-function downloadFile({ url, name }: { url: string; name: string }) {
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.referrerPolicy = "no-referrer";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-}
 export default function StaffPdfBatches({
   api,
   revision,
@@ -96,7 +87,7 @@ export default function StaffPdfBatches({
       if (!alive.current) return;
       if (!delivery) throw new Error("O lote ainda não tem PDFs concluídos.");
       window.dispatchEvent(new Event("gb:manual-orders-updated"));
-      downloadFile(delivery);
+      downloadStaffPdfBatchFile(delivery);
     });
   }
   async function loadItems(id: string) {
@@ -257,7 +248,7 @@ export default function StaffPdfBatches({
                     type="button" className={iconButton} aria-label="Baixar" title="Baixar"
                     disabled={busy || item.status !== "ready"}
                     onClick={() =>
-                      void run(async () => downloadFile(await file(batch, item.id)))
+                      void run(async () => downloadStaffPdfBatchFile(await file(batch, item.id)))
                     }
                   >
                     <Download size={16} aria-hidden="true" />

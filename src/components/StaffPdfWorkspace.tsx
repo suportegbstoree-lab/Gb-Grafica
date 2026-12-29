@@ -19,6 +19,7 @@ import {
 } from "../lib/staffPdfBarcode";
 import {
   createStaffPdfAssetCache,
+  downloadStaffPdfBatchFile,
   loadStaffPdfArchive,
   renderStaffPdfRecipe,
   retryStaffPdfRateLimit,
@@ -29,7 +30,7 @@ import StaffPdfQueueProgress, {
   type StaffPdfQueueProgressValue,
 } from "./StaffPdfQueueProgress";
 import { STAFF_PDF_MARKETPLACE_LABELS, type StaffPdfMarketplace } from "../lib/staffPdfMarketplace";
-import { STAFF_PDF_BATCH_NAME_MAX, staffPdfMarketplaceBatchName, type StaffPdfRecipe } from "../lib/staffPdfBatch";
+import { STAFF_PDF_BATCH_NAME_MAX, staffPdfMarketplaceBatchName, type StaffPdfRecipe, type StaffPdfArchiveFormat } from "../lib/staffPdfBatch";
 import { formatStaffPdfPersonName } from "../lib/staffPdfCsv";
 import { labelBarcode, validLabelOrderMatch, type LabelMatches } from "../lib/staffLabelTracking";
 import { validProductionUnit } from '../lib/workshopProduction';
@@ -226,7 +227,24 @@ export default function StaffPdfWorkspace({
       (item.csvWarning || item.job.allowEmptyText),
   ).length;
   const editingItem = queue.filter(isTemplateQueueItem).find((item) => item.id === editingId);
-  const [manualEditingId, setManualEditingId] = React.useState<string>(), [manualPreview, setManualPreview] = React.useState<ManualQueueItem>(), [manualCompleted, setManualCompleted] = React.useState(0);
+  const [manualEditingId, setManualEditingId] = React.useState<string>(), [manualPreview, setManualPreview] = React.useState<ManualQueueItem>(), [manualCompleted, setManualCompleted] = React.useState<{ count: number; batches: { id: string; name: string }[] }>();
+  const [manualArchiveBusy, setManualArchiveBusy] = React.useState(false), [manualArchiveError, setManualArchiveError] = React.useState("");
+  async function downloadManualArchive(id: string, format: StaffPdfArchiveFormat) {
+    if (!api.batches || running.current) return;
+    running.current = true;
+    setManualArchiveBusy(true);
+    setManualArchiveError("");
+    try {
+      const delivery = await loadStaffPdfArchive(api.batches, id, { format, active: () => alive.current && generationAllowed.current });
+      if (!delivery) throw new Error("Não foi possível recuperar o consolidado deste lote. Tente novamente em Lotes anteriores.");
+      if (alive.current && generationAllowed.current) downloadStaffPdfBatchFile(delivery);
+    } catch (error) {
+      if (alive.current) setManualArchiveError((error as Error).message);
+    } finally {
+      running.current = false;
+      if (alive.current) setManualArchiveBusy(false);
+    }
+  }
   const manualEditing = queue.filter(isManualQueueItem).find(item => item.id === manualEditingId);
   const lastQueuePage = Math.max(
     0,
@@ -936,7 +954,9 @@ export default function StaffPdfWorkspace({
     const assets = createStaffPdfAssetCache();
     let successes = 0;
     const manualReady = new Set<string>();
-    let manualSuccesses = 0;
+    const archivedBatches = new Set<string>();
+    const manualBatches = new Map<string, { id: string; name: string }>();
+    let manualSuccesses = 0, archiveFailures = 0;
     let failures = 0;
     let disconnected = false;
     let waitingForQuota = false;
@@ -1160,28 +1180,45 @@ export default function StaffPdfWorkspace({
           ? old.map((item) => interrupted(item) ? { ...item, status: "queued" } : item) : old);
       }
       if (batches && completedBatches.size && canStart()) {
-        setMessage("Preparando o ZIP para download.");
+        setMessage("Consolidando PDFs e preparando o ZIP do lote…");
         for (const batchId of completedBatches) {
-          await loadStaffPdfArchive(batches, batchId, { active: canStart })
-            .catch(() => undefined); // The download can resume archive preparation.
+          if (!canStart()) break;
+          try {
+            // The shared ZIP compositor also creates the joined PDF (including manual artwork).
+            const delivery = await loadStaffPdfArchive(batches, batchId, { active: canStart });
+            if (!delivery) throw new Error("Consolidado indisponível.");
+            archivedBatches.add(batchId);
+          } catch {
+            // Individual PDFs remain attached to this same batch. Retrying from history
+            // rebuilds the archive without rendering or attaching orders a second time.
+            archiveFailures++;
+          }
         }
         // Individual PDFs are not a completion receipt. Count only orders confirmed by the server after consolidation.
         if (manualReady.size && api.manualOrders) {
           const result = await api.manualOrders.lookup([...manualReady]).catch(() => undefined);
-          if (result) manualSuccesses = [...manualReady].filter(code => result[code]?.done).length;
+          if (result) for (const item of savedQueue.current) {
+            if (!isManualQueueItem(item) || !manualReady.has(item.job.barcode) || !result[item.job.barcode]?.done || !item.batchId || !archivedBatches.has(item.batchId)) continue;
+            manualSuccesses++;
+            manualBatches.set(item.batchId, { id: item.batchId, name: item.batchPlan?.name || (item.job.marketplace ? STAFF_PDF_MARKETPLACE_LABELS[item.job.marketplace] : "Lote de fabricação") });
+          }
         }
         window.dispatchEvent(new Event("gb:manual-orders-updated"));
       }
       if (alive.current) {
         setBatchRevision((old) => old + 1);
-        if (manualSuccesses) setManualCompleted(manualSuccesses);
-        report(disconnected || stop.current || !generationAllowed.current ? "paused" : "completed");
+        if (manualSuccesses) {
+          setManualArchiveError("");
+          setManualCompleted({ count: manualSuccesses, batches: [...manualBatches.values()] });
+        }
+        report(disconnected || stop.current || !generationAllowed.current ? "paused" : archiveFailures ? "error" : "completed");
         await onGenerated().catch(() => undefined);
-        if (originNotice) setError(originNotice);
+        const archiveNotice = archiveFailures ? archiveFailures + " lote(s) com consolidação pendente. Os PDFs foram preservados no lote; abra Lotes anteriores e use Baixar PDF unido ou Baixar ZIP completo para concluir." : "";
+        if (originNotice || archiveNotice) setError([originNotice, archiveNotice].filter(Boolean).join(" "));
         setMessage(
           disconnected
             ? `${successes} documento(s) concluído(s). A conexão foi interrompida. Use Continuar lote quando voltar.`
-            : `${successes} documento(s) concluído(s). ${stop.current ? "A fila foi pausada. " : ""}Veja os arquivos em Lotes anteriores.`,
+            : `${successes} documento(s) ${archiveFailures ? "salvo(s)" : "concluído(s)"}. ${stop.current ? "A fila foi pausada. " : ""}Veja os arquivos em Lotes anteriores.`,
         );
       }
     } catch (error) {
@@ -1484,7 +1521,20 @@ export default function StaffPdfWorkspace({
       )}
       {progress && <StaffPdfQueueProgress value={progress} />}
       {manualPreview && <EditorModal wide title="Arte do pedido manual" closeLabel="Fechar arte do pedido" doneLabel="Voltar à fila" footerText={manualPreview.job.outputName} onClose={() => setManualPreview(undefined)}><StaffPdfPreview original={manualPreview.manual.pdf} pageCount={manualPreview.manual.manifest.pages.length} lines={[]} fonts={fonts} fitMargin={0} /></EditorModal>}
-      {manualCompleted > 0 && <EditorModal title="Pedido Feito" closeLabel="Fechar confirmação do pedido" doneLabel="Voltar à fila" footerText="Os pedidos concluídos ficam em Pedidos manuais → Feitos." onClose={() => setManualCompleted(0)}><p>{manualCompleted} pedido(s) manual(is) com lote de fabricação concluído.</p></EditorModal>}
+      {manualCompleted && <EditorModal title="Pedido Feito" closeLabel="Fechar confirmação do pedido" doneLabel="Voltar à fila" footerText="Os consolidados também ficam em Lotes anteriores." busy={busy || manualArchiveBusy} onClose={() => setManualCompleted(undefined)}>
+        <div className="space-y-3">
+          <p>{manualCompleted.count} pedido(s) manual(is) com lote de fabricação concluído.</p>
+          {manualCompleted.batches.map(batch => <div key={batch.id} className="space-y-2 rounded-lg border border-gray-700 p-3">
+            <p className="text-sm font-medium">{batch.name}</p>
+            <div className="flex flex-wrap gap-2">
+              <button className="ui-button ui-button--primary" disabled={busy || manualArchiveBusy} onClick={() => void downloadManualArchive(batch.id, "pdf")}>Baixar PDF unido</button>
+              <button className="ui-button ui-button--secondary" disabled={busy || manualArchiveBusy} onClick={() => void downloadManualArchive(batch.id, "zip")}>Baixar ZIP completo</button>
+            </div>
+          </div>)}
+          {manualArchiveBusy && <p role="status" className="text-sm text-gray-400">Recuperando o consolidado…</p>}
+          {manualArchiveError && <p role="alert" className="text-sm text-red-300">{manualArchiveError}</p>}
+        </div>
+      </EditorModal>}
       {manualOpened && canGenerate && <div hidden={!visible || tab !== "manual"}>
         <React.Suspense fallback={<p role="status">Abrindo pedidos manuais…</p>}>{manualEditing ? <div className="space-y-4"><button className="ui-button ui-button--secondary" onClick={() => setManualEditingId(undefined)}>Voltar aos pedidos manuais</button><FreePdfEditor key={manualEditing.requestId} owner={storageOwner} fonts={fonts} api={api} draftKey={"queue-edit:" + manualEditing.requestId} initialProject={manualEditing.manual.project} manualLabel={manualEditing.manual.manifest.manualLabel} onQueue={manual => enqueueManual(manual, manualEditing.job.marketplace)} /></div> : <WorkshopManualOrders active={visible && tab === "manual" && !manualEditing} api={api} fonts={fonts} owner={storageOwner} onQueue={enqueueManual} queuedBarcodes={queue.map(item => labelBarcode(item.job.barcode ?? "")).filter(Boolean)} automaticQueuedBarcodes={queue.filter(item => !isManualQueueItem(item)).map(item => labelBarcode(item.job.barcode ?? "")).filter(Boolean)} />}</React.Suspense>
       </div>}

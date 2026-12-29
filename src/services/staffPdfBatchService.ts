@@ -91,6 +91,17 @@ export async function retryStaffPdfRateLimit<T>(request: () => Promise<T>, activ
   }
 }
 
+/** Download a server-generated archive using its short-lived signed URL. */
+export function downloadStaffPdfBatchFile({ url, name }: { url: string; name: string }) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.referrerPolicy = "no-referrer";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
 export async function loadStaffPdfArchive(
   api: StaffPdfBatchApi,
   batchId: string,

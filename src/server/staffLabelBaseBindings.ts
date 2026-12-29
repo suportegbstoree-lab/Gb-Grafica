@@ -70,7 +70,9 @@ export function staffLabelBaseBindingsRouter(database: () => Firestore, resolveB
       const ref = collection().doc(key);
       const version = await database().runTransaction(async (tx) => {
         const current = (await tx.get(ref)).data();
-        if ((current?.baseId ?? null) === baseId) return current?.version ?? 0;
+        // A missing binding permits inference. A persisted null explicitly forbids it.
+        // Removing an inferred base must create the null override, even at version zero.
+        if (current && current.baseId === baseId) return current.version ?? 0;
         if ((current?.version ?? 0) !== expectedVersion)
           throw new OperationsError(
             "Outra pessoa alterou o vínculo deste produto. Confira a base atual antes de salvar.",

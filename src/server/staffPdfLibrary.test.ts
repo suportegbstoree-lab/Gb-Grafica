@@ -1907,6 +1907,27 @@ test("vínculos de etiquetas guardam apenas o ID da base, são compartilhados e 
   for(const path of docs.keys()) assert.ok(!/^_staff(Documents|PdfBatches)\//.test(path));
 }));
 
+test("desvincular uma identificação automática grava uma negativa persistente mesmo sem vínculo anterior", async () =>
+  scenario(async ({ request, docs }) => {
+    const path = "/library/label-categories/base-bindings/";
+    const product = { sku: "AUTO-123", variation: "Floral", description: "Agenda" };
+    const other = { ...product, variation: "Rosa" };
+    const identity = JSON.stringify([JSON.stringify(["sku", "AUTO-123"]), "floral"]);
+    const base = "1".repeat(32);
+    docs.set("_staffPdfBases/" + base, { name: "Floral.pdf", status: "ready", path: staffPdfStoragePath(base), revision: "b".repeat(32), pageCount: 1, pages: [] });
+    const lookup = async () => (await (await request(path + "lookup", "another-generator", { products: [product, other] })).json());
+    const save = (baseId: string | null, expectedVersion: number) => request(path + "save", "generator", { product, baseId, expectedVersion });
+    assert.deepEqual(await lookup(), {});
+    // The absence of a persisted binding is not the same as an explicit null.
+    assert.deepEqual(await (await save(null, 0)).json(), { baseId: null, version: 1, available: false });
+    assert.deepEqual(await lookup(), { [identity]: { baseId: null, version: 1, available: false } });
+    assert.ok([...docs.values()].some(doc => doc.state === "manual-designs" && doc.bindingsRevision));
+    assert.equal((await (await save(null, 0)).json()).version, 1);
+    assert.equal((await save(base, 0)).status, 409);
+    assert.equal((await (await save(base, 1)).json()).version, 2);
+    assert.deepEqual(await lookup(), { [identity]: { baseId: base, version: 2, available: true, name: "Floral.pdf" } });
+  }));
+
 test("consolidados PDF e ZIP ordenam 0–9/A–Z antes de dividir partes, preservam frente/verso e substituem caches antigos", async () =>
   scenario(async ({ request, docs, objects, downloads }) => {
     const names = ['0 Capa', '2 Capa', '10 Capa', 'Ágata', 'alvaro', 'Ana 2', 'Ana 10', 'bia',
@@ -1993,10 +2014,16 @@ test('lote de fabricação aceita PDF manual salvo, conserva etiqueta e reaprove
     assert.equal((await request(channelEndpoint, 'generator', { documentId })).status, 409);
     assert.equal((await request(channelEndpoint, 'generator', { documentId, marketplace: 'tiktok' })).status, 409);
     assert.equal((await request(channelEndpoint, 'generator', { documentId, marketplace: 'invalid' })).status, 422);
-    const channelAdded = await request(channelEndpoint, 'generator', { documentId, marketplace: 'shopee' }); assert.equal(channelAdded.status, 200, await channelAdded.clone().text());
+    // Finished orders may be downloaded from their existing batch, not attached to a second batch.
+    assert.equal((await request(channelEndpoint, 'generator', { documentId, marketplace: 'shopee' })).status, 409);
+    const otherLabel = { ...manualLabel, number: 2, barcode: '000123456789012346' }, otherDocument = 'b'.repeat(32);
+    docs.set(headerPath + '/versions/' + manualLabel.revision + '/pages/2', { state: 'ready', label: { tracking: { version: 1, barcode: otherLabel.barcode } } });
+    docs.set('_staffDocuments/' + otherDocument, { ...docs.get('_staffDocuments/' + documentId), customization: { manualLabel: otherLabel } });
+    objects.set(`staff-documents/generator/${otherDocument}/document.pdf`, { bytes, meta: { generation: '999', size: bytes.length, contentType: 'application/pdf' } });
+    const channelAdded = await request(channelEndpoint, 'generator', { documentId: otherDocument, marketplace: 'shopee' }); assert.equal(channelAdded.status, 200, await channelAdded.clone().text());
     const channelItem = (await channelAdded.json()).item;
     assert.equal(docs.get('_staffPdfBatchItems/' + channelItem.id).job.marketplace, 'shopee');
-    assert.equal((await request(channelEndpoint, 'generator', { documentId, marketplace: 'shopee' })).status, 200);
+    assert.equal((await request(channelEndpoint, 'generator', { documentId: otherDocument, marketplace: 'shopee' })).status, 200);
     objects.delete(`staff-documents/generator/${documentId}/document.pdf`);
     const direct = await request(`/library/batches/${batch.id}/archive`, 'generator', { format: 'pdf' }); assert.equal(direct.status, 200, await direct.clone().text());
     const output = await direct.json(); assert.equal((await PDFDocument.load(objects.get(new URL(output.url).pathname.slice(1)).bytes)).getPageCount(), 2);

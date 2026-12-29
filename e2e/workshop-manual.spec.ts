@@ -286,3 +286,57 @@ test('ações Pedido Feito e Pedido Embalado atualizam filtros independentes e n
   const state = await (await request.get('/__e2e/manual/' + scope + '/inspect')).json();
   expect(state.documents).toHaveLength(0); expect(state.items).toHaveLength(0);
 });
+
+test('pedidos exclusivamente manuais geram e baixam o mesmo consolidado PDF e ZIP da fila', async ({ page, request }) => {
+  test.setTimeout(90000);
+  const scope = await open(page);
+  await edit(page, 'Caderno 2');
+  await expect(page.getByRole('button', { name: 'Salvar PDF na equipe', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Baixar PDF', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Adicionar à fila principal', exact: true }).click();
+  await expect(page.getByRole('article')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Pedidos manuais', exact: true }).click();
+  await edit(page, 'Caderno 10');
+  await page.getByRole('button', { name: 'Adicionar à fila principal', exact: true }).click();
+  await expect(page.getByRole('article')).toHaveCount(2);
+  await page.getByRole('textbox', { name: 'Nome do lote (opcional)' }).fill('Apenas manuais');
+  await page.getByRole('button', { name: 'Processar fila', exact: true }).click();
+  const modal = page.getByRole('dialog', { name: 'Pedido Feito', exact: true });
+  await expect(modal).toContainText('2 pedido(s) manual(is)', { timeout: 60000 });
+  await expect(modal).toContainText('Apenas manuais');
+  const downloadPdf = page.waitForEvent('download');
+  await modal.getByRole('button', { name: 'Baixar PDF unido', exact: true }).click();
+  const pdf = await PDFDocument.load(await readFile((await (await downloadPdf).path())!));
+  expect(pdf.getPageCount()).toBe(4);
+  const downloadZip = page.waitForEvent('download');
+  await modal.getByRole('button', { name: 'Baixar ZIP completo', exact: true }).click();
+  const zip = unzipSync(await readFile((await (await downloadZip).path())!));
+  expect(Object.keys(zip)).toHaveLength(3);
+  expect((await PDFDocument.load(zip['Lote completo.pdf'])).getPageCount()).toBe(4);
+  const state = await (await request.get('/__e2e/manual/' + scope + '/inspect')).json();
+  expect(state.items).toHaveLength(2); expect(state.documents).toHaveLength(2);
+  expect(new Set(state.items.map(item => item.batchId)).size).toBe(1);
+  expect(state.items.every(item => item.status === 'ready')).toBe(true);
+});
+
+test('falha ao consolidar é informada e o lote manual pode ser recuperado sem PDFs duplicados', async ({ page, request }) => {
+  test.setTimeout(90000);
+  const scope = await open(page); await edit(page, 'Caderno 2');
+  await page.getByRole('button', { name: 'Adicionar à fila principal', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Nome do lote (opcional)' }).fill('Recuperar manual');
+  const pattern = '**/library/batches/*/archive';
+  await page.route(pattern, route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Consolidado indisponível' }) }));
+  await page.getByRole('button', { name: 'Processar fila', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('consolidação pendente', { timeout: 60000 });
+  await expect(page.getByRole('dialog', { name: 'Pedido Feito', exact: true })).toHaveCount(0);
+  const before = await (await request.get('/__e2e/manual/' + scope + '/inspect')).json();
+  expect(before.items).toHaveLength(1);
+  await page.unroute(pattern);
+  await page.getByText(/^Lotes anteriores/).click();
+  await page.locator('summary').filter({ hasText: /^Recuperar manual ·/ }).click();
+  const event = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Baixar PDF unido', exact: true }).click();
+  expect((await PDFDocument.load(await readFile((await (await event).path())!))).getPageCount()).toBe(2);
+  const after = await (await request.get('/__e2e/manual/' + scope + '/inspect')).json();
+  expect(after.items).toEqual(before.items); expect(after.documents).toEqual(before.documents);
+});

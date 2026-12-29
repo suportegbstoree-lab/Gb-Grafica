@@ -589,6 +589,34 @@ test("vincula IDs por produto e variação, compartilha e permite alterar e remo
   }
 });
 
+test("remove vínculo identificado automaticamente e mantém a negativa após atualizar", async ({ page }) => {
+  const url = "/__e2e/imported-labels?resume&label-store=" + randomUUID();
+  await page.goto(url);
+  await page.getByLabel("PDFs de etiquetas", { exact: true }).setInputFiles({
+    name: "automatico.pdf", mimeType: "application/pdf",
+    buffer: await makeLabels([{ tracking: "BR123456789012A", rows: [["001A", "Agenda", 1, "Kit de teste"]] }]),
+  });
+  const details = page.locator("details").filter({ has: page.locator("summary").filter({ hasText: "Vínculos com bases" }) });
+  await details.locator(":scope > summary").click();
+  const row = details.getByRole("listitem");
+  await expect(row.getByText("Kit de teste.pdf · Identificada automaticamente", { exact: true })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Alterar base", exact: true })).toBeVisible();
+  await row.getByRole("button", { name: "Remover vínculo", exact: true }).click();
+  const modal = page.getByRole("alertdialog");
+  await expect(modal).toContainText("A identificação automática ficará bloqueada");
+  await modal.getByRole("button", { name: "Remover vínculo", exact: true }).click();
+  await expect(row.getByText("Manual · Sem base vinculada", { exact: true })).toBeVisible();
+  await details.getByRole("button", { name: "Atualizar bases e vínculos" }).click();
+  await expect(row.getByText("Manual · Sem base vinculada", { exact: true })).toBeVisible();
+  await page.reload();
+  await details.locator(":scope > summary").click();
+  await expect(row.getByText("Manual · Sem base vinculada", { exact: true })).toBeVisible();
+  await row.getByRole("button", { name: "Selecionar base", exact: true }).click();
+  await page.getByRole("dialog", { name: "Escolher base do produto" }).getByRole("button", { name: "Kit de teste.pdf", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Salvar vínculo", exact: true }).click();
+  await expect(row.locator("code")).toHaveText("a".repeat(32));
+});
+
 test("sugere a base pela variação, exige confirmação e mantém a escolha manual e os vínculos existentes", async ({page}) => {
   const url="/__e2e/imported-labels?resume&label-suggestions&label-store="+randomUUID();
   let writes=0;
