@@ -33,6 +33,8 @@ import { STAFF_PDF_MARKETPLACE_LABELS, type StaffPdfMarketplace } from "../lib/s
 import { STAFF_PDF_BATCH_NAME_MAX, staffPdfMarketplaceBatchName, type StaffPdfRecipe, type StaffPdfArchiveFormat } from "../lib/staffPdfBatch";
 import { formatStaffPdfPersonName } from "../lib/staffPdfCsv";
 import { labelBarcode, validLabelOrderMatch, type LabelMatches } from "../lib/staffLabelTracking";
+import { assertManualMinimumPages, manualLabelUnitCount } from '../lib/workshopManualOrders';
+import type { ImportedLabel } from '../lib/staffLabelImport';
 import { validProductionUnit } from '../lib/workshopProduction';
 import { Barcode, Edit2, Search, Trash2 } from "lucide-react";
 import { PDFDocument } from "pdf-lib";
@@ -1015,6 +1017,36 @@ export default function StaffPdfWorkspace({
       if (!navigator.onLine) throw new TypeError("Network offline");
       const current = pending.every((item) => batches && item.batchId) ? data : await api.list();
       if (alive.current) setData(current);
+      // Migrate old local queue manifests before assigning an immutable batch plan.
+      // Read each source archive only once, and leave incomplete items editable.
+      const legacySources = new Map<string, Promise<ImportedLabel[]>>();
+      const upgraded = new Map<string, PreparedManualPdf>();
+      for (const [index, item] of pending.entries()) {
+        if (!isManualQueueItem(item) || item.batchId || item.batchPlan) continue;
+        const link = item.manual.manifest.manualLabel!;
+        let units = link.unitCount;
+        if (units === undefined) {
+          const key = link.importId + ':' + link.revision;
+          if (!legacySources.has(key)) {
+            if (!api.labelCategories) throw new Error('Não foi possível conferir a quantidade da etiqueta. Abra novamente a edição do pedido manual.');
+            legacySources.set(key, api.labelCategories.archive.read({ id: link.importId, revision: link.revision }));
+          }
+          const source = (await legacySources.get(key)!).find(page => page.number === link.number && !page.excluded && page.tracking?.barcode === link.barcode);
+          units = source ? manualLabelUnitCount(source) ?? 0 : 0;
+        }
+        try {
+          assertManualMinimumPages(units, item.manual.manifest.pages.length);
+          assertManualMinimumPages(units, item.manual.project.pages.length);
+        } catch (error) {
+          throw new Error(`${item.job.barcode}: ${(error as Error).message} Abra Editar item da fila para recuperar as páginas faltantes.`);
+        }
+        if (link.unitCount === undefined) {
+          const manual = { ...item.manual, manifest: { ...item.manual.manifest, manualLabel: { ...link, unitCount: units } } };
+          pending[index] = { ...item, manual };
+          upgraded.set(item.id, manual);
+        }
+      }
+      if (upgraded.size) await setQueue(old => old.map(row => isManualQueueItem(row) && upgraded.has(row.id) ? { ...row, manual: upgraded.get(row.id)! } : row));
       const groups = new Map<StaffPdfMarketplace | undefined, QueueItem[]>();
       for (const item of pending) {
         if (item.batchId || item.batchPlan) continue;
@@ -1032,7 +1064,7 @@ export default function StaffPdfWorkspace({
           name: marketplace ? staffPdfMarketplaceBatchName(batchName, marketplace) : batchName.trim() || undefined,
         } : undefined;
         for (const item of group) {
-          const compound = item.job.barcode !== undefined && repeated.has(item.job.barcode);
+          const compound = (isManualQueueItem(item) && (item.manual.manifest.manualLabel?.unitCount ?? 0) > 1) || (item.job.barcode !== undefined && repeated.has(item.job.barcode));
           const markers = { compoundMarker: compound ? marker : undefined, marketplaceMarker: marketplace && !compound ? marker : undefined };
           planned.set(item.id, isManualQueueItem(item)
             ? { ...item, ...(batchPlan ? { batchPlan } : {}), job: { ...item.job, ...markers } }
@@ -1926,7 +1958,7 @@ export default function StaffPdfWorkspace({
                           {item.reference}
                         </p>
                       )}
-                      {isManualQueueItem(item) && <p className="text-xs text-gray-300">Pedido manual · Arte pronta · Rastreio {item.job.barcode}</p>}
+                      {isManualQueueItem(item) && <p className="text-xs text-gray-300">Pedido manual · {item.manual.manifest.manualLabel?.unitCount && item.manual.manifest.manualLabel.unitCount > 1 ? `Pedido Composto: ${item.manual.manifest.manualLabel.unitCount} Pedidos · ` : ''}{item.manual.manifest.pages.length} páginas · Rastreio {item.job.barcode}</p>}
                       <div className="flex flex-wrap gap-1">
                         {isManualQueueItem(item) && <button className="ui-button ui-button--secondary" onClick={() => setManualPreview(item)}>Visualizar arte</button>}
                         {isTemplateQueueItem(item) && <button

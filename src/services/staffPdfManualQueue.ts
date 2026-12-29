@@ -37,7 +37,7 @@ export async function renderManualQueueItem(item: ManualQueueItem): Promise<Prep
   const marker = item.job.compoundMarker ?? item.job.marketplaceMarker;
   if (!marker) return { ...item.manual, rendered: true };
   const pdf = await PDFDocument.load(await item.manual.pdf.arrayBuffer(), { updateMetadata: false });
-  for (const [index, page] of pdf.getPages().entries()) if (editedStaffPdfPage(index, pdf.getPageCount())) await drawStaffPdfCompoundMarker(pdf, page, item.job.compoundMarker ? item.job.barcode : undefined, marker, item.job.marketplace);
+  for (const [index, page] of pdf.getPages().entries()) if ((item.manual.manifest.manualLabel?.unitCount ?? 0) > 1 ? index % 2 === 0 : editedStaffPdfPage(index, pdf.getPageCount())) await drawStaffPdfCompoundMarker(pdf, page, item.job.compoundMarker ? item.job.barcode : undefined, marker, item.job.marketplace);
   const blob = new Blob([new Uint8Array(await pdf.save())], { type: 'application/pdf' });
   return { ...item.manual, pdf: blob, rendered: true, manifest: { ...item.manual.manifest, sha256: await manualPdfDigest(blob) } };
 }

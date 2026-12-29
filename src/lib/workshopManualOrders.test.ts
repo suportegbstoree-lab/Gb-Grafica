@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { manualOrderStage, manualLabelEntries, manualCategories, filteredManualCategories, filterManualLabels, type ManualCategorySort, type ManualOrderStatus } from './workshopManualOrders';
+import { assertManualMinimumPages, manualLabelUnitCount, manualMinimumPages, manualOrderStage, manualLabelEntries, manualCategories, filteredManualCategories, filterManualLabels, type ManualCategorySort, type ManualOrderStatus } from './workshopManualOrders';
 
 test('categorias contam etiquetas uma vez por categoria, omitem excluídas e mantêm ordem numérica e alfabética', () => {
   const header = { id: 'a'.repeat(64), revision: 'b'.repeat(32), state: 'ready', importedAt: 1 } as any;
@@ -66,4 +66,19 @@ test('categorias mostram só manuais pendentes por padrão; feitos incluem todas
   assert.deepEqual(groups('done', range), { Agendas: [2, 8], Cadernos: [] });
   statuses['00000'].done = true;
   assert.deepEqual(groups('name-asc'), { Agendas: [], Cadernos: [3, 4, 11], 'Sem categoria': [5] });
+});
+
+test('pedido composto soma unidades de todas as linhas, sem assumir quantidade desconhecida', () => {
+  const product = { key: 'x', sku: 'SKU', description: 'Agenda', variation: 'Azul', quantity: 1 };
+  assert.equal(manualLabelUnitCount({ products: [product] }), 1);
+  assert.equal(manualLabelUnitCount({ products: [product, { ...product, variation: 'Verde' }] }), 2);
+  assert.equal(manualLabelUnitCount({ products: [{ ...product, quantity: 3 }, { ...product, quantity: 2 }] }), 5);
+  assert.equal(manualLabelUnitCount({ products: [product, { ...product, quantity: undefined }] }), null);
+  assert.equal(manualLabelUnitCount({ products: [product], warning: 'Total divergente' }), null);
+  assert.equal(manualLabelUnitCount({ products: [], issue: 'Não lido' }), null);
+  assert.equal(manualMinimumPages(2), 4);
+  assert.equal(manualMinimumPages(3), 6);
+  assert.throws(() => assertManualMinimumPages(2, 3), /mínimo 4 páginas/);
+  assert.doesNotThrow(() => assertManualMinimumPages(2, 5));
+  assert.throws(() => manualMinimumPages(9), /limite atual de 16/);
 });

@@ -1987,7 +1987,7 @@ test('lote de fabricação aceita PDF manual salvo, conserva etiqueta e reaprove
     const manualLabel = { importId: 'd'.repeat(64), revision: 'e'.repeat(32), number: 1, barcode: '000123456789012345' };
     const headerPath = '_staffLabelImports/' + manualLabel.importId, pagePath = headerPath + '/versions/' + manualLabel.revision + '/pages/1';
     docs.set(headerPath, { state: 'ready', revision: manualLabel.revision });
-    docs.set(pagePath, { state: 'ready', label: { tracking: { version: 1, barcode: manualLabel.barcode } } });
+    docs.set(pagePath, { state: 'ready', label: { products: [{ sku: 'MANUAL', variation: '', description: 'Livro', quantity: 1 }], tracking: { version: 1, barcode: manualLabel.barcode } } });
     const documentId = 'c'.repeat(32), bytes = await pdf(2), sha256 = createHash('sha256').update(bytes).digest('hex');
     docs.set('_staffDocuments/' + documentId, { ownerId: 'generator', status: 'ready', freePdf: true, outputName: 'Livro manual', customization: { manualLabel }, sha256, generation: '999', expiresAt: new Date(time() + 86400000).toISOString() });
     objects.set(`staff-documents/generator/${documentId}/document.pdf`, { bytes, meta: { generation: '999', size: bytes.length, contentType: 'application/pdf' } });
@@ -2017,7 +2017,7 @@ test('lote de fabricação aceita PDF manual salvo, conserva etiqueta e reaprove
     // Finished orders may be downloaded from their existing batch, not attached to a second batch.
     assert.equal((await request(channelEndpoint, 'generator', { documentId, marketplace: 'shopee' })).status, 409);
     const otherLabel = { ...manualLabel, number: 2, barcode: '000123456789012346' }, otherDocument = 'b'.repeat(32);
-    docs.set(headerPath + '/versions/' + manualLabel.revision + '/pages/2', { state: 'ready', label: { tracking: { version: 1, barcode: otherLabel.barcode } } });
+    docs.set(headerPath + '/versions/' + manualLabel.revision + '/pages/2', { state: 'ready', label: { products: [{ sku: 'MANUAL', variation: '', description: 'Livro', quantity: 1 }], tracking: { version: 1, barcode: otherLabel.barcode } } });
     docs.set('_staffDocuments/' + otherDocument, { ...docs.get('_staffDocuments/' + documentId), customization: { manualLabel: otherLabel } });
     objects.set(`staff-documents/generator/${otherDocument}/document.pdf`, { bytes, meta: { generation: '999', size: bytes.length, contentType: 'application/pdf' } });
     const channelAdded = await request(channelEndpoint, 'generator', { documentId: otherDocument, marketplace: 'shopee' }); assert.equal(channelAdded.status, 200, await channelAdded.clone().text());
@@ -2031,5 +2031,55 @@ test('lote de fabricação aceita PDF manual salvo, conserva etiqueta e reaprove
     const files = unzipSync(objects.get(new URL(zipResult.url).pathname.slice(1)).bytes); assert.deepEqual(Object.keys(files).sort(), ['Livro manual.pdf', 'Lote completo.pdf']); assert.deepEqual(Buffer.from(files['Livro manual.pdf']), bytes);
     assert.equal((await request(`/library/batches/${batch.id}/items/${item.id}/file`, 'another-generator')).status, 200);
     assert.equal((await request(`/library/batches/${batch.id}/items/${item.id}`, 'generator')).status, 409);
+  });
+});
+
+test('servidor compara a quantidade original da etiqueta composta ao PDF salvo e rejeita manifesto incompleto ou adulterado', async () => {
+  await scenario(async ({ request, docs, objects, time }) => {
+    const manualLabel = { importId: 'd'.repeat(64), revision: 'e'.repeat(32), number: 1, barcode: '000123456789012345' };
+    const headerPath = '_staffLabelImports/' + manualLabel.importId, pagePath = headerPath + '/versions/' + manualLabel.revision + '/pages/1';
+    const product = { sku: 'AGENDA', description: 'Agenda', variation: 'Azul', quantity: 1 };
+    docs.set(headerPath, { state: 'ready', revision: manualLabel.revision });
+    docs.set(pagePath, { state: 'ready', label: { products: [product, { ...product, variation: 'Rosa' }], tracking: { version: 1, barcode: manualLabel.barcode } } });
+    const short = await pdf(2), full = await pdf(4);
+    const payload = (bytes: Buffer, count: number, link: object) => ({
+      requestId: 'a'.repeat(36), freePdf: { schemaVersion: 1, outputName: 'Composto', sha256: createHash('sha256').update(bytes).digest('hex'), pages: Array.from({ length: count }, () => ({ width: 595, height: 842 })), manualLabel: link },
+    });
+    for (const link of [manualLabel, { ...manualLabel, unitCount: 1 }, { ...manualLabel, unitCount: 2 }]) {
+      const response = await request('/documents', 'generator', payload(short, 2, link));
+      assert.ok([409, 422].includes(response.status), await response.clone().text());
+    }
+    const accepted = await request('/documents', 'generator', payload(full, 4, { ...manualLabel, unitCount: 2 }));
+    assert.equal(accepted.status, 201, await accepted.clone().text());
+    const documentId = 'c'.repeat(32);
+    function saved(bytes: Buffer) {
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      docs.set('_staffDocuments/' + documentId, { ownerId: 'generator', status: 'ready', freePdf: true, outputName: 'Composto', customization: { manualLabel }, sha256, generation: '999', expiresAt: new Date(time() + 86400000).toISOString() });
+      objects.set(`staff-documents/generator/${documentId}/document.pdf`, { bytes, meta: { generation: '999', size: bytes.length, contentType: 'application/pdf' } });
+    }
+    const { batch } = await (await request('/library/batches', 'generator', { requestId: 'b'.repeat(36) })).json();
+    const endpoint = `/library/batches/${batch.id}/manual-items`;
+    saved(short);
+    const rejected = await request(endpoint, 'generator', { documentId });
+    assert.equal(rejected.status, 409, await rejected.clone().text());
+    assert.match(await rejected.text(), /mínimo 4 páginas/);
+    assert.equal(docs.get('_staffPdfBatches/' + batch.id).fileCount ?? 0, 0);
+    saved(full);
+    const added = await request(endpoint, 'generator', { documentId });
+    assert.equal(added.status, 200, await added.clone().text());
+    const { item } = await added.json();
+    const itemPath = '_staffPdfBatchItems/' + item.id;
+    // Simulate an incomplete item attached before the fix. The batch must not publish a completion receipt.
+    const row = docs.get(itemPath), { manualPageCount: _, ...oldRow } = row;
+    docs.set(itemPath, oldRow);
+    const filePath = staffPdfBatchFilePath(batch.id, item.id), file = objects.get(filePath)!;
+    objects.set(filePath, { ...file, bytes: short });
+    const blocked = await request(`/library/batches/${batch.id}/archive`, 'generator', { format: 'pdf' });
+    assert.equal(blocked.status, 409, await blocked.clone().text());
+    objects.set(filePath, file);
+    const archive = await request(`/library/batches/${batch.id}/archive`, 'generator', { format: 'pdf' });
+    assert.equal(archive.status, 200, await archive.clone().text());
+    const { url } = await archive.json();
+    assert.equal((await PDFDocument.load(objects.get(new URL(url).pathname.slice(1)).bytes)).getPageCount(), 4);
   });
 });

@@ -1,3 +1,5 @@
+import { PDFDocument } from 'pdf-lib';
+import { checkManualLabel } from './workshopManualLabels.js';
 import { manualOrderRef } from './workshopManualOrders.js';
 import { labelBarcode } from '../lib/staffLabelTracking.js';
 import { addManualBatchItem } from './workshopManualBatch.js';
@@ -708,7 +710,7 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
       }
       const rows = await db.collection("_staffPdfBatchItems")
         .where("batchId", "==", batchId)
-        .select("ownerId", "status", "pdf", "job.outputName", "job.barcode", "manualLabel", "documentId", "position", "completedAt", "production", "productionUnits")
+        .select("ownerId", "status", "pdf", "job.outputName", "job.barcode", "manualLabel", "manualPageCount", "documentId", "position", "completedAt", "production", "productionUnits")
         .get();
       const ready = rows.docs.filter((row) => row.data().status === "ready" && row.data().ownerId === data.ownerId);
       const legacy = ready.filter((row) => !row.get("pdf")).map((row) => row.id);
@@ -719,6 +721,18 @@ export function createStaffPdfBatchRouter(deps: StaffDocumentDeps) {
       if (!ready.length) {
         res.json({ empty: true });
         return;
+      }
+      // New manual items were verified against the actual file on attachment.
+      // Guard pre-update items that have not yet been consolidated; existing
+      // completed archives remain downloadable without requiring an active label.
+      const alreadyConsolidated = [data.archive, data.consolidatedArchive].some(entry =>
+        entry?.fileCount === count && /^[a-f0-9]{64}$/.test(entry.fingerprint));
+      if (!alreadyConsolidated) {
+        for (const row of ready.filter(row => row.get('manualLabel') && !Number.isSafeInteger(row.get('manualPageCount')))) {
+          const [bytes] = await bucket.file(staffPdfBatchFilePath(batchId, row.id), { generation: row.get('pdf').generation }).download();
+          const pageCount = (await PDFDocument.load(bytes, { updateMetadata: false })).getPageCount();
+          await checkManualLabel(db, row.get('manualLabel'), undefined, pageCount);
+        }
       }
       const cursor = req.body?.cursor;
       const fingerprint = req.body?.fingerprint;

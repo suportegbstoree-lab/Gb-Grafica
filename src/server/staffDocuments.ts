@@ -363,7 +363,7 @@ export function createStaffDocumentRouters(deps: StaffDocumentDeps) {
         };
       await services().db.runTransaction(async (tx) => {
         const old = (await tx.get(ref)).data();
-        if (freePdf !== undefined && text.manualLabel) await checkManualLabel(services().db, text.manualLabel, tx);
+        if (freePdf !== undefined && text.manualLabel) await checkManualLabel(services().db, text.manualLabel, tx, expectedPageCount);
         if (old) {
           if (
             old.ownerId !== user.uid ||
@@ -503,7 +503,7 @@ export function createStaffDocumentRouters(deps: StaffDocumentDeps) {
               "A geração mudou. Atualize a lista.",
               409,
             );
-          if (data.freePdf && data.customization.manualLabel) await checkManualLabel(db, data.customization.manualLabel, tx);
+          if (data.freePdf && data.customization.manualLabel) await checkManualLabel(db, data.customization.manualLabel, tx, data.expectedPageCount || 2);
           const audit = await prepareWorkActivity(
             db,
             who,

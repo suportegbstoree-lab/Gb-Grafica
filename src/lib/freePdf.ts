@@ -1,4 +1,4 @@
-import { manualLabelLink, type ManualLabelLink } from './workshopManualOrders.js';
+import { assertManualMinimumPages, manualLabelLink, type ManualLabelLink } from './workshopManualOrders.js';
 import { DEFAULT_PDF_TEXT_EFFECTS, normalizeStaffPdfLine, STAFF_PDF_DPI, STAFF_PDF_MAX_PAGES, STAFF_PDF_SYSTEM_FONT, staffPdfOutputName, type PdfTextBox, type StaffPdfLine } from './staffPdf.js';
 import { normalizeStaffBarcode, normalizeStaffBarcodeSize, STAFF_PDF_BARCODE_DEFAULT, type StaffBarcodeSize } from './staffPdfBarcode.js';
 export const FREE_PDF_MAX_PIXELS = 64_000_000;
@@ -28,7 +28,9 @@ export function freePdfManifest(value: unknown): FreePdfManifest {
   const input = value as FreePdfManifest;
   if (!input || input.schemaVersion !== 1 || typeof input.outputName !== 'string' || !staffPdfOutputName(input.outputName) || input.outputName.length > 120 || typeof input.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(input.sha256) || !Array.isArray(input.pages) || input.pages.length < 1 || input.pages.length > STAFF_PDF_MAX_PAGES) throw new Error('Documento do editor livre inválido.');
   const pages = input.pages.map(page => { if (!page) throw new Error('Página inválida.'); validateFreePdfPageSize(page); return { width: page.width, height: page.height }; });
-  return { schemaVersion: 1, outputName: staffPdfOutputName(input.outputName), sha256: input.sha256, pages, ...(input.manualLabel === undefined ? {} : { manualLabel: manualLabelLink(input.manualLabel) }) };
+  const link = input.manualLabel === undefined ? undefined : manualLabelLink(input.manualLabel);
+  if (link?.unitCount !== undefined) assertManualMinimumPages(link.unitCount, pages.length);
+  return { schemaVersion: 1, outputName: staffPdfOutputName(input.outputName), sha256: input.sha256, pages, ...(link ? { manualLabel: link } : {}) };
 }
 export function newFreePdfPage(width = mmToPoints(210), height = mmToPoints(297)): FreePdfPage { validateFreePdfPageSize({ width, height }); return { id: crypto.randomUUID(), width, height, background: '#ffffff', layers: [] }; }
 export function newFreePdfProject(): FreePdfProject { return { schemaVersion: 1, name: 'Personalizado', pages: [newFreePdfPage()], assets: {}, sources: {} }; }
@@ -115,4 +117,19 @@ export function validateFreePdfProject(value: unknown): FreePdfProject {
     }
   }
   return p;
+}
+
+/** Keep existing artwork; append independent editable pages using the supplied template. */
+export function fillFreePdfPages(project: FreePdfProject, template: FreePdfProject, minimum: number): FreePdfProject {
+  if (project.pages.length >= minimum) return project;
+  if (!Number.isSafeInteger(minimum) || minimum > STAFF_PDF_MAX_PAGES || !template.pages.length) throw new Error('Quantidade de páginas inválida.');
+  const pages = [...project.pages];
+  while (pages.length < minimum) {
+    const source = template.pages[pages.length % template.pages.length];
+    pages.push({ ...source, id: crypto.randomUUID(), layers: source.layers.map(layer => {
+      const id = crypto.randomUUID(), copy = structuredClone(layer);
+      return copy.type === 'text' ? { ...copy, id, line: { ...copy.line, id } } : { ...copy, id };
+    }) });
+  }
+  return { ...project, pages, assets: { ...template.assets, ...project.assets }, sources: { ...template.sources, ...project.sources } };
 }

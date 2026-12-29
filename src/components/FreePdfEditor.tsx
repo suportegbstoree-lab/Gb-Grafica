@@ -4,11 +4,11 @@ import EditorMobilePanel from './EditorMobilePanel';
 import React from 'react';
 import { defaultFreePdfProject, withManualTracking } from '../services/freePdfDefault';
 import { freePdfTrackingLayers, upgradeManualTracking } from '../lib/freePdfTracking';
-import type { ManualLabelLink } from '../lib/workshopManualOrders';
+import { assertManualMinimumPages, manualLabelUnitCount, manualMinimumPages, type ManualLabelLink } from '../lib/workshopManualOrders';
 import type { PreparedManualPdf } from '../lib/staffPdfQueue';
 import type { StaffDocumentView } from '../services/staffDocumentService';
 import { ArrowDown, ArrowUp, Barcode, Copy, Crop, Download, ImagePlus, Layers, LockKeyhole, MoreHorizontal, MousePointer2, Plus, Redo2, RotateCcw, Save, Settings, Trash2, Type, Undo2, Unlock } from 'lucide-react';
-import { freePdfPixels, validateFreePdfImageBudget, newFreePdfProject, newFreePdfPage, newFreePdfText, fittedImageBox, layerBox, withLayerBox, clampLayerBox, croppedImage, FULL_IMAGE_CROP, pruneFreePdfAssets, validateFreePdfProject, mmToPoints, pointsToMm, FREE_PDF_MAX_LAYERS, FREE_PDF_MAX_ASSETS_BYTES, type FreePdfProject, type FreePdfPage, type FreePdfLayer, type FreePdfImage, type FreePdfBarcode, type FreePdfManifest } from '../lib/freePdf';
+import { fillFreePdfPages, freePdfPixels, validateFreePdfImageBudget, newFreePdfProject, newFreePdfPage, newFreePdfText, fittedImageBox, layerBox, withLayerBox, clampLayerBox, croppedImage, FULL_IMAGE_CROP, pruneFreePdfAssets, validateFreePdfProject, mmToPoints, pointsToMm, FREE_PDF_MAX_LAYERS, FREE_PDF_MAX_ASSETS_BYTES, type FreePdfProject, type FreePdfPage, type FreePdfLayer, type FreePdfImage, type FreePdfBarcode, type FreePdfManifest } from '../lib/freePdf';
 import { STAFF_PDF_DPI, STAFF_PDF_MAX_LINES, STAFF_PDF_MAX_PAGES, staffPdfLayoutLines, staffPdfOutputName, compareStaffPdfNames, type StaffPdfBase, type StaffPdfLayoutView, type PdfTextBox } from '../lib/staffPdf';
 import { STAFF_PDF_BARCODE_DEFAULT, normalizeStaffBarcode, normalizeStaffBarcodeSize } from '../lib/staffPdfBarcode';
 import { staffPdfApi, type StaffPdfApi, type StaffPdfLibrary } from '../services/staffPdfService';
@@ -52,20 +52,36 @@ interface FreePdfEditorProps {
   onBusyChange?(busy: boolean): void;
 }
 export default function FreePdfEditor(props: FreePdfEditorProps) {
-  const [initial, setInitial] = React.useState(props.initialProject), [error, setError] = React.useState(''), [attempt, setAttempt] = React.useState(0);
+  const [initial, setInitial] = React.useState(() => props.manualLabel && (!props.manualLabel.unitCount || (props.initialProject?.pages.length ?? 0) < props.manualLabel.unitCount * 2) ? undefined : props.initialProject);
+  const [link, setLink] = React.useState(props.manualLabel), [error, setError] = React.useState(''), [attempt, setAttempt] = React.useState(0);
   React.useEffect(() => {
-    if (props.initialProject) return;
+    if (initial) return;
     let active = true;
-    void defaultFreePdfProject().then(project => { if (active) { setInitial(project); setError(''); } }).catch(error => { if (active) setError(error.message); });
+    void (async () => {
+      const label = props.manualLabel;
+      if (!label) return { project: await defaultFreePdfProject(), label };
+      // Old queue items did not store the quantity. Recover it from the source, never from the short PDF.
+      let unitCount = label.unitCount;
+      if (unitCount === undefined) {
+        const pages = await (props.api ?? staffPdfApi).labelCategories?.archive.read({ id: label.importId, revision: label.revision });
+        const source = pages?.find(page => page.number === label.number && !page.excluded && page.tracking?.barcode === label.barcode);
+        unitCount = source ? manualLabelUnitCount(source) ?? 0 : 0;
+      }
+      const minimum = manualMinimumPages(unitCount);
+      const template = await withManualTracking(await defaultFreePdfProject(), label.barcode);
+      const project = fillFreePdfPages(props.initialProject ?? template, template, minimum);
+      return { project, label: { ...label, unitCount } };
+    })().then(({ project, label }) => { if (active) { setLink(label); setInitial(project); setError(''); } }).catch(error => { if (active) setError(error.message); });
     return () => { active = false; };
-  }, [props.initialProject, attempt]);
-  if (!initial) return <div className="space-y-3">{error ? <><p role="alert">{error}</p><button className={button} onClick={() => setAttempt(n => n + 1)}>Tentar carregar molde</button><button className={button} onClick={() => setInitial(newFreePdfProject())}>Iniciar em branco</button></> : <p role="status">Carregando molde padrão…</p>}</div>;
-  return <FreePdfEditorContent {...props} initialProject={initial} />;
+  }, [props.initialProject, props.manualLabel, props.api, attempt, initial]);
+  if (!initial) return <div className="space-y-3">{error ? <><p role="alert">{error}</p><button className={button} onClick={() => setAttempt(n => n + 1)}>Tentar carregar molde</button>{!props.manualLabel && <button className={button} onClick={() => setInitial(newFreePdfProject())}>Iniciar em branco</button>}</> : <p role="status">Carregando molde padrão…</p>}</div>;
+  return <FreePdfEditorContent {...props} manualLabel={link} initialProject={initial} />;
 }
 function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject, draftKey = 'free-editor-v1', manualLabel, onQueue, onBusyChange }: FreePdfEditorProps & { initialProject: FreePdfProject }) {
   const compact = useCompactLayout();
   const [mobilePanel, setMobilePanel] = React.useState<'setup' | 'add' | 'selection' | 'layers' | 'save'>();
   const draft = useStaffPdfDraft(owner, draftKey, initialProject);
+  const minimumPages = manualLabel?.unitCount ? manualMinimumPages(manualLabel.unitCount) : 1;
   const project = draft.value, current = React.useRef(project); current.current = project;
   const [pageId, setPageId] = React.useState(''), [selectedId, setSelectedId] = React.useState<string>();
   const page = project.pages.find(page => page.id === pageId) ?? project.pages[0], selected = page.layers.find(layer => layer.id === selectedId);
@@ -86,19 +102,30 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
   const commit = React.useCallback((change: (before: FreePdfProject) => FreePdfProject) => {
     if (!draft.ready) return;
     const before = current.current; let next = change(before); if (next === before) return;
+    if (next.pages.length < minimumPages) { setError(`Este pedido exige no mínimo ${minimumPages} páginas.`); return; }
     if (manualLabel) next = { ...next, pages: next.pages.map(page => ({ ...page, layers: [...page.layers.filter(layer => layer.type !== 'barcode' || layer.value !== manualLabel.barcode), ...page.layers.filter(layer => layer.type === 'barcode' && layer.value === manualLabel.barcode)] })) };
     history.current = { past: [...history.current.past.slice(-19), before], future: [] }; current.current = next; void draft.save(() => next); setMessage('');
-  }, [draft.ready, draft.save, manualLabel]);
+  }, [draft.ready, draft.save, manualLabel, minimumPages]);
   const trackingUpgraded = React.useRef(false);
   React.useEffect(() => {
     if (!draft.ready || trackingUpgraded.current) return;
     trackingUpgraded.current = true;
-    if (manualLabel) { try { commit(project => upgradeManualTracking(project, manualLabel.barcode)); } catch (error) { setError((error as Error).message); } }
-  }, [draft.ready, manualLabel, commit]);
+    if (manualLabel) {
+      try {
+        const before = current.current;
+        const restored = upgradeManualTracking(fillFreePdfPages(before, initialProject, minimumPages), manualLabel.barcode);
+        if (restored !== before) {
+          // Do not put the invalid, incomplete legacy draft in undo history.
+          current.current = restored; void draft.save(() => restored);
+          if (before.pages.length < minimumPages) setMessage('Rascunho recuperado: páginas faltantes adicionadas. Revise a arte de cada unidade.');
+        }
+      } catch (error) { setError((error as Error).message); }
+    }
+  }, [draft.ready, manualLabel, initialProject, minimumPages, draft.save]);
   function updatePage(change: (before: FreePdfPage) => FreePdfPage) { const id = page.id; commit(project => ({ ...project, pages: project.pages.map(page => page.id === id ? change(page) : page) })); }
   function updateLayer(layer: FreePdfLayer) { updatePage(page => ({ ...page, layers: page.layers.map(item => item.id === layer.id ? layer : item) })); }
   function undo(redo = false) {
-    const state = history.current, source = redo ? state.future : state.past, target = source.at(-1); if (!target || busy) return;
+    const state = history.current, source = redo ? state.future : state.past, target = source.at(-1); if (!target || busy || target.pages.length < minimumPages) return;
     history.current = redo ? { past: [...state.past, current.current], future: source.slice(0, -1) } : { past: source.slice(0, -1), future: [...state.future, current.current] };
     current.current = target; void draft.save(() => target); setSelectedId(id => target.pages.some(page => page.layers.some(layer => layer.id === id)) ? id : undefined); setMessage('');
   }
@@ -132,10 +159,11 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
   }
   function replace(next: FreePdfProject) { commit(() => next); setPageId(next.pages[0].id); setSelectedId(undefined); }
   function requestReplace(next: FreePdfProject) {
+    if (manualLabel?.unitCount) assertManualMinimumPages(manualLabel.unitCount, next.pages.length);
     const content = project.pages.some(page => page.layers.length || page.sourceId) || project.pages.length > 1;
     if (content) setConfirmation({ title: 'Abrir outro trabalho?', message: 'O trabalho atual será substituído no editor. Salve o projeto editável se quiser mantê-lo como arquivo.', action: () => replace(next) }); else replace(next);
   }
-  async function openPdf(blob: Blob, name: string, baseId?: string) { const imported = await importFreePdfSource(blob, name, baseId); let next: FreePdfProject = { schemaVersion: 1, name: staffPdfOutputName(name) || 'Personalizado', pages: imported.pages, assets: {}, sources: { [imported.source.id]: imported.source } }; if (manualLabel) next = await withManualTracking(next, manualLabel.barcode, manualTrackingSize); requestReplace(next); }
+  async function openPdf(blob: Blob, name: string, baseId?: string) { const imported = await importFreePdfSource(blob, name, baseId); let next: FreePdfProject = { schemaVersion: 1, name: staffPdfOutputName(name) || 'Personalizado', pages: imported.pages, assets: {}, sources: { [imported.source.id]: imported.source } }; if (manualLabel) { if (baseId) next = fillFreePdfPages(next, next, minimumPages); next = await withManualTracking(next, manualLabel.barcode, manualTrackingSize); } requestReplace(next); }
   async function showPicker(kind: 'base' | 'mold') { await run(async () => { setLibrary(await api.list()); setQuery(''); setPicker(kind); }); }
   function applyMold(mold: StaffPdfLayoutView) {
     const lines = staffPdfLayoutLines(mold.layout, fonts), first = page.layers.find(layer => layer.type === 'text');
@@ -164,13 +192,14 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
     commit(project => ({ ...project, pages: [...project.pages, next] })); setPageId(next.id); setSelectedId(undefined);
   }
   function deletePage() {
-    if (project.pages.length === 1) return;
+    if (project.pages.length <= minimumPages) return;
     setConfirmation({ title: 'Excluir esta página?', message: 'Os elementos desta página serão removidos do projeto.', action: () => {
       commit(project => pruneFreePdfAssets({ ...project, pages: project.pages.filter(value => value.id !== page.id) })); setPageId(''); setSelectedId(undefined);
     } });
   }
   async function build() {
     const snapshot = current.current; validateFreePdfProject(snapshot);
+    if (manualLabel?.unitCount) assertManualMinimumPages(manualLabel.unitCount, snapshot.pages.length);
     if (manualLabel && !snapshot.pages.every(page => page.layers.filter(layer => layer.type === 'barcode' && layer.value === manualLabel.barcode && layer.opacity === 100).length >= 2)) throw new Error('Mantenha os dois códigos da etiqueta visíveis em cada página antes de concluir o pedido. Use Restaurar rastreio nas páginas para repor o topo e o rodapé.');
     if (output.current?.project === snapshot && output.current.fonts === fonts) return output.current;
     const pdf = await exportFreePdf(snapshot, fonts, (done, total) => setProgress(`Compondo página ${done} de ${total}…`));
@@ -183,7 +212,7 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
     setProgress('Salvando PDF na biblioteca da equipe…'); const document = await api.generateFree(freePdf, result.pdf, result.requestId); setMessage('PDF salvo na biblioteca da equipe. Ele também está disponível no histórico da Oficina de PDFs.'); return document;
   }
   const cropLayer = page.layers.find(layer => layer.id === cropId && layer.type === 'image') as FreePdfImage | undefined;
-  const textLayers = page.layers.flatMap(layer => layer.type === 'text' ? [layer] : []), blocked = busy || !draft.ready;
+  const textLayers = page.layers.flatMap(layer => layer.type === 'text' ? [layer] : []), blocked = busy || !draft.ready || project.pages.length < minimumPages;
   function revealBarcode() {
     if (compact) setMobilePanel('setup');
     requestAnimationFrame(() => { if (barcodePanel.current) barcodePanel.current.open = true; barcodePanel.current?.scrollIntoView({ block: 'nearest' }); barcodeInput.current?.focus(); });
@@ -191,7 +220,7 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
   const menuItems: FreePdfMenuItem[] = [
     { id: 'add-page', label: 'Adicionar página', icon: <Plus size={16} />, disabled: blocked || project.pages.length >= STAFF_PDF_MAX_PAGES, action: () => void run(() => addPage()) },
     { id: 'duplicate-page', label: 'Duplicar página', icon: <Copy size={16} />, disabled: blocked || project.pages.length >= STAFF_PDF_MAX_PAGES, action: () => void run(() => addPage(true)) },
-    { id: 'delete-page', label: 'Excluir página', icon: <Trash2 size={16} />, danger: true, disabled: blocked || project.pages.length === 1, action: deletePage },
+    { id: 'delete-page', label: 'Excluir página', icon: <Trash2 size={16} />, danger: true, disabled: blocked || project.pages.length <= minimumPages, action: deletePage },
     { id: 'add-layer', label: 'Adicionar camada', icon: <Layers size={16} />, divider: true, disabled: blocked || page.layers.length >= FREE_PDF_MAX_LAYERS, children: [
       { id: 'text', label: 'Texto', icon: <Type size={16} />, disabled: textLayers.length >= STAFF_PDF_MAX_LINES, action: () => void run(() => addLayers([newFreePdfText(page, textLayers.length + 1)])) },
       { id: 'image', label: 'Imagem', icon: <ImagePlus size={16} />, action: () => imageInput.current?.click() },
@@ -206,9 +235,9 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
   ];
   const textFormatting = (selected?.type === 'text' && <StaffPdfTextEditor lines={textLayers.map(layer => layer.line)} selected={selected.id} fonts={fonts} disabled={blocked || Boolean(selected.locked)} editMainStyle allowTextEditing={false} lineLabels={Object.fromEntries(textLayers.map(layer => [layer.id, layer.name]))} onSelect={setSelectedId} onChange={(id, patch) => { const current = page.layers.find(layer => layer.id === id); if (current?.type === 'text' && !current.locked) updateLayer({ ...current, line: { ...current.line, ...patch } }); }} />);
   const imageFormatting = (selected?.type === 'image' && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#38516d] bg-[#21242d] p-2"><strong className="mr-2 max-w-64 truncate text-sm">{selected.name}</strong><button className={button} disabled={blocked || selected.locked} onClick={() => setCropId(selected.id)}><Crop size={16} />Recortar</button><button className={button} disabled={blocked || selected.locked} onClick={() => updateLayer(croppedImage(selected, FULL_IMAGE_CROP, page))}>Restaurar recorte</button><button className={button} disabled={blocked || selected.locked} aria-pressed={selected.flipX} onClick={() => updateLayer({ ...selected, flipX: !selected.flipX })}>Espelhar horizontal</button><button className={button} disabled={blocked || selected.locked} aria-pressed={selected.flipY} onClick={() => updateLayer({ ...selected, flipY: !selected.flipY })}>Espelhar vertical</button></div>);
-  const workSettings = (<div className="grid gap-3 rounded-xl border border-gray-800 bg-[#141418] p-4"><label className="grid min-w-0 gap-1 text-xs text-gray-300">Nome do trabalho<input aria-label="Nome do trabalho" className={field} value={project.name} maxLength={120} disabled={blocked} onChange={event => commit(project => ({ ...project, name: event.target.value }))} /></label><button className={button} disabled={blocked} onClick={() => void run(async () => requestReplace(manualLabel ? await withManualTracking(newFreePdfProject(), manualLabel.barcode, manualTrackingSize) : newFreePdfProject()))}>Novo em branco</button><button className={button} disabled={blocked} onClick={() => void run(async () => { const next = await defaultFreePdfProject(); requestReplace(manualLabel ? await withManualTracking(next, manualLabel.barcode, manualTrackingSize) : next); })}>Usar molde padrão</button><button className={button} disabled={blocked} onClick={() => void showPicker('base')}>Usar base cadastrada</button><button className={button} disabled={blocked} onClick={() => pdfInput.current?.click()}>Abrir PDF</button><button className={button} disabled={blocked} onClick={() => void showPicker('mold')}>Aplicar molde pronto</button></div>);
+  const workSettings = (<div className="grid gap-3 rounded-xl border border-gray-800 bg-[#141418] p-4"><label className="grid min-w-0 gap-1 text-xs text-gray-300">Nome do trabalho<input aria-label="Nome do trabalho" className={field} value={project.name} maxLength={120} disabled={blocked} onChange={event => commit(project => ({ ...project, name: event.target.value }))} /></label><button className={button} disabled={blocked} onClick={() => void run(async () => requestReplace(manualLabel ? await withManualTracking(fillFreePdfPages(newFreePdfProject(), newFreePdfProject(), minimumPages), manualLabel.barcode, manualTrackingSize) : newFreePdfProject()))}>Novo em branco</button><button className={button} disabled={blocked} onClick={() => void run(async () => { const next = await defaultFreePdfProject(); requestReplace(manualLabel ? await withManualTracking(fillFreePdfPages(next, next, minimumPages), manualLabel.barcode, manualTrackingSize) : next); })}>Usar molde padrão</button><button className={button} disabled={blocked} onClick={() => void showPicker('base')}>Usar base cadastrada</button><button className={button} disabled={blocked} onClick={() => pdfInput.current?.click()}>Abrir PDF</button><button className={button} disabled={blocked} onClick={() => void showPicker('mold')}>Aplicar molde pronto</button></div>);
   const addingTools = (<div className="grid gap-2"><button className={primary} disabled={blocked} onClick={() => void run(() => addLayers([newFreePdfText(page, textLayers.length + 1)]))}><Plus size={16} />Adicionar texto</button><button className={button} disabled={blocked} onClick={() => imageInput.current?.click()}><ImagePlus size={16} />Adicionar imagem</button><button className={button} disabled={blocked} onClick={() => void run(pasteImage)}>Colar imagem</button><span className="text-xs text-gray-400">{compact ? "Escolha uma foto do aparelho ou cole uma imagem copiada." : "Arraste imagens para o canvas ou cole com Ctrl+V."}</span></div>);
-  const pageTools = (<div className="grid gap-3"><label className="grid min-w-0 gap-1 text-sm">Página<select aria-label="Página do editor livre" className={field} value={page.id} disabled={blocked} onChange={event => { setPageId(event.target.value); setSelectedId(undefined); }}>{project.pages.map((page, index) => <option key={page.id} value={page.id}>{index + 1} · {page.sourceId ? 'Base PDF' : 'Em branco'}</option>)}</select></label><button type="button" className={button} disabled={blocked} aria-haspopup="menu" aria-expanded={Boolean(contextMenu)} aria-label="Opções da página e camadas" onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); openContextMenu({ x: rect.left, y: rect.bottom + 4 }, event.currentTarget, selectedId); }}><MoreHorizontal size={18} />Opções</button></div>);
+  const pageTools = (<div className="grid gap-3"><label className="grid min-w-0 gap-1 text-sm">Página<select aria-label="Página do editor livre" className={field} value={page.id} disabled={blocked} onChange={event => { setPageId(event.target.value); setSelectedId(undefined); }}>{project.pages.map((page, index) => <option key={page.id} value={page.id}>{index + 1} · {manualLabel && index < minimumPages ? `Pedido ${Math.floor(index / 2) + 1} · ${index % 2 === 0 ? 'Capa' : 'Contracapa'}` : page.sourceId ? 'Base PDF' : 'Em branco'}</option>)}</select></label><button type="button" className={button} disabled={blocked} aria-haspopup="menu" aria-expanded={Boolean(contextMenu)} aria-label="Opções da página e camadas" onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); openContextMenu({ x: rect.left, y: rect.bottom + 4 }, event.currentTarget, selectedId); }}><MoreHorizontal size={18} />Opções</button></div>);
   const historyTools = (<div className={compact ? "flex shrink-0 gap-2" : "flex flex-wrap gap-2"}><button className={button} disabled={blocked || !history.current.past.length} aria-label="Desfazer alteração" onClick={() => undo()}><Undo2 size={16} aria-hidden="true" />{!compact && "Desfazer"}</button><button className={button} disabled={blocked || !history.current.future.length} aria-label="Refazer alteração" onClick={() => undo(true)}><Redo2 size={16} aria-hidden="true" />{!compact && "Refazer"}</button></div>);
   const selectedTools = (selected && <section className="space-y-4 rounded-xl border border-gray-800 bg-[#141418] p-4"><label className="grid gap-1 text-xs">Nome do elemento<input aria-label="Nome do elemento" className={field} value={selected.name} maxLength={140} disabled={blocked || selected.locked} onChange={event => updateLayer({ ...selected, name: event.target.value })} /></label>
           {selected.type === 'text' && <label className="grid gap-1 text-sm">Texto do elemento<textarea ref={textInput} aria-label="Texto do elemento" className={field + ' min-h-24 resize-y'} rows={3} maxLength={500} disabled={blocked || selected.locked} value={selected.line.text} onChange={event => updateLayer({ ...selected, line: { ...selected.line, text: event.target.value } })} /></label>}
@@ -230,7 +259,7 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
   const backgroundTools = (<details className="rounded-xl border border-gray-800 p-4"><summary className="cursor-pointer text-sm font-semibold">Página e fundo</summary><fieldset disabled={blocked || Boolean(page.sourceId)} className="mt-3 grid grid-cols-2 gap-3"><label className="grid gap-1 text-xs">Largura da página (mm)<input aria-label="Largura da página (mm)" className={field} type="number" min={1} step={.1} value={widthMm} onChange={event => setWidthMm(event.target.value)} /></label><label className="grid gap-1 text-xs">Altura da página (mm)<input aria-label="Altura da página (mm)" className={field} type="number" min={1} step={.1} value={heightMm} onChange={event => setHeightMm(event.target.value)} /></label><button className={button + ' col-span-2'} onClick={() => void run(() => { const next = newFreePdfPage(mmToPoints(Number(widthMm)), mmToPoints(Number(heightMm))), before = freePdfPixels(page), after = freePdfPixels(next); updatePage(page => ({ ...page, width: next.width, height: next.height, layers: page.layers.map(layer => { const box = layerBox(layer), scale = Math.min(after.width / before.width, after.height / before.height); return withLayerBox(layer, clampLayerBox({ x: box.x * after.width / before.width, y: box.y * after.height / before.height, width: box.width * scale, height: box.height * scale }, next)); }) })); })}>Aplicar tamanho</button><button className={button + ' col-span-2'} onClick={() => { setWidthMm(heightMm); setHeightMm(widthMm); }}>Trocar orientação</button></fieldset>{page.sourceId ? <><p className="mt-3 text-xs text-gray-400">O tamanho acompanha a base PDF.</p><button className={button + ' mt-3'} disabled={blocked} onClick={() => commit(project => pruneFreePdfAssets({ ...project, pages: project.pages.map(value => { if (value.id !== page.id) return value; const { sourceId, sourcePage, ...rest } = value; return rest; }) }))}>Remover base desta página</button></> : <div className="mt-3 flex items-center gap-2 text-sm">Cor do fundo<StaffPdfTextColor label="Cor do fundo" value={page.background} disabled={blocked} onChange={background => updatePage(page => ({ ...page, background }))} /></div>}</details>);
   const barcodeTools = (<details ref={barcodePanel} className="rounded-xl border border-gray-800 p-4"><summary className="cursor-pointer text-sm font-semibold">Código de barras</summary><form className="mt-3 space-y-3" onSubmit={event => { event.preventDefault(); void run(addBarcode); }}><label className="grid gap-1 text-xs">Código de rastreio<input ref={barcodeInput} aria-label="Código de rastreio no editor livre" className={field} disabled={blocked} value={barcodeValue} maxLength={80} onChange={event => setBarcodeValue(event.target.value)} /></label><button className={button} disabled={blocked || !barcodeValue.trim()}>Adicionar código de barras</button></form></details>);
   const savingTools = (<footer className="space-y-3 rounded-xl border border-gray-800 bg-[#141418] p-4"><div className="flex flex-wrap gap-2">{onQueue && <button className={primary} disabled={blocked || !project.name.trim()} onClick={() => void run(async () => { const result = await build(); const manifest: FreePdfManifest = { schemaVersion: 1, outputName: staffPdfOutputName(result.project.name), sha256: result.sha256, pages: result.project.pages.map(({ width, height }) => ({ width, height })), ...(manualLabel ? { manualLabel } : {}) }; setProgress('Salvando pedido na fila principal…'); const message = await onQueue({ pdf: result.pdf, project: result.project, manifest }); setMobilePanel(undefined); setMessage(message); })}>Adicionar à fila principal</button>}{!manualLabel && <><button className={onQueue ? button : primary} disabled={blocked || !project.name.trim()} onClick={() => void run(async () => { const result = await build(); downloadPersonalization(result.pdf, staffPdfOutputName(result.project.name) + '.pdf'); })}><Download size={16} />Baixar PDF</button><button className={button} disabled={blocked || !project.name.trim()} onClick={() => void run(async () => { await saveTeam(); })}><Save size={16} />Salvar PDF na equipe</button></>}<button className={button} disabled={blocked || !project.name.trim()} onClick={() => void run(async () => { downloadPersonalization(await exportFreePdfProject(current.current), staffPdfOutputName(current.current.name) + '.gbpdf'); setMessage('Projeto editável salvo com as imagens originais. Use Abrir projeto para continuar em outro computador.'); })}>Salvar projeto editável</button><button className={button} disabled={blocked} onClick={() => projectInput.current?.click()}>Abrir projeto</button></div>{manualLabel && <p className="text-xs text-gray-400">Adicione os pedidos à fila principal e processe-os juntos para gerar o PDF consolidado e o ZIP do lote.</p>}<AdminHelp title="Salvar e continuar depois"><p>O rascunho fica salvo neste navegador. Baixe o projeto editável para continuar em outro computador.</p></AdminHelp></footer>);
-  const notices = (<>{!draft.ready && <p role="status">Recuperando o projeto salvo neste navegador…</p>}{(error || draft.error) && <p role="alert" className="rounded-xl border border-red-500/40 p-4 text-sm text-red-200">{error || draft.error}</p>}{manualLabel && <p className="rounded-lg border border-pink-400/40 bg-pink-500/10 p-3 text-sm">Pedido vinculado à etiqueta <strong className="break-all">{manualLabel.barcode}</strong>. O código de barras já está no molde. <button className="ml-2 underline" disabled={blocked} onClick={() => void run(async () => { const next = await withManualTracking(current.current, manualLabel.barcode, manualTrackingSize); commit(() => next); })}>Restaurar rastreio nas páginas</button></p>}{message && <p role="status" className="rounded-xl border border-emerald-400/40 p-4 text-sm text-emerald-200">{message}</p>}{progress && <p role="status" className="text-sm text-purple-200">{progress}</p>}</>);
+  const notices = (<>{!draft.ready && <p role="status">Recuperando o projeto salvo neste navegador…</p>}{(error || draft.error) && <p role="alert" className="rounded-xl border border-red-500/40 p-4 text-sm text-red-200">{error || draft.error}</p>}{manualLabel && minimumPages > 2 && <p className="rounded-lg border border-pink-400/40 bg-pink-500/10 p-3 text-sm"><strong>Pedido Composto: {manualLabel.unitCount} Pedidos</strong> · {project.pages.length} páginas (mínimo de {minimumPages}). Edite a capa e a contracapa de cada unidade.</p>}{manualLabel && <p className="rounded-lg border border-pink-400/40 bg-pink-500/10 p-3 text-sm">Pedido vinculado à etiqueta <strong className="break-all">{manualLabel.barcode}</strong>. O código de barras já está no molde. <button className="ml-2 underline" disabled={blocked} onClick={() => void run(async () => { const next = await withManualTracking(current.current, manualLabel.barcode, manualTrackingSize); commit(() => next); })}>Restaurar rastreio nas páginas</button></p>}{message && <p role="status" className="rounded-xl border border-emerald-400/40 p-4 text-sm text-emerald-200">{message}</p>}{progress && <p role="status" className="text-sm text-purple-200">{progress}</p>}</>);
   return <section aria-label="Editor livre de PDF" className={`free-pdf-editor min-w-0 space-y-4 text-white ${compact ? "mobile-free-pdf-editor" : ""}`} onPaste={event => { const files = [...event.clipboardData.files].filter(file => file.type.startsWith('image/')); if (files.length) { event.preventDefault(); if (!blocked && !cropId && !picker && !confirmation) void run(() => addImages(files)); } }}
     onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); event.stopPropagation(); if (!blocked && !cropId && !picker && !confirmation) void run(() => addImages([...event.dataTransfer.files])); }}
     onKeyDown={event => {
@@ -260,7 +289,7 @@ function FreePdfEditorContent({ fonts, api = staffPdfApi, owner, initialProject,
     </nav>}
     {compact && mobilePanel && <EditorMobilePanel title={{ setup: 'Página e trabalho', add: 'Adicionar elemento', selection: 'Editar elemento', layers: 'Camadas do trabalho', save: 'Salvar e exportar' }[mobilePanel]} busy={busy} onClose={() => setMobilePanel(undefined)}>
       <div className="space-y-4">{notices}
-        {mobilePanel === 'setup' && <>{pageTools}<div className="grid grid-cols-2 gap-2"><button className={button} disabled={blocked || project.pages.length >= STAFF_PDF_MAX_PAGES} onClick={() => addPage()}>Adicionar página</button><button className={button} disabled={blocked || project.pages.length >= STAFF_PDF_MAX_PAGES} onClick={() => addPage(true)}>Duplicar página</button><button className={button + ' col-span-2 text-red-300'} disabled={blocked || project.pages.length === 1} onClick={deletePage}>Excluir página</button></div>{backgroundTools}{barcodeTools}{workSettings}</>}
+        {mobilePanel === 'setup' && <>{pageTools}<div className="grid grid-cols-2 gap-2"><button className={button} disabled={blocked || project.pages.length >= STAFF_PDF_MAX_PAGES} onClick={() => addPage()}>Adicionar página</button><button className={button} disabled={blocked || project.pages.length >= STAFF_PDF_MAX_PAGES} onClick={() => addPage(true)}>Duplicar página</button><button className={button + ' col-span-2 text-red-300'} disabled={blocked || project.pages.length <= minimumPages} onClick={deletePage}>Excluir página</button></div>{backgroundTools}{barcodeTools}{workSettings}</>}
         {mobilePanel === 'add' && <>{addingTools}<button className={button + ' w-full'} onClick={revealBarcode}><Barcode size={16} />Adicionar código de barras</button></>}
         {mobilePanel === 'selection' && <>{selectedTools}{selected && <div className="grid grid-cols-2 gap-2"><button className={button} disabled={blocked || selected.locked} onClick={() => moveLayer(1)}>Trazer à frente</button><button className={button} disabled={blocked || selected.locked} onClick={() => moveLayer(-1)}>Enviar para trás</button><button className={button} disabled={blocked || selected.locked || page.layers.length >= FREE_PDF_MAX_LAYERS} onClick={() => void run(() => addLayers([duplicateLayer(selected, page)]))}>Duplicar elemento</button><button className={button + ' text-red-300'} disabled={blocked || selected.locked} onClick={removeSelected}>Excluir elemento</button></div>}</>}
         {mobilePanel === 'layers' && layerTools}

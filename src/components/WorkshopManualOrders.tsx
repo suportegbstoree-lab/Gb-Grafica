@@ -2,9 +2,9 @@ import React from 'react';
 import type { PersonalizationFont } from '../lib/textCustomization';
 import { staffPdfOutputName } from '../lib/staffPdf';
 import type { StaffPdfApi } from '../services/staffPdfService';
-import type { FreePdfProject } from '../lib/freePdf';
+import { fillFreePdfPages, type FreePdfProject } from '../lib/freePdf';
 import type { LabelCategoryDirectory, LabelArchiveHeader } from '../lib/staffLabelImport';
-import { manualLabelEntries, filteredManualCategories, manualOrderStage, isManualPending, type ManualOrderStatus, filterManualLabels, type ManualLabelSort, type ManualLabelEntry, type ManualLabelLink, type ManualCategorySort } from '../lib/workshopManualOrders';
+import { manualLabelUnitCount, manualMinimumPages, manualLabelEntries, filteredManualCategories, manualOrderStage, isManualPending, type ManualOrderStatus, filterManualLabels, type ManualLabelSort, type ManualLabelEntry, type ManualLabelLink, type ManualCategorySort } from '../lib/workshopManualOrders';
 import { defaultFreePdfProject, withManualTracking } from '../services/freePdfDefault';
 import { labelPdfFile } from '../services/staffLabelArchive';
 import { staffPdfPreviewPage } from '../services/pdfPreview';
@@ -18,6 +18,17 @@ const FreePdfEditor = React.lazy(() => import("./FreePdfEditor"));
 
 const button = 'ui-button border border-gray-700 hover:border-pink-400 disabled:opacity-40';
 const field = 'ui-field min-w-0 w-full border border-gray-700 bg-black';
+
+function quantityProblem(entry: ManualLabelEntry) {
+  try { manualMinimumPages(manualLabelUnitCount(entry.label) ?? 0); return ''; }
+  catch (error) { return (error as Error).message; }
+}
+function CompositionBadge({ entry }: { entry: ManualLabelEntry }) {
+  const count = manualLabelUnitCount(entry.label);
+  return count === null
+    ? <span className="mt-1 block text-xs text-amber-300">Quantidade do PDF não confirmada</span>
+    : count > 1 ? <span className="mt-1 block text-xs font-semibold text-pink-200">Pedido Composto: {count} Pedidos · {count * 2} páginas</span> : null;
+}
 
 function LabelPreview({ entry, api, onClose, onEdit, canEdit }: { entry: ManualLabelEntry; api: NonNullable<StaffPdfApi['labelCategories']>; onClose(): void; onEdit(): void; canEdit: boolean }) {
   const canvas = React.useRef<HTMLCanvasElement>(null), [error, setError] = React.useState(''), [ready, setReady] = React.useState(false), [attempt, setAttempt] = React.useState(0);
@@ -37,9 +48,9 @@ function LabelPreview({ entry, api, onClose, onEdit, canEdit }: { entry: ManualL
     return () => controller.abort();
   }, [api, entry, attempt]);
   return <EditorModal wide title="Prévia da etiqueta" closeLabel="Fechar prévia da etiqueta" doneLabel="Voltar às etiquetas" onClose={onClose}
-    footerActions={<button className={button + ' bg-pink-600'} disabled={!canEdit} onClick={onEdit}>Editar pedido</button>}
+    footerActions={<button className={button + ' bg-pink-600'} disabled={!canEdit || Boolean(quantityProblem(entry))} onClick={onEdit}>Editar pedido</button>}
     footerText={entry.header.name + ' · Página ' + entry.label.number}>
-    <p className="mb-2 break-words font-semibold">{entry.title}</p><p className="mb-4 break-all text-sm text-pink-200">{entry.label.tracking?.barcode || 'Rastreio não identificado'}</p>
+    <p className="mb-2 break-words font-semibold">{entry.title}</p><CompositionBadge entry={entry} />{quantityProblem(entry) && <p role="alert" className="my-2 text-sm text-amber-200">{quantityProblem(entry)}</p>}<p className="mb-4 break-all text-sm text-pink-200">{entry.label.tracking?.barcode || 'Rastreio não identificado'}</p>
     {!entry.label.tracking?.barcode && <p role="alert" className="mb-3 text-sm text-amber-200">Esta etiqueta precisa de um rastreio legível. Atualize a leitura em Importar etiquetas antes de editar o pedido.</p>}
     {entry.label.tracking?.barcode && !canEdit && <p className="mb-3 text-sm text-gray-300">O pedido já está vinculado à planilha, à fila ou a um lote. Confira a produção no fluxo correspondente.</p>}
     {error ? <div className="space-y-3"><p role="alert" className="text-red-200">{error}</p><button className={button} onClick={() => setAttempt(n => n + 1)}>Tentar carregar etiqueta</button></div> : !ready && <p role="status">Carregando etiqueta…</p>}
@@ -125,9 +136,11 @@ export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queue
     if (locked.current || !entry.label.tracking?.barcode || !canEdit(entry)) return;
     locked.current = true; setPreview(undefined); setBusy(true); setError(''); setProgress('Preparando pedido com rastreio…');
     try {
-      const link: ManualLabelLink = { importId: entry.header.id, revision: entry.header.revision, number: entry.label.number!, barcode: entry.label.tracking.barcode };
+      const unitCount = manualLabelUnitCount(entry.label) ?? 0, minimum = manualMinimumPages(unitCount);
+      const link: ManualLabelLink = { importId: entry.header.id, revision: entry.header.revision, number: entry.label.number!, barcode: entry.label.tracking.barcode, unitCount };
       const library = await api.list();
-      const project = await withManualTracking(await defaultFreePdfProject(), link.barcode, library.barcodeDefault);
+      const template = await defaultFreePdfProject();
+      const project = await withManualTracking(fillFreePdfPages(template, template, minimum), link.barcode, library.barcodeDefault);
       project.name = staffPdfOutputName(entry.title.slice(0, 70) + ' ' + link.barcode);
       if (alive.current) setEditing({ entry, project, link });
     } catch (error) { if (alive.current) setError((error as Error).message); }
@@ -172,7 +185,7 @@ export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queue
       {selected && <section aria-label={'Etiquetas de ' + selected.name} className="space-y-3 rounded-xl border border-gray-800 p-4"><h4 className="font-semibold">{selected.name} · {selected.entries.length} etiqueta(s)</h4><div className="grid gap-3 md:grid-cols-2"><label className="grid gap-1 text-sm">Buscar etiquetas<input className={field} value={query} onChange={event => setQuery(event.target.value)} placeholder="Produto, SKU ou rastreio" /></label>
         <label className="grid gap-1 text-sm">Ordenar etiquetas<select className={field} value={labelSort} disabled={loadingDates || Boolean(deadlineError)} onChange={event => setLabelSort(event.target.value as ManualLabelSort)}><option value="name-asc">Nome · 0–9 / A–Z</option><option value="deadline-asc">Prazo de postagem · crescente</option><option value="deadline-desc">Prazo de postagem · decrescente</option></select></label></div>
         {loadingDates ? <p role="status" className="text-sm text-gray-400">Consultando prazos de postagem…</p> : deadlineError ? <p role="alert" className="text-sm text-amber-200">{deadlineError} Use Atualizar pedidos manuais para tentar novamente.</p> : !shippingRange && labelSort !== 'name-asc' ? <p className="text-xs text-gray-400">Etiquetas sem prazo aparecem no fim da lista.</p> : null}
-        <ol className="max-h-[60dvh] space-y-2 overflow-y-auto">{labels.map(entry => { const status = statuses[entry.label.tracking?.barcode ?? '']; const actionable = status && (isManualPending(status) || status.done); return <li key={entry.key} className="rounded-lg border border-gray-700"><button className={button + ' w-full text-left' + (manualOrderStage(entry, statuses, queued) === 'done' ? ' border-emerald-400! hover:border-emerald-300!' : manualOrderStage(entry, statuses, queued) === 'review' ? ' border-amber-400! hover:border-amber-300!' : '')} disabled={busy || routingBusy || Boolean(routingError)} onClick={() => setPreview(entry)}><span className="block break-words">{entry.title}</span>{manualOrderStage(entry, statuses, queued) === 'review' && <span className="mt-1 block text-xs font-semibold text-amber-300">Em revisão · aguardando conclusão do lote{queued.has(entry.label.tracking?.barcode ?? '') ? ' · Na fila principal' : ''}</span>}{statuses[entry.label.tracking?.barcode ?? '']?.packedDay && <span className="mt-1 block text-xs font-semibold text-pink-200">Pedido Embalado · {statuses[entry.label.tracking?.barcode ?? '']!.packedDay!.split('-').reverse().join('/')}</span>}{statuses[entry.label.tracking?.barcode ?? '']?.done && <span className="mt-1 block text-xs font-semibold text-emerald-300">Pedido Feito{statuses[entry.label.tracking?.barcode ?? '']?.completedAt ? ' · ' + new Date(statuses[entry.label.tracking?.barcode ?? '']!.completedAt!).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : ''}</span>}<span className="mt-1 block break-all text-xs text-pink-200">{entry.label.tracking?.barcode || 'Rastreio não identificado'}</span><span className="mt-1 block text-xs text-gray-300">{loadingDates ? 'Consultando prazo…' : deadlineError ? 'Prazo indisponível' : deadlines[entry.label.tracking?.barcode ?? ''] ? 'Postar até ' + deadlines[entry.label.tracking?.barcode ?? '']!.split('-').reverse().join('/') : 'Prazo de postagem não identificado'}</span><span className="mt-1 block break-words text-xs text-gray-400">{entry.header.name} · Página {entry.label.number} · Importada em {new Date(entry.header.importedAt).toLocaleDateString('pt-BR')}</span></button>{api.manualOrders?.mark && actionable && <div className="flex flex-wrap justify-end gap-2 border-t border-gray-800 px-3 py-2">
+        <ol className="max-h-[60dvh] space-y-2 overflow-y-auto">{labels.map(entry => { const status = statuses[entry.label.tracking?.barcode ?? '']; const actionable = status && (isManualPending(status) || status.done); return <li key={entry.key} className="rounded-lg border border-gray-700"><button className={button + ' w-full text-left' + (manualOrderStage(entry, statuses, queued) === 'done' ? ' border-emerald-400! hover:border-emerald-300!' : manualOrderStage(entry, statuses, queued) === 'review' ? ' border-amber-400! hover:border-amber-300!' : '')} disabled={busy || routingBusy || Boolean(routingError)} onClick={() => setPreview(entry)}><span className="block break-words">{entry.title}</span><CompositionBadge entry={entry} />{manualOrderStage(entry, statuses, queued) === 'review' && <span className="mt-1 block text-xs font-semibold text-amber-300">Em revisão · aguardando conclusão do lote{queued.has(entry.label.tracking?.barcode ?? '') ? ' · Na fila principal' : ''}</span>}{statuses[entry.label.tracking?.barcode ?? '']?.packedDay && <span className="mt-1 block text-xs font-semibold text-pink-200">Pedido Embalado · {statuses[entry.label.tracking?.barcode ?? '']!.packedDay!.split('-').reverse().join('/')}</span>}{statuses[entry.label.tracking?.barcode ?? '']?.done && <span className="mt-1 block text-xs font-semibold text-emerald-300">Pedido Feito{statuses[entry.label.tracking?.barcode ?? '']?.completedAt ? ' · ' + new Date(statuses[entry.label.tracking?.barcode ?? '']!.completedAt!).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : ''}</span>}<span className="mt-1 block break-all text-xs text-pink-200">{entry.label.tracking?.barcode || 'Rastreio não identificado'}</span><span className="mt-1 block text-xs text-gray-300">{loadingDates ? 'Consultando prazo…' : deadlineError ? 'Prazo indisponível' : deadlines[entry.label.tracking?.barcode ?? ''] ? 'Postar até ' + deadlines[entry.label.tracking?.barcode ?? '']!.split('-').reverse().join('/') : 'Prazo de postagem não identificado'}</span><span className="mt-1 block break-words text-xs text-gray-400">{entry.header.name} · Página {entry.label.number} · Importada em {new Date(entry.header.importedAt).toLocaleDateString('pt-BR')}</span></button>{api.manualOrders?.mark && actionable && <div className="flex flex-wrap justify-end gap-2 border-t border-gray-800 px-3 py-2">
           {!status.done && <button className={button} disabled={busy || routingBusy || Boolean(routingError)} onClick={() => setMarking({ entry, stage: 'done' })}>Pedido Feito</button>}
           {status.canMarkPacked !== false && !status.packedDay && <button className={button} disabled={busy || routingBusy || Boolean(routingError)} onClick={() => setMarking({ entry, stage: 'packed' })}>Pedido Embalado</button>}
         </div>}</li>; })}</ol>{!labels.length && <p className="text-sm text-gray-400">Nenhuma etiqueta encontrada nesta categoria.</p>}

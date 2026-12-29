@@ -6,6 +6,7 @@ import { memoryFirestore } from '../test/helpers/memoryFirestore.js';
 import { createStaffPdfLibraryRouter } from '../src/server/staffPdfLibrary.js';
 import { createStaffDocumentRouters } from '../src/server/staffDocuments.js';
 import { labelTrackingIndex } from '../src/server/staffLabelTracking.js';
+import type { ImportedLabel } from '../src/lib/staffLabelImport.js';
 import { manualOrderRef } from '../src/server/workshopManualOrders.js';
 import { workshopProductionRouter } from '../src/server/workshopProduction.js';
 
@@ -58,6 +59,13 @@ export function mountE2EWorkshopManual(app: express.Express) {
     // Orphan labels may have saved deadline/origin metadata, but no worksheet membership.
     for (const [barcode, dueDay] of [['0001234567890000', '2026-12-02'], ['0001234567890001', '2026-12-05']])
       docs.set(manualOrderRef(db, barcode).path, { barcode, dueDay });
+    router.post('/seed-label-products', (req, res) => {
+      const path = `${headerPath}/versions/${revision}/pages/${req.body.number}`;
+      const saved = docs.get(path)!;
+      const label = saved.label as ImportedLabel, first = label.products[0];
+      docs.set(path, { ...saved, label: { ...label, products: req.body.quantities.map((quantity: number, index: number) => ({ ...first, sku: first.sku + '-' + index, variation: 'Variação ' + (index + 1), quantity })), ...(req.body.warning ? { warning: req.body.warning } : {}) } });
+      res.json({ ok: true });
+    });
     router.post('/seed-manual-metadata', (req, res) => {
       const { barcode, dueDay = null, marketplace } = req.body;
       const path = manualOrderRef(db, barcode).path;

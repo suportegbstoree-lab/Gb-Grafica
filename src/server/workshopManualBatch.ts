@@ -1,6 +1,7 @@
 import { isStaffPdfMarketplace } from '../lib/staffPdfMarketplace.js';
 import { createHash } from 'node:crypto';
 import { crc32 } from 'node:zlib';
+import { PDFDocument } from 'pdf-lib';
 import { manualLabelLink } from '../lib/workshopManualOrders.js';
 import { staffDocumentPath, validDocumentId, STAFF_DOCUMENT_MAX_BYTES } from '../lib/staffDocument.js';
 import { OperationsError } from '../lib/operations.js';
@@ -47,6 +48,10 @@ export async function addManualBatchItem(services: ReturnType<StaffDocumentDeps[
   const [bytes] = await source.download();
   if (bytes.length > STAFF_DOCUMENT_MAX_BYTES || createHash('sha256').update(bytes).digest('hex') !== data.sha256)
     throw new OperationsError('O PDF salvo não corresponde a este pedido.', 409);
+  // Old saved documents may be ready even though only their first unit was rendered.
+  // Inspect the actual PDF, not the client's manifest or filename.
+  const pageCount = (await PDFDocument.load(bytes, { updateMetadata: false })).getPageCount();
+  await checkManualLabel(db, label, undefined, pageCount);
   const crc = crc32(bytes), file = bucket.file(staffPdfBatchFilePath(batchId, id));
   try {
     await file.save(bytes, { resumable: false, preconditionOpts: { ifGenerationMatch: 0 }, metadata: {
@@ -62,13 +67,13 @@ export async function addManualBatchItem(services: ReturnType<StaffDocumentDeps[
     if (old.exists) return { id, ...old.data()! };
     const currentLabel = checkDocument(currentDocument.data());
     if (currentDocument.data()?.sha256 !== data.sha256 || JSON.stringify(currentLabel) !== JSON.stringify(label)) throw new OperationsError('O pedido mudou. Salve uma nova versão.', 409);
-    await checkManualLabel(db, label, tx);
+    await checkManualLabel(db, label, tx, pageCount);
     await checkManualOrder(db, label.barcode, tx);
     const shared = (await tx.get(manualOrderRef(db, label.barcode))).data()?.worksheet;
     const production = shared ? (await tx.get(db.collection(PRODUCTION_ORDERS).doc(productionOrderId(label.barcode)))).data() : undefined;
     const productionUnits = production?.required?.map((unitId: string) => ({ barcode: label.barcode, orderId: productionOrderId(label.barcode), unitId })) ?? [];
     const parent = currentBatch.data()!, position = (parent.itemCount ?? parent.itemIds?.length ?? 0) + 1;
-    const item = { ownerId: parent.ownerId, batchId, documentId, manualLabel: label,
+    const item = { ownerId: parent.ownerId, batchId, documentId, manualLabel: label, manualPageCount: pageCount,
       job: { kind: 'manual', outputName: data.outputName, barcode: label.barcode, ...(marketplace ? { marketplace } : {}) },
       status: 'ready', ...(productionUnits.length ? { productionUnits } : {}), position, completedAt: new Date(now).toISOString(), expiresAt: parent.expiresAt,
       pdf: { bytes: bytes.length, crc32: crc, generation: String(stored.generation) } };

@@ -1,20 +1,38 @@
 export const MANUAL_ORDERS = '_workshopManualOrders';
 import { labelBarcode } from './staffLabelTracking.js';
 import type { LabelArchiveHeader, ImportedLabel, LabelCategoryDirectory } from './staffLabelImport.js';
-import { compareStaffPdfNames } from './staffPdf.js';
+import { compareStaffPdfNames, STAFF_PDF_MAX_PAGES } from './staffPdf.js';
 import type { WorksheetOrder, WorksheetSelection, WorksheetRoute, WorksheetClearTarget, WorksheetClearResult } from './workshopWorksheet.js';
 import { matchesDeadlineRange, type ManualDeadlineRange } from './manualDeadlineRange.js';
 import type { StaffPdfMarketplace } from './staffPdfMarketplace.js';
 
 /** The complete tracking code identifies the shipping label; SKU is never an order identifier. */
-export interface ManualLabelLink { importId: string; revision: string; number: number; barcode: string }
+export interface ManualLabelLink { importId: string; revision: string; number: number; barcode: string; unitCount?: number }
+/** Count physical units from the declaration, not distinct SKUs or rows. Never assume one. */
+export function manualLabelUnitCount(label: Pick<ImportedLabel, 'products' | 'issue' | 'warning'>): number | null {
+  if (label.issue || label.warning || !Array.isArray(label.products) || !label.products.length ||
+    label.products.some(product => !Number.isSafeInteger(product.quantity) || product.quantity! < 1 || product.quantity! > 10000)) return null;
+  return label.products.reduce((sum, product) => sum + product.quantity!, 0);
+}
+export function manualMinimumPages(unitCount: number): number {
+  if (!Number.isSafeInteger(unitCount) || unitCount < 1) throw new Error('Quantidade da etiqueta indisponível. Releia a quantidade do PDF antes de editar.');
+  const pages = unitCount * 2;
+  if (pages > STAFF_PDF_MAX_PAGES) throw new Error(`Este pedido exige ${pages} páginas, acima do limite atual de ${STAFF_PDF_MAX_PAGES} páginas por trabalho. Não é possível gerar um pedido incompleto.`);
+  return pages;
+}
+export function assertManualMinimumPages(unitCount: number, pageCount: number) {
+  const minimum = manualMinimumPages(unitCount);
+  if (!Number.isSafeInteger(pageCount) || pageCount < minimum)
+    throw new Error(`Este pedido possui ${unitCount} unidade(s) e exige no mínimo ${minimum} páginas (capa e contracapa por unidade). Revise a edição antes de concluir.`);
+}
 export function manualLabelLink(value: unknown): ManualLabelLink {
   const input = value as ManualLabelLink;
   if (!input || !/^[a-f0-9]{64}$/.test(input.importId) || !/^[a-f0-9]{32}$/.test(input.revision) ||
     !Number.isSafeInteger(input.number) || input.number < 1 || input.number > 100000 ||
     typeof input.barcode !== 'string' || !input.barcode || labelBarcode(input.barcode) !== input.barcode)
     throw new Error('Vínculo da etiqueta inválido. Abra novamente o pedido manual.');
-  return { importId: input.importId, revision: input.revision, number: input.number, barcode: input.barcode };
+  if (input.unitCount !== undefined) manualMinimumPages(input.unitCount);
+  return { importId: input.importId, revision: input.revision, number: input.number, barcode: input.barcode, ...(input.unitCount === undefined ? {} : { unitCount: input.unitCount }) };
 }
 export interface ManualLabelEntry { key: string; header: LabelArchiveHeader; label: ImportedLabel; title: string }
 export interface ManualOrderStatus {
