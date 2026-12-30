@@ -33,7 +33,10 @@ import { STAFF_PDF_MARKETPLACE_LABELS, type StaffPdfMarketplace } from "../lib/s
 import { STAFF_PDF_BATCH_NAME_MAX, staffPdfMarketplaceBatchName, type StaffPdfRecipe, type StaffPdfArchiveFormat } from "../lib/staffPdfBatch";
 import { formatStaffPdfPersonName } from "../lib/staffPdfCsv";
 import { labelBarcode, validLabelOrderMatch, type LabelMatches } from "../lib/staffLabelTracking";
-import { assertManualMinimumPages, manualLabelUnitCount } from '../lib/workshopManualOrders';
+import { assertManualMinimumPages, manualLabelUnitCount, manualMinimumPages, manualLabelKey, type ObservationManualWork } from '../lib/workshopManualOrders';
+import type { ManualWorkstationJob } from './FreePdfEditor';
+import { defaultFreePdfProject, withManualTracking } from '../services/freePdfDefault';
+import { fillFreePdfPages } from '../lib/freePdf';
 import type { ImportedLabel } from '../lib/staffLabelImport';
 import { validProductionUnit } from '../lib/workshopProduction';
 import { Barcode, Edit2, Search, Trash2 } from "lucide-react";
@@ -84,6 +87,7 @@ import { useStaffPdfInitial } from "./useStaffPdfInitial";
 import { beginWorkTask, workApi, type WorkApi } from "../services/workService";
 const WorkshopManualOrders = React.lazy(() => import("./WorkshopManualOrders"));
 const FreePdfEditor = React.lazy(() => import("./FreePdfEditor"));
+const ManualWorkstationEditor = React.lazy(() => import("./FreePdfEditor").then(module => ({default: module.ManualWorkstationEditor})));
 const QUEUE_PAGE_SIZE = 50;
 type QueueItem = StaffPdfQueueItem;
 type BarcodeEditorTarget = "default" | "draft" | QueueItem;
@@ -165,6 +169,16 @@ export default function StaffPdfWorkspace({
   const [legacyCsv, setLegacyCsv] = React.useState(false);
   const [manualOpened, setManualOpened] = React.useState(false);
   const [freeOpened, setFreeOpened] = React.useState(startInFreeEditor && canGenerate);
+  const [observationWork, setObservationWork] = React.useState<{ job: ManualWorkstationJob; notes: string[]; marketplace?: StaffPdfMarketplace; onQueued: () => Promise<void> }>();
+  const [observationEditorBusy, setObservationEditorBusy] = React.useState(false);
+  async function openObservationEditor(work: ObservationManualWork, title: string, notes: string[], onQueued: () => Promise<void>) {
+    const template = await defaultFreePdfProject();
+    const project = await withManualTracking(fillFreePdfPages(template, template, manualMinimumPages(work.link.unitCount!)), work.link.barcode, data.barcodeDefault);
+    project.name = staffPdfOutputName(title.slice(0, 65) + ' ' + work.link.barcode);
+    setObservationWork({ job: { title, unitTitles: work.unitTitles, project, link: work.link,
+      draftKey: 'manual-order-v1:' + manualLabelKey(work.link.importId, work.link.revision, work.link.number) }, notes, marketplace: work.marketplace, onQueued });
+    setFreeOpened(true); setTab("free");
+  }
   React.useEffect(() => { if (startInFreeEditor && canGenerate) { setTab("free"); setFreeOpened(true); } }, [startInFreeEditor, canGenerate]);
   const data = React.useMemo(
     () => ({
@@ -1589,7 +1603,14 @@ export default function StaffPdfWorkspace({
       </div>}
       {freeOpened && canGenerate && (
         <div hidden={!visible || tab !== "free"}><React.Suspense fallback={<p role="status">Abrindo editor livre…</p>}>
-          <FreePdfEditor owner={storageOwner} fonts={fonts} api={api} />
+          {observationWork ? <div className="space-y-3">
+            <div className="flex flex-wrap gap-3 items-center"><button className="ui-button ui-button--secondary" disabled={observationEditorBusy}
+              onClick={() => { setObservationWork(undefined); setTab("observations"); }}>Voltar aos pedidos em observação</button>
+              <span>{observationWork.job.link.unitCount} unidade(s) · {observationWork.job.link.barcode}</span></div>
+            {observationWork.notes.length > 0 && <div className="rounded-lg border border-gray-700 p-3 whitespace-pre-wrap"><strong>Observações do pedido</strong>{observationWork.notes.map((note, i) => <p key={i}>{note}</p>)}</div>}
+            <ManualWorkstationEditor key={observationWork.job.draftKey} work={[observationWork.job]} fonts={fonts} api={api} owner={storageOwner} onBusyChange={setObservationEditorBusy}
+              onQueue={async items => { const message = await enqueueManualBatch(items.map(manual => ({ manual, marketplace: observationWork.marketplace }))); await observationWork.onQueued(); setObservationWork(undefined); return message; }} />
+          </div> : <FreePdfEditor owner={storageOwner} fonts={fonts} api={api} />}
         </React.Suspense></div>
       )}
       {visible && tab === "library" && canManage && (
@@ -1619,7 +1640,7 @@ export default function StaffPdfWorkspace({
             ref={csvImport}
             labels={api.labelCategories}
             production={api.production}
-            queuedBarcodes={queue.filter(item=>item.csvRow).map(item=>item.job.barcode??"")}
+            queuedBarcodes={queue.map(item=>item.job.barcode??"")}
             onLabelMatches={async (matches:LabelMatches,checkedAt:number,incomplete:boolean)=>{
               await setQueue(old=>{
                 let changed=false;
@@ -1644,6 +1665,7 @@ export default function StaffPdfWorkspace({
             manualOrders={api.manualOrders}
             fallback={{ baseId: loaded?.base.id || "", layoutId }}
             onAdd={importOrders}
+            onFreeEdit={openObservationEditor}
             onReviewQueue={() => { setTab("edit"); setMobileSection("queue"); }}
             onReviseRow={reviseCsvRow}
             onDeleteRows={deleteCsvRows}

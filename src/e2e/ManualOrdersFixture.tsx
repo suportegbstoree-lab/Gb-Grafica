@@ -48,7 +48,7 @@ export default function ManualOrdersFixture() {
       refresh: id => checkoutRequest('refresh', { id }),
       cancel: id => checkoutRequest('cancel', { id }),
     } as CheckoutApi;
-    return { ...library, manualOrders, checkout, production: { ...productionFixtureClient(scope), importOrders: async orders => { for (let start = 0; start < orders.length; start += 25) await call('/production/import', { orders: orders.slice(start, start + 25) }); }, deadlines: async codes => { let days = {}; for (let start = 0; start < codes.length; start += 100) days = { ...days, ...(await call('/production/deadlines', { barcodes: codes.slice(start, start + 100) })).deadlines }; return days; } }, labelCategories: labelCategoryClient((path, body) => call('/library' + path, body as object)),
+    return { ...library, manualOrders, checkout, production: { ...productionFixtureClient(scope), importOrders: async (orders, sourceId) => { for (let start = 0; start < orders.length; start += 25) await call('/production/import', { orders: orders.slice(start, start + 25), ...(sourceId ? { sourceId } : {}) }); }, deadlines: async codes => { let days = {}; for (let start = 0; start < codes.length; start += 100) days = { ...days, ...(await call('/production/deadlines', { barcodes: codes.slice(start, start + 100) })).deadlines }; return days; } }, labelCategories: labelCategoryClient((path, body) => call('/library' + path, body as object)),
       generateFree: async (freePdf, pdf, requestId) => {
         const created = await call('/documents', { freePdf, requestId });
         if (created.document.status === 'ready') return created.document;

@@ -47,7 +47,11 @@ export interface ManualOrderStatus {
 }
 // matched is retained for older clients; every submitted row establishes worksheet membership.
 export interface ManualWorksheetOrder { barcode: string; matched: boolean; dueDay: string | null; marketplace?: StaffPdfMarketplace }
+export interface ImportDraftClearResult { removed: string[]; skipped: { barcode: string; reason: string }[] }
+export interface ObservationManualWork { link: ManualLabelLink; unitTitles: string[]; marketplace?: StaffPdfMarketplace }
 export interface StaffManualOrdersApi {
+  clearImportDraft?(sourceId: string, preserve: string[], legacyOrders?: import('./workshopProduction.js').ProductionImportOrder[]): Promise<ImportDraftClearResult>;
+  moveObservationToManual?(label: ManualLabelLink): Promise<ObservationManualWork>;
   mark?(label: ManualLabelLink, stage: 'done' | 'packed'): Promise<void>;
   markMany?(labels: ManualLabelLink[], stage: 'done' | 'packed'): Promise<{ barcode: string; error?: string }[]>;
   lookup(barcodes: string[]): Promise<Record<string, ManualOrderStatus>>;

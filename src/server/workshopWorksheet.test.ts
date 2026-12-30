@@ -6,7 +6,8 @@ import { convertStaffWorkbook } from '../lib/staffWorkbookConversion.js';
 import { worksheetOrders, worksheetCsvRows } from '../lib/workshopWorksheet.js';
 import type { WorksheetOrder } from '../lib/workshopWorksheet.js';
 import { recordSharedWorksheet, listSharedWorksheet, prepareWorksheetBatch, clearSharedWorksheet } from './workshopWorksheet.js';
-import { checkManualOrder, manualOrderStatus, manualOrderRef, recordManualWorksheet, prepareManualCompletion } from './workshopManualOrders.js';
+import { clearImportDraft } from './workshopImportDraft.js';
+import { moveObservationToManual, checkManualOrder, manualOrderStatus, manualOrderRef, recordManualWorksheet, prepareManualCompletion } from './workshopManualOrders.js';
 import { readManualDesignMetrics } from './workshopManualMetrics.js';
 import { productionBinding, importProductionOrders, productionOrderId, applyProductionEvent, newProductionEvent } from './workshopProduction.js';
 import { PRODUCTION_ORDERS, PRODUCTION_EVENTS } from '../lib/workshopProduction.js';
@@ -434,4 +435,65 @@ test('confirmação física remove pedido da planilha sem fabricar lote e não o
   await f.save([entry]); assert.equal((await f.list()).length, 0);
   const job = { barcode: entry.barcode, baseId, layoutId };
   await assert.rejects(f.db.runTransaction(tx => prepareWorksheetBatch(f.db, tx, job, productionBinding({ barcode: entry.barcode, unitKey: entry.items[0].unitKey }, entry.barcode)!, undefined, 1)), /já foi gerada/);
+});
+
+test('observação encaminha pedido composto inteiro à edição livre, bloqueia rota automática e mantém indicadores', async () => {
+  const f = fixture(), a = order('BR000091', 'Kit', 3), page = f.label(a.barcode);
+  f.docs.set(page, { state: 'ready', label: { tracking: { barcode: a.barcode }, products: [{ sku:'Kit', description:'Caderno', variation:'Azul', quantity:3 }] } });
+  await f.save([a]);
+  const link = { barcode: a.barcode, importId: 'a'.repeat(64), revision: 'c'.repeat(32), number: 1 };
+  const work = await moveObservationToManual(f.db, link, actor, now);
+  assert.equal(work.link.unitCount, 3);
+  assert.deepEqual(work.unitTitles, ['Caderno · Azul', 'Caderno · Azul', 'Caderno · Azul']);
+  assert.equal((await f.list())[0].route, 'manual');
+  assert.equal((await manualOrderStatus(f.db, a.barcode)).manualPending, true);
+  assert.equal((await readManualDesignMetrics(f.db, '2026-12-22')).pending, 1);
+  await checkManualOrder(f.db, a.barcode);
+  await assert.rejects(f.db.runTransaction(tx => prepareWorksheetBatch(f.db, tx, { barcode:a.barcode, baseId, layoutId }, productionBinding({ barcode:a.barcode, unitKey:a.items[0].unitKey }, a.barcode), undefined, 1)), /edição livre/);
+  await f.save([a]); assert.equal((await f.list())[0].route, 'manual');
+  const result = await clearImportDraft(f.db, { sourceId }, actor, now);
+  assert.equal(result.skipped.length, 1);
+  assert.equal((await f.list())[0].route, 'manual');
+});
+test('observação impede etiqueta divergente ou pedido com lote iniciado', async () => {
+  const f = fixture(), a = order('BR000092', 'Kit', 2), path = f.label(a.barcode);
+  const link = { barcode: a.barcode, importId: 'a'.repeat(64), revision: 'c'.repeat(32), number: 1 };
+  await f.save([a]);
+  f.docs.set(path, { state: 'ready', label: { tracking: { barcode: a.barcode }, products: [{ sku:'Kit', quantity:1 }] } });
+  await assert.rejects(moveObservationToManual(f.db, link, actor, now), /quantidade da planilha diverge/);
+  f.docs.set(path, { state: 'ready', label: { tracking: { barcode: a.barcode }, products: [{ sku:'Kit', quantity:2 }] } });
+  const ref = manualOrderRef(f.db, a.barcode).path; f.docs.set(ref, {...f.docs.get(ref), reviewBatchId:'lote'});
+  await assert.rejects(moveObservationToManual(f.db, link, actor, now), /já foi iniciado/);
+  assert.equal(f.docs.get(ref)?.observationManual, undefined);
+});
+test('limpa somente a importação compartilhada selecionada, conserva etiquetas e lote e bloqueia gravação atrasada', async () => {
+  const f = fixture(), a = order('BR000093','Kit'), b = order('BR000094','Kit'), c = order('BR000095','Kit');
+  const label = f.label(a.barcode);
+  const other = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+  await f.save([a,b]); await recordSharedWorksheet(f.db, other, [c], actor, now);
+  const bRef = manualOrderRef(f.db,b.barcode).path; f.docs.set(bRef,{...f.docs.get(bRef),reviewBatchId:'lote'});
+  const result = await clearImportDraft(f.db, { sourceId }, actor, now);
+  assert.deepEqual(result.removed,[a.barcode]); assert.deepEqual(result.skipped.map(row=>row.barcode),[b.barcode]);
+  assert.ok(f.docs.has(label)); assert.equal(f.docs.get(PRODUCTION_ORDERS+'/'+productionOrderId(a.barcode))?.imported,false);
+  assert.deepEqual((await f.list()).map(row=>row.barcode).sort(),[b.barcode,c.barcode]);
+  await assert.rejects(f.save([a]), /importação foi limpa/);
+  await assert.rejects(importProductionOrders(f.db,[{barcode:a.barcode,reference:'A',dueDay:null,units:[a.items[0].unitKey]}],now,sourceId),/importação foi limpa/);
+  await assert.rejects(recordManualWorksheet(f.db,sourceId,[{barcode:a.barcode,matched:true,dueDay:null}],actor,now),/importação foi limpa/);
+  await recordSharedWorksheet(f.db,other,[a],actor,now);
+  assert.ok((await f.list()).some(row=>row.barcode===a.barcode));
+});
+test('limpeza CSV preserva outras origens, observações, e só limpa legado com mesmas unidades', async () => {
+  const f=fixture(), other='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+  const build=(barcode:string, unit='["kit",0]')=>({barcode,reference:barcode,dueDay:'2026-12-23',units:[unit]});
+  const [a,b,c,d,e]=['BR000096','BR000097','BR000098','BR000099','BR000100'].map(code=>build(code));
+  await importProductionOrders(f.db,[a,b,c],now,sourceId);
+  await importProductionOrders(f.db,[c],now,other);
+  await recordManualWorksheet(f.db,sourceId,[d,e].map(row=>({barcode:row.barcode,matched:true,dueDay:row.dueDay})),actor,now);
+  await importProductionOrders(f.db,[d,e],now); // old version, no source ID
+  const result=await clearImportDraft(f.db,{sourceId,preserve:[b.barcode],legacyOrders:[d,{...e,units:['outro']}]},actor,now);
+  assert.deepEqual(result.removed.sort(),[a.barcode,d.barcode].sort());
+  assert.deepEqual(result.skipped.map(row=>row.barcode).sort(),[b.barcode,c.barcode,e.barcode].sort());
+  for(const row of [b,c,e]) assert.equal(f.docs.get(PRODUCTION_ORDERS+'/'+productionOrderId(row.barcode))?.imported,true);
+  assert.equal(f.docs.get(PRODUCTION_ORDERS+'/'+productionOrderId(d.barcode))?.dueDay,null);
+  assert.equal((await manualOrderStatus(f.db,d.barcode)).inWorksheet,false);
 });

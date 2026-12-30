@@ -1,4 +1,5 @@
 import AdminHelp from './AdminHelp';
+import ConfirmDialog from './ConfirmDialog';
 import React from "react";
 import StaffSpreadsheetPicker from "./StaffSpreadsheetPicker";
 import {
@@ -41,6 +42,7 @@ export default function StaffSpreadsheetCsv({
   save,
   disabled,
   shared = false,
+  onClear,
 }: {
   onConvert: (conversion: StaffWorkbookConversion, review: boolean) => Promise<void>;
   library: StaffPdfLibrary;
@@ -48,9 +50,11 @@ export default function StaffSpreadsheetCsv({
   save: (change: (previous: StaffWorkbookDraft | null) => StaffWorkbookDraft | null) => Promise<void>;
   disabled: boolean;
   shared?: boolean;
+  onClear?: (draft: StaffWorkbookDraft) => Promise<void>;
 }) {
   const [error, setError] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [confirmClear, setConfirmClear] = React.useState(false);
   const converting = React.useRef(false);
   const current = draft?.book.sheets[draft.sheet];
   const header = current?.rows[0] ?? [];
@@ -164,6 +168,15 @@ export default function StaffSpreadsheetCsv({
     <section className="space-y-4 rounded-2xl border border-gray-800 p-5">
       <h3 className="text-lg font-bold">{shared ? "Importar planilha XLSX" : "Converter XLSX para CSV"}</h3>
       <StaffSpreadsheetPicker format="XLSX" disabled={disabled || busy} onFile={(file) => void load(file)} />
+      {draft && <button type="button" className="ui-button ui-button--secondary ml-2" disabled={disabled || busy}
+        onClick={() => setConfirmClear(true)}>Limpar importação XLSX</button>}
+      {confirmClear && draft && <ConfirmDialog title="Limpar importação XLSX"
+        message="Remover o arquivo e os pedidos não iniciados desta importação, se houver? Etiquetas e pedidos já encaminhados ou concluídos serão preservados."
+        danger busy={busy} confirmLabel="Limpar importação" onCancel={() => setConfirmClear(false)}
+        onConfirm={() => { if (busy) return; setBusy(true); setError("");
+          void (async () => { if (onClear) await onClear(draft); else await save(current => current?.id === draft.id ? null : current); setConfirmClear(false); })()
+            .catch(error => { setError((error as Error).message); setConfirmClear(false); }).finally(() => setBusy(false));
+        }} />}
       {error && (
         <p role="alert" className="text-red-300">
           {error}

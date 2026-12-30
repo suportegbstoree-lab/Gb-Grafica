@@ -41,9 +41,9 @@ export const workshopProductionApi: WorkshopProductionApi = {
       days = { ...days, ...(await staffPdfRequest('/production/deadlines', { barcodes: codes.slice(start, start + 100) })).deadlines };
     return days;
   },
-  async importOrders(orders) {
+  async importOrders(orders, sourceId) {
     for (let start = 0; start < orders.length; start += 25)
-      await staffPdfRequest('/production/import', { orders: orders.slice(start, start + 25) });
+      await staffPdfRequest('/production/import', { orders: orders.slice(start, start + 25), ...(sourceId ? { sourceId } : {}) });
   },
   syncLabels: (input = {}) => staffPdfRequest('/production/sync-labels', input),
   reconcile: () => staffPdfRequest('/production/reconcile', {}),

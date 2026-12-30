@@ -17,6 +17,7 @@ export interface ProductionOrder {
   unitTitles?: Record<string, string>;
   buyerNote?: string;
   labelCheckout?: LabelCheckout;
+  importSource?: string; importSourceConflict?: boolean;
   imported: boolean; productionComplete: boolean; producedAt: number | null;
   // A physical confirmation is distinct from a consolidated PDF receipt.
   productionConfirmation?: { at: number; by: string; source: 'checkout' | 'manual' };
@@ -37,7 +38,7 @@ export interface WorkshopProductionApi {
   watchManualDesigns?(day: string, next: (metrics: ManualDesignMetrics) => void, error: (error: Error) => void): () => void;
   manualDetails?(day: string, metric: ManualDesignMetric, page: number, search: string): Promise<ManualDesignDetailPage>;
   deadlines?(barcodes: string[]): Promise<Record<string, string | null>>;
-  importOrders(orders: ProductionImportOrder[]): Promise<void>;
+  importOrders(orders: ProductionImportOrder[], sourceId?: string): Promise<void>;
   reconcile(): Promise<void>;
   syncLabels?(input?: { barcodes?: string[]; cursor?: string }): Promise<{ checked: number; linked: number; missing: number; next?: string }>;
   watch(day: string, next: (snapshot: ProductionSnapshot) => void, error: (error: Error) => void): () => void;

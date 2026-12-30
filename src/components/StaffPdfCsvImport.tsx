@@ -37,7 +37,8 @@ import StaffSpreadsheetCsv, { type StaffWorkbookDraft } from "./StaffSpreadsheet
 import StaffSpreadsheetPicker from "./StaffSpreadsheetPicker";
 import StaffPdfWorkbookReport from './StaffPdfWorkbookReport';
 import { restoreWorkbookRows, workbookManualRouting, type StaffWorkbookConversion, type StaffWorkbookReport } from '../lib/staffWorkbookConversion';
-import type { StaffManualOrdersApi } from '../lib/workshopManualOrders';
+import ConfirmDialog from "./ConfirmDialog";
+import type { ObservationManualWork, StaffManualOrdersApi } from '../lib/workshopManualOrders';
 import { useStaffPdfDraft } from "../services/staffPdfLocalState";
 import type { LabelCategoryApi } from "../lib/staffLabelImport";
 import { labelBarcode, type LabelMatches, type LabelOrderMatch } from "../lib/staffLabelTracking";
@@ -98,6 +99,7 @@ interface ObservedOrder {
   cells: string[];
   note: string;
   model?: { baseId: string; layoutId: string };
+  manualSent?: true;
 }
 const observationHeader = "observacoes";
 
@@ -166,6 +168,7 @@ export default function StaffPdfCsvImport({
   fallback,
   onAdd,
   onReviewQueue,
+  onFreeEdit,
   onReviseRow,
   onDeleteRows,
   onMarketplace,
@@ -192,6 +195,7 @@ export default function StaffPdfCsvImport({
   fallback: { baseId: string; layoutId: string };
   onAdd: (orders: StaffPdfCsvOrder[]) => Promise<void>;
   onReviewQueue: () => void;
+  onFreeEdit?: (work: ObservationManualWork, title: string, notes: string[], onQueued: () => Promise<void>) => Promise<void>;
   onReviseRow: (
     row: StaffPdfCsvOrder["csvRow"],
     replacement?: StaffPdfCsvOrder,
@@ -239,7 +243,7 @@ export default function StaffPdfCsvImport({
     return () => { live = false; stop?.(); window.removeEventListener("gb:manual-orders-updated", refresh); };
   }, [manualOrders, csv.ready, visible, observationsVisible, observationCodes]);
   // Preserve notes in the draft for audit/undo; the active observation list and exports exclude packed orders.
-  const observations = storedObservations.filter(order => !packedObservations.has(observationCode(order)));
+  const observations = storedObservations.filter(order => !order.manualSent && !packedObservations.has(observationCode(order)));
   const [observedEditor, setObservedEditor] = React.useState<{ id: string; edit: boolean }>();
   const observed = observations.find(order => order.id === observedEditor?.id);
   React.useEffect(() => {
@@ -261,10 +265,11 @@ export default function StaffPdfCsvImport({
   }, [reviewRequest, source]);
   const [routingError, setRoutingError] = React.useState('');
   const failedRouting = React.useRef<{ sourceId: string; orders: Parameters<StaffManualOrdersApi['recordWorksheet']>[1] } | undefined>(undefined);
+  const discardedSources = React.useRef(new Set<string>()), productionWrites = React.useRef<Promise<void>>(Promise.resolve());
   const routingWrites = React.useRef<Promise<void>>(Promise.resolve()), routingLive = React.useRef(true);
   React.useEffect(() => { routingLive.current = true; return () => { routingLive.current = false; }; }, []);
   function saveRouting(sourceId: string, orders: Parameters<StaffManualOrdersApi['recordWorksheet']>[1]) {
-    const write = routingWrites.current.catch(() => {}).then(async () => { await manualOrders?.recordWorksheet(sourceId, orders); });
+    const write = routingWrites.current.catch(() => {}).then(async () => { if (!discardedSources.current.has(sourceId)) await manualOrders?.recordWorksheet(sourceId, orders); });
     routingWrites.current = write;
     return write.then(() => { failedRouting.current = undefined; window.dispatchEvent(new Event('gb:manual-orders-updated')); }, error => { failedRouting.current = { sourceId, orders }; throw error; });
   }
@@ -528,7 +533,7 @@ export default function StaffPdfCsvImport({
   })), [productionSignature]);
   const routingSignature = JSON.stringify(worksheetRouting);
   React.useEffect(() => {
-    if (!source || source.sharedWorksheet || !csv.ready || !manualOrders || !worksheetRouting.length) return;
+    if (!source || source.sharedWorksheet || discardedSources.current.has(source.id) || !csv.ready || !manualOrders || !worksheetRouting.length) return;
     let live = true; setRoutingError('');
     const timer = setTimeout(() => {
       void saveRouting(source.id, worksheetRouting).catch(error => { if (live) setRoutingError(error.message || 'Não foi possível atualizar a separação das etiquetas.'); });
@@ -546,11 +551,15 @@ export default function StaffPdfCsvImport({
       } : current);
   }, [production, source, csv.ready, productionSignature]);
   React.useEffect(() => {
-    if (!source || source.sharedWorksheet || !csv.ready || !production || !productionData.orders.length) return;
+    if (!source || source.sharedWorksheet || discardedSources.current.has(source.id) || !csv.ready || !production || !productionData.orders.length) return;
     let live = true;
     setProductionError(''); setProductionStatus('Sincronizando pedidos com o painel de produção…');
     const timer = setTimeout(() => {
-      void production.importOrders(productionData.orders).then(() => {
+      const write = productionWrites.current.catch(() => {}).then(async () => {
+        if (!discardedSources.current.has(source.id)) await production.importOrders(productionData.orders, source.id);
+      });
+      productionWrites.current = write;
+      void write.then(() => {
         if (live) setProductionStatus(`${productionData.orders.length} pedido(s) sincronizado(s) com o painel de produção.`);
       }).catch(failure => {
         if (live) { setProductionStatus(''); setProductionError(failure.message || 'Não foi possível sincronizar a produção.'); }
@@ -823,6 +832,26 @@ export default function StaffPdfCsvImport({
         order.id === id ? (change ? [change] : []) : [order]),
     }));
   }
+  async function editObservations(ids: string[]) {
+    if (!manualOrders?.moveObservationToManual || !labels || !onFreeEdit) throw new Error("Edição livre vinculada indisponível.");
+    const selected = observations.filter(order => ids.includes(order.id));
+    const code = selected[0] && observationCode(selected[0]);
+    if (!code || selected.length !== ids.length || selected.some(order => observationCode(order) !== code))
+      throw new Error("O grupo mudou. Atualize os pedidos em observação.");
+    if (queuedBarcodes.some(barcode => labelBarcode(barcode) === code))
+      throw new Error("Este pedido já está na fila principal. Retire-o da fila antes de encaminhar à edição livre.");
+    const matches = (await labels.matchBarcodes([code]))[code] ?? [];
+    if (matches.length !== 1) throw new Error(matches.length ? "Há mais de uma etiqueta ativa para este rastreio. Resolva a duplicidade antes de editar." : "Importe a etiqueta deste pedido antes de enviar à edição livre.");
+    const { importId, revision, number } = matches[0];
+    const work = await manualOrders.moveObservationToManual({ importId, revision, number, barcode: code });
+    window.dispatchEvent(new Event("gb:manual-orders-updated"));
+    const title = selected[0].cells[selected[0].columns.reference] || code;
+    const notes = [...new Set<string>(selected.map(order => order.note).filter(Boolean))];
+    await onFreeEdit(work, title, notes, async () => {
+      await csv.save(current => ({ ...current, observations: (current.observations ?? []).map(order =>
+        observationCode(order) === code ? { ...order, manualSent: true as const } : order) }));
+    });
+  }
   async function queueObservation(id: string) {
     const order = observations.find(item => item.id === id);
     if (!order) throw new Error("Pedido em observação não encontrado.");
@@ -939,11 +968,57 @@ export default function StaffPdfCsvImport({
       `${source.name.replace(/\.csv$/i, "")}-revisado.csv`,
     );
   }
+  const [clearCsvConfirm, setClearCsvConfirm] = React.useState(false);
+  async function clearSources(ids: string[], clearWorkbookId?: string) {
+    setReading(true); setError("");
+    try {
+      const unique = [...new Set(ids)];
+      const skip = new Set<string>(queuedBarcodes.map(labelBarcode).filter(Boolean));
+      for (const order of storedObservations) { const code = observationCode(order); if (code) skip.add(code); }
+      for (const { index, row } of imported) {
+        if (added.has(index) || lockedOrigins.has(rowKey(index)) || queuedRows.has(rowKey(index))) {
+          const code = labelBarcode(getBarcode(row, index)); if (code) skip.add(code);
+        }
+      }
+      let removed = 0, preserved = 0;
+      for (const id of unique) {
+        if (source?.id === id && source.sharedWorksheet) continue; // local review, not a new import
+        if (!manualOrders?.clearImportDraft) {
+          if (manualOrders || production) throw new Error("Atualize o servidor antes de limpar os dados compartilhados.");
+          continue;
+        }
+        discardedSources.current.add(id);
+        await Promise.allSettled([routingWrites.current, productionWrites.current]);
+        const result = await manualOrders.clearImportDraft(id, [...skip], source?.id === id ? productionData.orders : []);
+        removed += result.removed.length; preserved += result.skipped.length;
+      }
+      await csv.save(current => {
+        const next = current.source && unique.includes(current.source.id) ?
+          { ...emptyDraft, observations: current.observations, ...(current.workbookReport && !clearWorkbookId ? { workbookReport: current.workbookReport } : {}) } : current;
+        return clearWorkbookId ? { ...next, workbookReport: undefined } : next;
+      });
+      await workbook.save(current => {
+        if (!current) return current;
+        if (current.id === clearWorkbookId) return null;
+        const sourceIds = Object.fromEntries(Object.entries(current.sourceIds ?? {}).filter(([, id]) => !unique.includes(id)));
+        return Object.keys(sourceIds).length === Object.keys(current.sourceIds ?? {}).length ? current : { ...current, sourceIds };
+      });
+      if (failedRouting.current && unique.includes(failedRouting.current.sourceId)) failedRouting.current = undefined;
+      setRoutingError(""); setProductionStatus(""); setProductionError(""); setTable(false); setPage(0);
+      setMessage(`Importação limpa. ${removed} pedido(s) removido(s) da produção; ${preserved} preservado(s) por vínculo, progresso ou origem não confirmada.`);
+      window.dispatchEvent(new Event("gb:manual-orders-updated"));
+    } finally { setReading(false); }
+  }
+  async function clearWorkbook(draft: StaffWorkbookDraft) {
+    const ids = Object.values(draft.sourceIds ?? {});
+    if (source?.workbookId === draft.id) ids.push(source.id);
+    await clearSources(ids, draft.id);
+  }
   return (
     <section className="space-y-4">
       <div hidden={!visible} className="space-y-4">
       {!hideWorkbook && <StaffSpreadsheetCsv onConvert={useWorkbook} library={data}
-        draft={workbook.value} save={workbook.save} disabled={block} />}
+        draft={workbook.value} save={workbook.save} disabled={block} onClear={clearWorkbook} />}
       {routingError && <p role="alert" className="text-sm text-amber-200">{routingError} A planilha foi mantida. <button type="button" className="underline" onClick={retryRouting}>Tentar atualizar etiquetas</button></p>}
       {csv.value.workbookReport && <StaffPdfWorkbookReport report={csv.value.workbookReport} disabled={block} onName={name => void csv.save(current => current.workbookReport ? { ...current, workbookReport: { ...current.workbookReport, name } } : current)} />}
       {labels && !source && workbook.value && <section aria-label="Correspondência de etiquetas" className="space-y-2 rounded-lg border border-gray-700 p-3">
@@ -1004,6 +1079,8 @@ export default function StaffPdfCsvImport({
             >
               Visualizar planilha importada
             </button>
+            <button type="button" className="ui-button ui-button--secondary ml-2"
+              onClick={() => setClearCsvConfirm(true)}>Limpar importação CSV</button>
             {!source.sharedWorksheet && <button type="button" className="ui-button ui-button--secondary ml-2"
               onClick={() => {
                 try { downloadReviewed(); }
@@ -1292,6 +1369,10 @@ export default function StaffPdfCsvImport({
         )}
       </section>
       </div>
+      {clearCsvConfirm && <ConfirmDialog title="Limpar importação CSV"
+        message={source?.sharedWorksheet ? "Limpar apenas esta revisão local? Os pedidos da planilha compartilhada e a fila serão mantidos." : "Limpar este CSV e remover do painel os pedidos ainda não iniciados pertencentes a esta importação? Etiquetas, observações, outros arquivos e lotes serão preservados."}
+        danger busy={reading} confirmLabel="Limpar importação" onCancel={() => setClearCsvConfirm(false)}
+        onConfirm={() => { if (source && !reading) void clearSources([source.id]).then(() => setClearCsvConfirm(false), failure => { setError((failure as Error).message); setClearCsvConfirm(false); }); }} />}
       {observationsVisible && observationError && <p role="alert" className="text-amber-200 text-sm">{observationError}</p>}
       {observationsVisible && <StaffPdfObservations
         disabled={block}
@@ -1307,6 +1388,7 @@ export default function StaffPdfCsvImport({
         onOpen={(id, edit) => setObservedEditor({ id, edit })}
         onRemove={updateObservation}
         onQueue={queueObservation}
+        onFreeEdit={onFreeEdit && manualOrders?.moveObservationToManual ? editObservations : undefined}
         onExport={() => exportObservations()}
       />}
       {observationsVisible && observed && <StaffPdfImportTable

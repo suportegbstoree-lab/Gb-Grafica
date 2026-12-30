@@ -563,3 +563,52 @@ test('observação desaparece com recibo real do checkout, sem recarregar e sem 
   await page.getByRole('button', { name: 'Pedidos em Observação', exact: true }).click();
   await expect(page.getByRole('rowheader')).toHaveText('OBS2');
 });
+
+test('observações do mesmo rastreio abrem uma edição composta e geram um item de fila', async ({page, request}) => {
+  test.setTimeout(90000);
+  const scope = randomUUID(), root = '/__e2e/manual/' + scope, barcode = '0001234567890000';
+  expect((await request.post(root + '/seed-label-products', {data:{number:1,quantities:[2]}})).ok()).toBe(true);
+  await page.goto('/__e2e/manual-orders?legacy&scope=' + scope);
+  await page.getByRole('button', {name:'Planilha e CSV', exact:true}).click();
+  await page.getByLabel('Arquivo CSV').setInputFiles({name:'composto.csv',mimeType:'text/csv',
+    buffer:Buffer.from('pedido_plataforma,barcode,modelo,nome,prazo_de_postagem\nOBS1,'+barcode+',Kit de teste,Ana,29/12/2026\nOBS1,'+barcode+',Kit de teste,Maria,29/12/2026')});
+  await page.getByRole('button',{name:'Visualizar planilha importada'}).click();
+  const table = page.getByRole('dialog',{name:'Planilha dos pedidos importados'});
+  for(const name of ['Ana','Maria']){
+    await table.getByTestId('import-review-order').filter({hasText:name}).getByRole('button',{name:'Adicionar observação'}).click();
+    await table.getByLabel('Observação do pedido').fill('Frase extra '+name);
+    await table.getByRole('button',{name:'Salvar observação'}).click();
+  }
+  await table.getByRole('button',{name:'Fechar',exact:true}).click();
+  await page.getByRole('button',{name:'Pedidos em Observação',exact:true}).click();
+  const send=page.getByRole('button',{name:'Mandar para edição livre'});
+  await expect(send).toHaveCount(1);
+  await expect(page.getByText('2 unidades em observação')).toBeVisible();
+  await send.click();
+  await expect(page.getByLabel('Pedido do editor livre').locator('option')).toHaveCount(2);
+  await expect(page.getByText('Frase extra Ana',{exact:true})).toBeVisible();
+  await expect(page.getByText('Frase extra Maria',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Adicionar à fila principal',exact:true}).click();
+  await expect(page.getByRole('article')).toHaveCount(1);
+  await expect(page.getByRole('article')).toContainText('4 páginas');
+  await page.getByRole('button',{name:'Pedidos em Observação',exact:true}).click();
+  await expect(page.getByText('Nenhum pedido em observação.')).toBeVisible();
+});
+
+test('limpar CSV remove somente os dados de produção da importação e mantém a etiqueta original', async ({page, request}) => {
+  const scope=randomUUID(), root='/__e2e/manual/'+scope, barcode='0001234567890000';
+  await page.goto('/__e2e/manual-orders?legacy&scope='+scope);
+  await page.getByRole('button',{name:'Planilha e CSV',exact:true}).click();
+  await page.getByLabel('Arquivo CSV').setInputFiles({name:'limpar.csv',mimeType:'text/csv',
+    buffer:Buffer.from('pedido_plataforma,barcode,modelo,nome,prazo_de_postagem\nLIMPAR,'+barcode+',Kit de teste,Ana,29/12/2026')});
+  await expect(page.getByText('1 pedido(s) sincronizado(s) com o painel de produção.')).toBeVisible();
+  await page.getByRole('button',{name:'Limpar importação CSV'}).click();
+  await page.getByRole('alertdialog').getByRole('button',{name:'Limpar importação',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Visualizar planilha importada'})).toHaveCount(0);
+  await expect.poll(async()=>{const state=await(await request.get(root+'/print-state')).json();return state.orders.find((order:any)=>order.barcode===barcode)?.imported;}).toBe(false);
+  const status=await(await request.post(root+'/library/manual-orders/lookup',{data:{barcodes:[barcode]}})).json();
+  expect(status.orders[barcode].inWorksheet).toBe(false);
+  await page.reload();
+  await page.getByRole('button',{name:'Planilha e CSV',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Visualizar planilha importada'})).toHaveCount(0);
+});

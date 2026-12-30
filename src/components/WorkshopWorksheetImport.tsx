@@ -24,8 +24,20 @@ export default function WorkshopWorksheetImport({ api, owner, disabled }: { api:
       throw new Error((error as Error).message + ' A planilha foi mantida. Tente importar novamente; os rastreios já salvos não serão duplicados.');
     }
   }
+  async function clearWorkbook(workbook: StaffWorkbookDraft) {
+    const ids = [...new Set(Object.values(workbook.sourceIds ?? {}))];
+    let removed = 0, skipped = 0;
+    for (const id of ids) {
+      if (!api.manualOrders?.clearImportDraft) throw new Error('Atualize o servidor antes de limpar os dados compartilhados.');
+      const result = await api.manualOrders.clearImportDraft(id, []);
+      removed += result.removed.length; skipped += result.skipped.length;
+    }
+    await draft.save(current => current?.id === workbook.id ? null : current);
+    setProgress(`Importação limpa. ${removed} pedido(s) removido(s) da produção; ${skipped} preservado(s).`);
+    window.dispatchEvent(new Event('gb:manual-orders-updated'));
+  }
   return <div className="space-y-2">
-    <StaffSpreadsheetCsv shared onConvert={importWorkbook} library={library} draft={draft.value} save={draft.save} disabled={disabled || !draft.ready} />
+    <StaffSpreadsheetCsv shared onConvert={importWorkbook} library={library} draft={draft.value} save={draft.save} onClear={clearWorkbook} disabled={disabled || !draft.ready} />
     {progress && <p role="status" className="text-sm text-pink-200">{progress}</p>}
     {draft.error && <p role="alert" className="text-sm text-red-300">{draft.error}</p>}
   </div>;

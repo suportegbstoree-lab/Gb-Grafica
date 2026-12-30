@@ -27,7 +27,7 @@ async function collectManualDesignMetrics(db: Firestore, input: unknown) {
   let resolve: ReturnType<typeof worksheetResolver> | undefined;
   const fetchGroup = async (codes: string[]) => {
     const [manuals, orders] = await Promise.all([
-      db.collection(MANUAL_ORDERS).where('barcode', 'in', codes).select('barcode', 'worksheetMatch', 'completedAt', 'lotCompletedAt', 'pendingManualBatchId', 'pendingManualExpiresAt', 'dueDay', 'worksheet', 'worksheetReady', 'reviewBatchId', 'reviewBatchExpiresAt').get(),
+      db.collection(MANUAL_ORDERS).where('barcode', 'in', codes).select('barcode', 'worksheetMatch', 'observationManual', 'completedAt', 'lotCompletedAt', 'pendingManualBatchId', 'pendingManualExpiresAt', 'dueDay', 'worksheet', 'worksheetReady', 'reviewBatchId', 'reviewBatchExpiresAt').get(),
       db.collection(PRODUCTION_ORDERS).where('barcode', 'in', codes).select('barcode', 'imported', 'dueDay', 'cancelled', 'packedDay', 'shippedDay', 'required', 'completed', 'productionComplete').get(),
     ]);
     return { codes, manualByCode: new Map(manuals.docs.map(doc => [doc.data().barcode, doc.data()])), orderByCode: new Map(orders.docs.map(doc => [doc.data().barcode, doc.data()])) };
@@ -38,8 +38,8 @@ async function collectManualDesignMetrics(db: Firestore, input: unknown) {
     const groups = await Promise.all(Array.from({ length: Math.min(4, Math.ceil((active.codes.length - start) / 30)) }, (_, i) => fetchGroup(active.codes.slice(start + i * 30, start + (i + 1) * 30))));
     for (const { codes, manualByCode, orderByCode } of groups) for (const code of codes) {
       const manual = manualByCode.get(code), order = orderByCode.get(code), products = active.products.get(code) ?? [];
-      if ((manual?.worksheet || products.length) && !library) { library = await batchLibrary(db); resolve = worksheetResolver(library); }
-      const route = manual?.worksheet && resolve ? worksheetRouting(manual as StoredWorksheet, order, resolve, library!.truncated, products).route : undefined;
+      if ((manual?.worksheet || manual?.observationManual || products.length) && !library) { library = await batchLibrary(db); resolve = worksheetResolver(library); }
+      const route = (manual?.worksheet || manual?.observationManual) && resolve ? worksheetRouting(manual as StoredWorksheet, order, resolve, library!.truncated, products).route : undefined;
       const labelManual = products.length && resolve && !library!.truncated ? products.some(product => !resolve!(product.sku, product.variation, product.description)) : undefined;
       const explicitManual = route ? route === 'manual' : (labelManual ?? !(typeof manual?.worksheetMatch === 'boolean' || order?.imported === true)) && !Object.keys(order?.completed ?? {}).length;
       const genericBatch = manual?.reviewBatchId && (!Number.isFinite(manual.reviewBatchExpiresAt) || manual.reviewBatchExpiresAt > Date.now());

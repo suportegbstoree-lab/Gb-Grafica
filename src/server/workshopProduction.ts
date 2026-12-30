@@ -1,3 +1,4 @@
+import { assertImportDraftActive } from './workshopImportDraft.js';
 import { preparePhysicalCompletion } from './workshopPhysicalCompletion.js';
 import { readActiveLabelIndex } from './workshopActiveLabels.js';
 import { MANUAL_ORDERS } from '../lib/workshopManualOrders.js';
@@ -34,7 +35,7 @@ export function productionBinding(input: unknown, barcode: unknown) {
   if (!validProductionUnit(input) || input.barcode !== labelBarcode(typeof barcode === 'string' ? barcode : '')) return;
   return { orderId: productionOrderId(input.barcode), unitId: hash(input.unitKey), barcode: input.barcode };
 }
-export async function importProductionOrders(db: Firestore, input: unknown, now = Date.now()) {
+export async function importProductionOrders(db: Firestore, input: unknown, now = Date.now(), sourceId?: unknown) {
   if (!Array.isArray(input) || !input.length || input.length > 25) throw new OperationsError('Importação de produção inválida.');
   const orders = input as ProductionImportOrder[];
   if (orders.some(order => !order || typeof order.barcode !== 'string' || labelBarcode(order.barcode) !== order.barcode || !order.barcode ||
@@ -47,6 +48,7 @@ export async function importProductionOrders(db: Firestore, input: unknown, now 
     new Set(orders.map(order => order.barcode)).size !== orders.length) throw new OperationsError('Dados de produção inválidos.');
   const labels = await matchLabelBarcodes(db, orders.map(order => order.barcode), true);
   await db.runTransaction(async tx => {
+    if (sourceId !== undefined) await assertImportDraftActive(db, tx, sourceId);
     const refs = orders.map(order => db.collection(PRODUCTION_ORDERS).doc(productionOrderId(order.barcode)));
     const saved = await Promise.all(refs.map(ref => tx.get(ref)));
     const shared = await Promise.all(orders.map(order => tx.get(db.collection('_workshopManualOrders').doc(productionOrderId(order.barcode)))));
@@ -58,7 +60,12 @@ export async function importProductionOrders(db: Firestore, input: unknown, now 
       for (const key of input.units) {
         try { const title = JSON.parse(key)?.[0]; if (typeof title === 'string' && title.trim()) unitTitles[hash(key)] = title.trim().slice(0, 500); } catch { /* Old imports need their original worksheet to identify units. */ }
       }
-      const order = { ...(old ?? initialOrder(input.barcode, now)), reference: input.reference,
+      const provenance = typeof sourceId === 'string' ? {
+        importSource: old?.importSource ?? sourceId,
+        ...(old?.importSourceConflict || (old?.importSource && old.importSource !== sourceId) ||
+          (old?.imported && !old.importSource && shared[index].data()?.worksheetSource !== sourceId) ? { importSourceConflict: true } : {}),
+      } : old?.importSource ? { importSourceConflict: true } : {};
+      const order = { ...(old ?? initialOrder(input.barcode, now)), ...provenance, reference: input.reference,
         unitTitles,
         ...(input.buyerNote === undefined ? {} : { buyerNote: input.buyerNote }),
         dueDay: input.dueDay, imported: true,
@@ -75,7 +82,7 @@ export async function importProductionOrders(db: Firestore, input: unknown, now 
         order.completed = { ...order.completed, [order.required[0]]: lot.lotUnboundAt };
 
       if (labels[input.barcode].length) { order.labels = labels[input.barcode]; order.cancelled = false; }
-      if (old?.imported && old.reference === order.reference && old.dueDay === order.dueDay &&
+      if (old?.imported && old.importSource === order.importSource && old.importSourceConflict === order.importSourceConflict && old.reference === order.reference && old.dueDay === order.dueDay &&
         old.marketplace === order.marketplace && old.buyerNote === order.buyerNote && old.cancelled === order.cancelled &&
         JSON.stringify(old.required) === JSON.stringify(order.required) && JSON.stringify(old.completed) === JSON.stringify(order.completed) && JSON.stringify(old.labels) === JSON.stringify(order.labels) &&
         JSON.stringify(old.unitTitles ?? {}) === JSON.stringify(unitTitles)) return;
@@ -266,7 +273,7 @@ export function workshopProductionRouter(database: () => Firestore, now = () => 
   });
   post('/import', async (req, actor) => {
     if (!actor.admin && !actor.permissions?.includes('documents.generate')) throw new OperationsError('Sem permissão para importar pedidos.', 403);
-    await importProductionOrders(database(), req.body?.orders, now());
+    await importProductionOrders(database(), req.body?.orders, now(), req.body?.sourceId);
   });
   post('/reconcile', async () => { await reconcileProduction(database(), now()); });
   post('/mark', async (req, actor) => {

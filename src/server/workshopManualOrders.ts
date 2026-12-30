@@ -1,3 +1,5 @@
+import { assertImportDraftActive, clearImportDraft } from './workshopImportDraft.js';
+import { checkManualLabel } from './workshopManualLabels.js';
 import { readActiveLabelIndex } from './workshopActiveLabels.js';
 import { matchLabelBarcodes } from './staffLabelTracking.js';
 import type { LabelProduct } from '../lib/staffLabelImport.js';
@@ -7,7 +9,7 @@ import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { OperationsError, validDay } from '../lib/operations.js';
 import { labelBarcode } from '../lib/staffLabelTracking.js';
 import { PRODUCTION_ORDERS, fulfillmentDay, productionDay, type ProductionOrder } from '../lib/workshopProduction.js';
-import { MANUAL_ORDERS, manualLabelLink, type ManualOrderStatus, type ManualWorksheetOrder } from '../lib/workshopManualOrders.js';
+import { MANUAL_ORDERS, manualLabelLink, manualMinimumPages, type ObservationManualWork, type ManualOrderStatus, type ManualWorksheetOrder } from '../lib/workshopManualOrders.js';
 import { readWorksheetLibrary } from './workshopWorksheetLibrary.js';
 import { worksheetResolver, type WorksheetLibrary } from '../lib/workshopWorksheet.js';
 import { worksheetRouting, batchLibrary, pendingManualBatch, recordSharedWorksheet, listSharedWorksheet, clearSharedWorksheet, type StoredWorksheet } from './workshopWorksheet.js';
@@ -37,9 +39,9 @@ export async function manualOrderStatus(db: Firestore, barcode: string, tx?: Tra
   if (labelProducts) products = await labelProducts();
   else await matchLabelBarcodes(db, [barcode], true, products);
   const labelItems = products.get(barcode) ?? [];
-  const models = verified?.worksheet || labelItems.length ? await (library ? library() : readWorksheetLibrary(db, tx)) : undefined;
+  const models = verified?.worksheet || verified?.observationManual || labelItems.length ? await (library ? library() : readWorksheetLibrary(db, tx)) : undefined;
   const resolve = models && worksheetResolver(models);
-  const route = verified?.worksheet && models && resolve ? worksheetRouting(verified as StoredWorksheet, order, resolve, models.truncated, labelItems).route : undefined;
+  const route = (verified?.worksheet || verified?.observationManual) && models && resolve ? worksheetRouting(verified as StoredWorksheet, order, resolve, models.truncated, labelItems).route : undefined;
   // Legacy XLSX/CSV metadata does not establish a usable mold. A valid label recipe does.
   const labelManual = labelItems.length && models && !models.truncated && resolve
     ? labelItems.some(product => !resolve(product.sku, product.variation, product.description)) : undefined;
@@ -92,6 +94,7 @@ export async function recordManualWorksheet(db: Firestore, sourceId: unknown, in
   if (orders.some(order => !order || typeof order.barcode !== 'string' || !order.barcode || labelBarcode(order.barcode) !== order.barcode || typeof order.matched !== 'boolean' || !(order.dueDay === null || validDay(order.dueDay)) || (order.marketplace !== undefined && !isStaffPdfMarketplace(order.marketplace))) || new Set(orders.map(order => order.barcode)).size !== orders.length)
     throw new OperationsError('Correspondência da planilha inválida.');
   await db.runTransaction(async tx => {
+    await assertImportDraftActive(db, tx, sourceId);
     const refs = orders.map(order => manualOrderRef(db, order.barcode)), saved = await Promise.all(refs.map(ref => tx.get(ref)));
     let changed = false;
     orders.forEach((order, index) => {
@@ -100,7 +103,8 @@ export async function recordManualWorksheet(db: Firestore, sourceId: unknown, in
       if (old?.barcode === order.barcode && old.worksheetSource === sourceId && old.worksheetMatch === true && old.dueDay === order.dueDay && (old.marketplace ?? undefined) === order.marketplace) return;
       changed = true;
       // Older tabs may send matched:false based on the base; membership is independent of that flag.
-      tx.set(refs[index], { barcode: order.barcode, worksheetSource: sourceId, worksheetMatch: true, dueDay: order.dueDay, marketplace: order.marketplace ?? null, worksheetUpdatedAt: now, worksheetUpdatedBy: actor.uid }, { merge: true });
+      tx.set(refs[index], { barcode: order.barcode, worksheetSource: sourceId,
+        ...(old?.worksheetSource && old.worksheetSource !== sourceId ? { worksheetSourceConflict: true } : {}), worksheetMatch: true, dueDay: order.dueDay, marketplace: order.marketplace ?? null, worksheetUpdatedAt: now, worksheetUpdatedBy: actor.uid }, { merge: true });
     });
     if (changed) touchManualDesigns(db, tx);
   });
@@ -188,6 +192,12 @@ export function workshopManualOrdersRouter(database: () => Firestore, now = () =
   router.post('/worksheet-list', (req, res, next) => {
     void listSharedWorksheet(database(), req.body?.cursor).then(value => res.json(value)).catch(next);
   });
+  router.post('/import-draft-clear', (req, res, next) => {
+    void clearImportDraft(database(), req.body, res.locals.user, now()).then(value => res.json(value)).catch(next);
+  });
+  router.post('/observation-manual', (req, res, next) => {
+    void moveObservationToManual(database(), req.body?.label, res.locals.user, now()).then(value => res.json(value)).catch(next);
+  });
   router.post('/worksheet-clear', (req, res, next) => {
     void clearSharedWorksheet(database(), req.body?.orders, res.locals.user, now()).then(value => res.json(value)).catch(next);
   });
@@ -195,4 +205,38 @@ export function workshopManualOrdersRouter(database: () => Firestore, now = () =
     void recordManualWorksheet(database(), req.body?.sourceId, req.body?.orders, res.locals.user, now()).then(() => res.json({ ok: true })).catch(next);
   });
   return router;
+}
+
+/** Route an entire physical order to free editing; never override another
+ * batch, a checked-out order, or an ambiguous label quantity. */
+export async function moveObservationToManual(db: Firestore, input: unknown, actor: WorkActor, now: number): Promise<ObservationManualWork> {
+  if (!actor.admin && !actor.permissions?.includes('documents.generate')) throw new OperationsError('Sem permissão para editar pedidos.', 403);
+  let link;
+  try { link = manualLabelLink(input); } catch (error) { throw new OperationsError((error as Error).message); }
+  const ref = manualOrderRef(db, link.barcode), prod = db.collection(PRODUCTION_ORDERS).doc(ref.id);
+  const lock = db.collection('_workshopCheckoutLocks').doc(ref.id);
+  const page = db.collection('_staffLabelImports').doc(link.importId).collection('versions').doc(link.revision).collection('pages').doc(String(link.number));
+  return db.runTransaction(async tx => {
+    const count = await checkManualLabel(db, link, tx);
+    try { manualMinimumPages(count); } catch (error) { throw new OperationsError((error as Error).message, 409); }
+    const [manual, production, locked, labelPage] = await Promise.all([tx.get(ref), tx.get(prod), tx.get(lock), tx.get(page)]);
+    const record = manual.data(), order = production.data(), checkout = locked.data();
+    if (order?.cancelled || order?.productionComplete || order?.packedDay || order?.shippedDay || order?.labelCheckout ||
+        Number.isFinite(order?.producedAt) || Object.keys(order?.completed ?? {}).length || Number.isFinite(record?.completedAt) ||
+        Number.isFinite(record?.lotCompletedAt) || Number.isFinite(record?.lotUnboundAt) || Object.keys(record?.worksheetReady ?? {}).length ||
+        record?.pendingManualBatchId || (record?.reviewBatchId && (!Number.isFinite(record.reviewBatchExpiresAt) || record.reviewBatchExpiresAt > now)) ||
+        checkout?.jobId || (checkout?.expiresAt ?? 0) > now)
+      throw new OperationsError('Este pedido já foi iniciado, conferido ou embalado. Continue pelo fluxo existente.', 409);
+    if (order?.required?.length && order.required.length !== count)
+      throw new OperationsError('A quantidade da planilha diverge da etiqueta. Revise o pedido completo antes de enviar à edição livre.', 409);
+    const products = labelPage.data()!.label.products as { quantity: number; description?: string; sku?: string; variation?: string }[];
+    const unitTitles = products.flatMap(item => Array.from({ length: item.quantity }, () => [item.description || item.sku, item.variation].filter(Boolean).join(' · ')));
+    if (!record?.observationManual) {
+      tx.set(ref, { barcode: link.barcode, observationManual: true, observationManualAt: now, observationManualBy: actor.uid,
+        ...(record?.worksheet ? { worksheetVersion: (record.worksheetVersion ?? 1) + 1 } : {}) }, { merge: true });
+      touchManualDesigns(db, tx);
+    }
+    const marketplace = record?.marketplace ?? order?.marketplace;
+    return { link: { ...link, unitCount: count }, unitTitles, ...(isStaffPdfMarketplace(marketplace) ? { marketplace } : {}) };
+  });
 }

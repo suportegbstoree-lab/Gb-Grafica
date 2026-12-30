@@ -68,6 +68,12 @@ export function manualOrdersClient(request = staffPdfRequest): StaffManualOrders
       }
       return result;
     },
+    async clearImportDraft(sourceId, preserve, legacyOrders = []) {
+      return request('/manual-orders/import-draft-clear', { sourceId, preserve, legacyOrders: legacyOrders.map(({barcode, units}) => ({barcode, units})) });
+    },
+    async moveObservationToManual(label) {
+      return request('/manual-orders/observation-manual', { label });
+    },
     async recordWorksheet(sourceId, orders) {
       for (let start = 0; start < orders.length; start += 25) await request('/manual-orders/worksheet', { sourceId, orders: orders.slice(start, start + 25) });
     },

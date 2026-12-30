@@ -1,3 +1,4 @@
+import { assertImportDraftActive } from './workshopImportDraft.js';
 import { FieldValue, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { OperationsError, validDay } from '../lib/operations.js';
 import { labelBarcode } from '../lib/staffLabelTracking.js';
@@ -17,7 +18,7 @@ import type { WorkActor } from './workRouter.js';
 
 const refFor = (db: Firestore, barcode: string) => db.collection(MANUAL_ORDERS).doc(productionOrderId(barcode));
 const prodFor = (db: Firestore, barcode: string) => db.collection(PRODUCTION_ORDERS).doc(productionOrderId(barcode));
-export type StoredWorksheet = { barcode: string; worksheet?: WorksheetRecord; worksheetReady?: Record<string, { batchId: string; itemId: string }>; completedAt?: number; lotUnboundAt?: number; pendingManualBatchId?: string | null; pendingManualExpiresAt?: number; worksheetVersion?: number; worksheetPending?: boolean; reviewBatchId?: string; reviewBatchExpiresAt?: number; lotCompletedAt?: number };
+export type StoredWorksheet = { barcode: string; observationManual?: boolean; worksheetDiscardedAt?: number; worksheet?: WorksheetRecord; worksheetReady?: Record<string, { batchId: string; itemId: string }>; completedAt?: number; lotUnboundAt?: number; pendingManualBatchId?: string | null; pendingManualExpiresAt?: number; worksheetVersion?: number; worksheetPending?: boolean; reviewBatchId?: string; reviewBatchExpiresAt?: number; lotCompletedAt?: number };
 type Resolver = ReturnType<typeof worksheetResolver>;
 export const pendingManualBatch = (record: StoredWorksheet | undefined, now = Date.now()) =>
   Boolean(record?.pendingManualBatchId && (!Number.isFinite(record.pendingManualExpiresAt) || record.pendingManualExpiresAt! > now));
@@ -34,6 +35,7 @@ function pendingUnits(record: StoredWorksheet, production: Partial<ProductionOrd
   });
 }
 function clearReason(record: StoredWorksheet | undefined, production: Partial<ProductionOrder> | undefined, route: WorksheetRoute, labelLinked: boolean, now: number) {
+  if (record?.observationManual) return 'O pedido foi encaminhado à edição livre.';
   if (!record?.worksheet || !record.worksheetPending || route === 'finished') return 'O pedido não está mais pendente.';
   if (pendingManualBatch(record, now) || (record.reviewBatchId && (!Number.isFinite(record.reviewBatchExpiresAt) || record.reviewBatchExpiresAt! > now)) ||
       Number.isFinite(record.completedAt) || Number.isFinite(record.lotCompletedAt) || Number.isFinite(record.lotUnboundAt) || Object.keys(record.worksheetReady ?? {}).length ||
@@ -49,6 +51,7 @@ function clearReason(record: StoredWorksheet | undefined, production: Partial<Pr
 export function worksheetRouting(record: StoredWorksheet | undefined, production: Partial<ProductionOrder> | undefined, resolve: Resolver, truncated = false, products: readonly LabelProduct[] = []): { route: WorksheetRoute; items: WorksheetSelection['items']; reason?: string } {
   if (production?.cancelled || production?.productionComplete || production?.packedDay || production?.shippedDay || Number.isFinite(record?.completedAt) ) return { route: 'finished', items: [] };
   if (pendingManualBatch(record)) return { route: 'review', items: [] };
+  if (record?.observationManual) return { route: 'manual', items: [] };
   const worksheet = record?.worksheet;
   if (!worksheet || truncated) return { route: 'review', items: [] };
   const known = new Set(worksheet.items.map(item => unitId(worksheet.barcode, item.unitKey)));
@@ -91,6 +94,7 @@ export async function recordSharedWorksheet(db: Firestore, sourceId: unknown, va
   validate(sourceId, value);
   const labels = await matchLabelBarcodes(db, value.map(o => o.barcode), true);
   await db.runTransaction(async tx => {
+    await assertImportDraftActive(db, tx, sourceId);
     const refs = value.map(o => refFor(db, o.barcode)), prods = value.map(o => prodFor(db, o.barcode));
     const [records, orders] = await Promise.all([Promise.all(refs.map(ref => tx.get(ref))), Promise.all(prods.map(ref => tx.get(ref)))]);
     let changed = false;
@@ -99,7 +103,7 @@ export async function recordSharedWorksheet(db: Firestore, sourceId: unknown, va
       const production = orders[index].data() as Omit<ProductionOrder, 'id'> | undefined;
       // Preserve the original unit identity when reimporting the same tracking code.
       // Finished/partially generated orders are immutable except for deadline/channel metadata.
-      const started = Number.isFinite(old?.completedAt) || Boolean(old?.pendingManualBatchId) || Boolean(production?.productionComplete || production?.shippedDay || production?.packedDay ||
+      const started = Boolean(old?.observationManual) || Number.isFinite(old?.completedAt) || Boolean(old?.pendingManualBatchId) || Boolean(production?.productionComplete || production?.shippedDay || production?.packedDay ||
         Object.keys(old?.worksheetReady ?? {}).length || Object.keys(production?.completed ?? {}).length);
       const items = started && old?.worksheet ? old.worksheet.items : input.items.map(({ unitKey, sku, text, variation }) => ({ unitKey, sku, text, ...(variation !== undefined ? { variation } : {}) }));
       if (started && old?.worksheet) {
@@ -254,12 +258,14 @@ export async function prepareWorksheetBatch(db: Firestore, tx: Transaction, job:
   if (!barcode) return { version: undefined, write: () => {} };
   const ref = refFor(db, barcode);
   const record = (await tx.get(ref)).data() as StoredWorksheet | undefined;
+  if (record?.observationManual) throw new OperationsError('Este pedido foi encaminhado à edição livre. Continue pelos pedidos manuais.', 409);
   if (!record?.worksheet) {
+    if (expectedVersion !== undefined) throw new OperationsError('O pedido foi removido da planilha. Importe novamente e descarte a unidade antiga da fila.', 409);
     if (!ready) {
       const current = (await tx.get(prodFor(db, barcode))).data();
+      if (record?.worksheetDiscardedAt && binding && !current?.required?.includes(binding.unitId)) throw new OperationsError('A importação deste pedido foi limpa. Remova a unidade antiga da fila.', 409);
       if (current?.packedDay || current?.shippedDay) throw new OperationsError('Este pedido já foi embalado e não está mais disponível para produção.', 409);
     }
-    if (expectedVersion !== undefined) throw new OperationsError('O pedido foi removido da planilha. Importe novamente e descarte a unidade antiga da fila.', 409);
     if (!ready && binding) {
       const products = new Map<string, LabelProduct[]>();
       await matchLabelBarcodes(db, [barcode], true, products);

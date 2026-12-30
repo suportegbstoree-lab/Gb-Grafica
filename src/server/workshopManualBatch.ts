@@ -69,8 +69,11 @@ export async function addManualBatchItem(services: ReturnType<StaffDocumentDeps[
     if (currentDocument.data()?.sha256 !== data.sha256 || JSON.stringify(currentLabel) !== JSON.stringify(label)) throw new OperationsError('O pedido mudou. Salve uma nova versão.', 409);
     await checkManualLabel(db, label, tx, pageCount);
     await checkManualOrder(db, label.barcode, tx);
-    const shared = (await tx.get(manualOrderRef(db, label.barcode))).data()?.worksheet;
-    const production = shared ? (await tx.get(db.collection(PRODUCTION_ORDERS).doc(productionOrderId(label.barcode)))).data() : undefined;
+    const record = (await tx.get(manualOrderRef(db, label.barcode))).data();
+    const shared = record?.worksheet;
+    const production = (shared || record?.observationManual) ? (await tx.get(db.collection(PRODUCTION_ORDERS).doc(productionOrderId(label.barcode)))).data() : undefined;
+    if (record?.observationManual && production?.required?.length && production.required.length !== await checkManualLabel(db, label, tx, pageCount))
+      throw new OperationsError('A quantidade da planilha mudou. Confira o pedido antes de gerar o lote.', 409);
     const productionUnits = production?.required?.map((unitId: string) => ({ barcode: label.barcode, orderId: productionOrderId(label.barcode), unitId })) ?? [];
     const parent = currentBatch.data()!, position = (parent.itemCount ?? parent.itemIds?.length ?? 0) + 1;
     const item = { ownerId: parent.ownerId, batchId, documentId, manualLabel: label, manualPageCount: pageCount,
