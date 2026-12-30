@@ -27,8 +27,8 @@ test('etiqueta sem planilha confere cada unidade, embala no painel após o recib
   assert.equal(source(f, labelOnlyBarcode).packedDay, null);
   await printed(f, job.jobId);
   const order = source(f, labelOnlyBarcode);
-  assert.equal(order.imported, false); assert.equal(order.dueDay, null); assert.equal(order.productionComplete, false); assert.equal(order.producedAt, null);
-  assert.deepEqual(order.required, []); assert.equal(order.shippedDay, null);
+  assert.equal(order.imported, false); assert.equal(order.dueDay, null); assert.equal(order.productionComplete, true); assert.equal(typeof order.producedAt, 'number');
+  assert.deepEqual(order.required, []); assert.equal(order.shippedDay, order.packedDay);
   const metrics = productionMetrics([{ ...order, id: session.orderId }], productionDay());
   assert.equal(metrics.packed, 1); assert.equal(metrics.designed, 0); assert.equal(metrics.printed, 0); assert.equal(metrics.missingDates, 0);
   const date = order.packedDay;

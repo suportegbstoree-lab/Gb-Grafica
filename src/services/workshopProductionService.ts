@@ -19,10 +19,15 @@ export const workshopProductionApi: WorkshopProductionApi = {
           const result = await staffPdfRequest('/production/manual-designs', { day });
           if (live) next(result.metrics);
         }
-      } catch { if (live) error(new Error('Não foi possível atualizar os designs manuais. Reconecte o painel para tentar novamente.')); }
+      } catch {
+        if (live) {
+          error(new Error('Não foi possível atualizar os designs manuais. Tentando novamente.'));
+          dirty = true; clearTimeout(timer); timer = setTimeout(() => void refresh(), 2000);
+        }
+      }
       finally { running = false; }
     };
-    const schedule = () => { clearTimeout(timer); timer = setTimeout(() => void refresh(), 150); };
+    const schedule = () => { clearTimeout(timer); void refresh(); };
     const stop = onSnapshot(doc(db, PRODUCTION_EVENTS, MANUAL_DESIGN_SIGNAL), { includeMetadataChanges: true }, schedule,
       () => { if (live) error(new Error('A leitura dos indicadores manuais foi recusada. Confira a conexão e o acesso ao painel.')); });
     const fallback = setInterval(schedule, 60000);
@@ -48,7 +53,7 @@ export const workshopProductionApi: WorkshopProductionApi = {
     const queries = [query(source, where('open', '==', true)), query(source, where('lastEventDay', '>=', start)), query(source, where('dueDay', '==', day))];
     const parts = new Map<number, { orders: ProductionOrder[]; cached: boolean }>();
     let activeLabels: LabelMatches | undefined, labelsRevision: unknown, labelRequest = 0, initialized = false;
-    let live = true, pending = false, running = false, retry: ReturnType<typeof setTimeout> | undefined;
+    let live = true, pending = false, running = false, retry: ReturnType<typeof setTimeout> | undefined, labelRetry: ReturnType<typeof setTimeout> | undefined;
     const failed = (failure: { code?: string }) => {
       if (live) error(new Error(failure.code === 'permission-denied'
         ? 'A leitura da produção foi recusada. Confira o acesso da sua função e se as regras do painel foram publicadas.'
@@ -63,11 +68,12 @@ export const workshopProductionApi: WorkshopProductionApi = {
       next({ orders, pending, fromCache: [...parts.values()].some(part => part.cached) });
     };
     const refreshLabels = async () => {
+      clearTimeout(labelRetry);
       const request = ++labelRequest;
       try {
         const { matches } = await staffPdfRequest('/production/active-labels', {});
         if (live && request === labelRequest) { activeLabels = matches; publish(); }
-      } catch { if (live && request === labelRequest) failed({}); }
+      } catch { if (live && request === labelRequest) { failed({}); labelRetry = setTimeout(() => void refreshLabels(), 2000); } }
     };
     const stopLabels = onSnapshot(doc(db, PRODUCTION_EVENTS, MANUAL_DESIGN_SIGNAL), { includeMetadataChanges: true }, snapshot => {
       if (snapshot.metadata.fromCache) return;
@@ -76,6 +82,8 @@ export const workshopProductionApi: WorkshopProductionApi = {
     }, failed);
     const reconnectLabels = () => void refreshLabels();
     window.addEventListener('online', reconnectLabels);
+    // Reconcile after reconnect/missed invalidation as a fallback, not the primary update mechanism.
+    const labelFallback = setInterval(reconnectLabels, 30000);
     const recover = async () => {
       if (!live || running || !pending) return;
       running = true;
@@ -97,6 +105,6 @@ export const workshopProductionApi: WorkshopProductionApi = {
       if (retry) { clearTimeout(retry); retry = undefined; }
       void recover();
     }, failed));
-    return () => { live = false; stopLabels(); window.removeEventListener('online', reconnectLabels); if (retry) clearTimeout(retry); stops.forEach(stop => stop()); };
+    return () => { live = false; stopLabels(); clearInterval(labelFallback); clearTimeout(labelRetry); window.removeEventListener('online', reconnectLabels); if (retry) clearTimeout(retry); stops.forEach(stop => stop()); };
   },
 };

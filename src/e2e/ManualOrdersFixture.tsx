@@ -19,6 +19,19 @@ export default function ManualOrdersFixture() {
     }
     const manualOrders = manualOrdersClient((path, body) => call('/library' + path, body as object));
     if (legacy) { delete manualOrders.importSharedWorksheet; delete manualOrders.listSharedWorksheet; }
+    manualOrders.watchPacked = (codes, next, error) => {
+      let active = true, busy = false;
+      const refresh = async () => {
+        if (!active || busy) return; busy = true;
+        try {
+          const status = await manualOrders.lookup(codes);
+          if (active) next(new Set(codes.filter(code => status[code]?.packedDay)));
+        } catch (failure) { if (active) error(failure as Error); }
+        finally { busy = false; }
+      };
+      void refresh(); const timer = setInterval(refresh, 200);
+      return () => { active = false; clearInterval(timer); };
+    };
     const poll = (path: string, next: (value: any) => void, error: (failure: Error) => void) => {
       let live = true;
       const read = () => void call(path).then(value => { if (live && value) next(value); }).catch(failure => { if (live) error(failure); });

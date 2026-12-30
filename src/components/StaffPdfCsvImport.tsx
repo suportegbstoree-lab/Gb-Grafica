@@ -212,9 +212,39 @@ export default function StaffPdfCsvImport({
   const csv = useStaffPdfDraft(storageOwner, "csv", emptyDraft);
   const workbook = useStaffPdfDraft<StaffWorkbookDraft | null>(storageOwner, "workbook", null);
   const { source, hasHeader, columns, overrides, codes } = csv.value;
-  const observations = csv.value.observations ?? [];
+  const storedObservations = csv.value.observations ?? [];
+  const observationCode = (order: ObservedOrder) => labelBarcode(order.production?.barcode || order.cells[order.barcodeColumn] || "");
+  const observationCodes = JSON.stringify([...new Set(storedObservations.map(observationCode).filter(Boolean))].sort());
+  const [packedObservations, setPackedObservations] = React.useState<ReadonlySet<string>>(new Set());
+  const [observationError, setObservationError] = React.useState("");
+  React.useEffect(() => {
+    if (!manualOrders || !csv.ready || !(visible || observationsVisible)) return;
+    const codes: string[] = JSON.parse(observationCodes);
+    if (!codes.length) return;
+    let live = true;
+    const publish = (packed: ReadonlySet<string>) => { if (live) { setPackedObservations(packed); setObservationError(""); } };
+    const failed = (error: Error) => { if (live) setObservationError(error.message); };
+    if (manualOrders.watchPacked) {
+      const stop = manualOrders.watchPacked(codes, publish, failed);
+      return () => { live = false; stop(); };
+    }
+    let generation = 0;
+    const refresh = () => {
+      const current = ++generation;
+      void manualOrders.lookup(codes).then(statuses => { if (current === generation) publish(new Set(codes.filter(code => statuses[code]?.packedDay))); }, failed);
+    };
+    refresh();
+    const stop = manualOrders.watchWorksheetChanges?.(refresh);
+    window.addEventListener("gb:manual-orders-updated", refresh);
+    return () => { live = false; stop?.(); window.removeEventListener("gb:manual-orders-updated", refresh); };
+  }, [manualOrders, csv.ready, visible, observationsVisible, observationCodes]);
+  // Preserve notes in the draft for audit/undo; the active observation list and exports exclude packed orders.
+  const observations = storedObservations.filter(order => !packedObservations.has(observationCode(order)));
   const [observedEditor, setObservedEditor] = React.useState<{ id: string; edit: boolean }>();
   const observed = observations.find(order => order.id === observedEditor?.id);
+  React.useEffect(() => {
+    if (observedEditor && storedObservations.some(order => order.id === observedEditor.id && packedObservations.has(observationCode(order)))) setObservedEditor(undefined);
+  }, [observedEditor, packedObservations, observationCodes]);
   const observationColumn = observed ? staffPdfObservationColumn(observed.headers) : -1;
   const noteColumn = observationColumn >= 0 ? observationColumn : observed?.headers.length ?? 0;
   const [table, setTable] = React.useState(false),
@@ -257,7 +287,7 @@ export default function StaffPdfCsvImport({
   async function reviewWorksheet(orders: WorksheetSelection[], days: string[], name: string, excluded: ReadonlySet<string>, confirmReplace: () => Promise<boolean>) {
     if (block) throw new Error("Aguarde a recuperação da revisão CSV.");
     const skip = new Set(excluded);
-    for (const order of observations) if (order.production) skip.add(worksheetUnitIdentity(order.production.barcode, order.production.unitKey));
+    for (const order of storedObservations) if (order.production) skip.add(worksheetUnitIdentity(order.production.barcode, order.production.unitKey));
     const { rows, units, models } = worksheetReview(orders, days, skip);
     if (rows.length < 2) throw new Error("Nenhum pedido pendente para revisão nos prazos selecionados.");
     // A review is a local draft, not a new import into production. Never replace
@@ -486,11 +516,11 @@ export default function StaffPdfCsvImport({
     : readProductionCsv([
     ...imported,
     ...(source?.manualRows ?? []),
-    ...observations.filter(order => order.sourceId === source?.id).map(order => ({ index: order.index, row: order.cells })),
+    ...storedObservations.filter(order => order.sourceId === source?.id).map(order => ({ index: order.index, row: order.cells })),
   ].sort((a, b) => a.index - b.index), {
     reference: columns.reference, template: columns.template, marketplace: marketplaceColumn,
     deadline: staffPdfDeadlineColumn(headers), buyerNote: staffPdfBuyerNoteColumn(headers),
-  }, getBarcode, source?.productionUnits), [source, imported, columns, marketplaceColumn, barcodeIndex, codes, observations]);
+  }, getBarcode, source?.productionUnits), [source, imported, columns, marketplaceColumn, barcodeIndex, codes, storedObservations]);
   const productionSignature = JSON.stringify(productionData.orders);
   const worksheetRouting = React.useMemo(() => productionData.orders.map(order => ({
     barcode: order.barcode, dueDay: order.dueDay, matched: true,
@@ -796,6 +826,9 @@ export default function StaffPdfCsvImport({
   async function queueObservation(id: string) {
     const order = observations.find(item => item.id === id);
     if (!order) throw new Error("Pedido em observação não encontrado.");
+    const code = observationCode(order);
+    if (code && manualOrders && (await manualOrders.lookup([code]))[code]?.packedDay)
+      throw new Error("Este pedido já foi embalado. Atualize a lista de observações.");
     const { headers, columns, cells, barcodeColumn } = order;
     const text = (cells[columns.text] || "").replace(/\r\n?/g, "\n").trim();
     const barcode = cells[barcodeColumn]?.trim() || "";
@@ -1259,6 +1292,7 @@ export default function StaffPdfCsvImport({
         )}
       </section>
       </div>
+      {observationsVisible && observationError && <p role="alert" className="text-amber-200 text-sm">{observationError}</p>}
       {observationsVisible && <StaffPdfObservations
         disabled={block}
         orders={observations.map(order => ({

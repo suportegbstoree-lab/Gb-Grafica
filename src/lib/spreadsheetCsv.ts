@@ -121,7 +121,7 @@ export function parseStaffXlsx(bytes: Uint8Array): StaffWorkbook {
       )
     : [];
   const date1904 =
-    nodes(workbook, "workbookPr")[0]?.getAttribute("date1904") === "1";
+    ["1", "true"].includes(nodes(workbook, "workbookPr")[0]?.getAttribute("date1904") ?? "");
   const formatNumber = (value: string, styleIndex: number) => {
     const n = Number(value);
     if (!Number.isFinite(n) || value === "") return value;
@@ -212,7 +212,7 @@ export function parseStaffXlsx(bytes: Uint8Array): StaffWorkbook {
                 ? value === "1"
                   ? "TRUE"
                   : "FALSE"
-                : type === "str" || type === "e"
+                : type === "str" || type === "e" || type === "d"
                   ? value
                   : formatNumber(value, Number(cell.getAttribute("s") || 0));
       }

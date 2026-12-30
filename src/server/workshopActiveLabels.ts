@@ -12,7 +12,7 @@ const cache = new WeakMap<Firestore, { revision: unknown; at: number; promise: P
 export async function readActiveLabelIndex(db: Firestore): Promise<ActiveIndex> {
   const revision = (await db.collection(PRODUCTION_EVENTS).doc(MANUAL_DESIGN_SIGNAL).get()).data()?.labelsRevision;
   const old = cache.get(db);
-  if (revision !== undefined && old?.revision === revision && Date.now() - old.at < 60000) return old.promise;
+  if (revision !== undefined && old?.revision === revision && Date.now() - old.at < 15000) return old.promise;
   const promise = (async () => {
     const headers = await db.collection('_staffLabelImports').where('state', '==', 'ready').select('revision', 'closedAt', 'name').get();
     const open = headers.docs.filter(doc => !doc.data().closedAt);

@@ -37,6 +37,8 @@ export function manualLabelLink(value: unknown): ManualLabelLink {
 export interface ManualLabelEntry { key: string; header: LabelArchiveHeader; label: ImportedLabel; title: string }
 export interface ManualOrderStatus {
   marketplace?: StaffPdfMarketplace;
+  /** Original worksheet identities, shown separately from the PDF declaration. */
+  worksheetProducts?: { sku: string; variation?: string }[];
   route?: WorksheetRoute;
   /** Manual work eligible for the pending list, including an open manual batch. */
   manualPending?: boolean;
@@ -50,13 +52,14 @@ export interface StaffManualOrdersApi {
   markMany?(labels: ManualLabelLink[], stage: 'done' | 'packed'): Promise<{ barcode: string; error?: string }[]>;
   lookup(barcodes: string[]): Promise<Record<string, ManualOrderStatus>>;
   importSharedWorksheet?(sourceId: string, orders: WorksheetOrder[], progress?: (completed: number) => void): Promise<void>;
+  watchPacked?(barcodes: string[], next: (packed: ReadonlySet<string>) => void, error: (error: Error) => void): () => void;
   watchWorksheetChanges?(refresh: (change?: { labels: boolean; library: boolean }) => void): () => void;
   listSharedWorksheet?(): Promise<WorksheetSelection[]>;
   clearSharedWorksheet?(orders: WorksheetClearTarget[]): Promise<WorksheetClearResult>;
   recordWorksheet(sourceId: string, orders: ManualWorksheetOrder[]): Promise<void>;
 }
 export function isManualPending(status: ManualOrderStatus): boolean {
-  return !status.done && (status.manualPending ?? (status.route ? status.route === 'manual' : !status.inWorksheet && !status.inBatch));
+  return !status.done && !status.packedDay && (status.manualPending ?? (status.route ? status.route === 'manual' : !status.inWorksheet && !status.inBatch));
 }
 export function manualOrderStage(entry: ManualLabelEntry, statuses: Record<string, ManualOrderStatus>, queued: ReadonlySet<string> = new Set()): 'todo' | 'done' | 'review' | 'unknown' | 'excluded' {
   const code = entry.label.tracking?.barcode;
@@ -97,9 +100,9 @@ export function filteredManualCategories(directory: LabelCategoryDirectory, entr
 }
 export const manualSearchText = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
 export type ManualLabelSort = 'name-asc' | 'deadline-asc' | 'deadline-desc';
-export function filterManualLabels(entries: ManualLabelEntry[], deadlines: Record<string, string | null>, query: string, day: string, sort: ManualLabelSort) {
+export function filterManualLabels(entries: ManualLabelEntry[], deadlines: Record<string, string | null>, query: string, day: string, sort: ManualLabelSort, statuses: Record<string, ManualOrderStatus> = {}) {
   const deadline = (entry: ManualLabelEntry) => deadlines[entry.label.tracking?.barcode ?? ''] || null;
-  return entries.filter(entry => (!day || deadline(entry) === day) && manualSearchText([entry.title, entry.label.tracking?.barcode, ...entry.label.products.map(p => p.sku)].join(' ')).includes(manualSearchText(query)))
+  return entries.filter(entry => (!day || deadline(entry) === day) && manualSearchText([entry.title, entry.label.tracking?.barcode, ...entry.label.products.flatMap(p => [p.sku, p.variation]), ...(statuses[entry.label.tracking?.barcode ?? '']?.worksheetProducts ?? []).flatMap(p => [p.sku, p.variation])].join(' ')).includes(manualSearchText(query)))
     .sort((a, b) => {
       if (sort !== 'name-asc') {
         const left = deadline(a), right = deadline(b);

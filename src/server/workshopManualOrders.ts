@@ -27,10 +27,10 @@ export async function prepareManualCompletion(db: Firestore, tx: Transaction, ba
     tx.set(ref, { barcode, ...(old?.worksheet ? { worksheetPending: false } : {}), completedAt: old?.completionSource && Number.isFinite(old.completedAt) ? Math.min(old.completedAt, Date.parse(item.completedAt)) : Date.parse(item.completedAt), lotCompletedAt: Date.parse(item.completedAt), pendingManualBatchId: null, completedBy: old?.completionSource && Number.isFinite(old.completedAt) && old.completedAt <= Date.parse(item.completedAt) ? old.completedBy ?? actor.uid : actor.uid, batchId: item.batchId, documentId: item.documentId }, { merge: true });
   };
 }
-export async function manualOrderStatus(db: Firestore, barcode: string, tx?: Transaction, library?: () => Promise<WorksheetLibrary>, labelProducts?: () => Promise<Map<string, LabelProduct[]>>): Promise<ManualOrderStatus> {
+export async function manualOrderStatus(db: Firestore, barcode: string, tx?: Transaction, library?: () => Promise<WorksheetLibrary>, labelProducts?: () => Promise<Map<string, LabelProduct[]>>, preloaded?: { manual: FirebaseFirestore.DocumentData | undefined; production: FirebaseFirestore.DocumentData | undefined }): Promise<ManualOrderStatus> {
   const refs = [manualOrderRef(db, barcode), db.collection(PRODUCTION_ORDERS).doc(productionOrderId(barcode))];
-  const [manual, production] = await Promise.all(refs.map(ref => tx ? tx.get(ref) : ref.get()));
-  const record = manual.data(), order = production.data();
+  const [record, order] = preloaded ? [preloaded.manual, preloaded.production] :
+    (await Promise.all(refs.map(ref => tx ? tx.get(ref) : ref.get()))).map(doc => doc.data());
   const verified = record?.barcode === barcode ? record : undefined;
   const marketplace = verified && 'marketplace' in verified ? verified.marketplace : order?.barcode === barcode ? order.marketplace : undefined;
   let products = new Map<string, LabelProduct[]>();
@@ -46,6 +46,7 @@ export async function manualOrderStatus(db: Firestore, barcode: string, tx?: Tra
   // The production receipt is written only after the archive exists, and checks every required unit.
   const knownOrder = order?.barcode === barcode ? order : undefined;
   const productionDone = knownOrder?.productionComplete === true && Number.isFinite(knownOrder.producedAt);
+  const packed = knownOrder && !knownOrder.cancelled ? fulfillmentDay(knownOrder) : null;
   let manualDone = Number.isFinite(verified?.completedAt);
   // Older clients marked a manual item ready before consolidation. For a retained batch, verify its archive.
   if (manualDone && !verified?.completionSource && !Number.isFinite(verified?.lotCompletedAt) && verified?.batchId) {
@@ -63,14 +64,18 @@ export async function manualOrderStatus(db: Firestore, barcode: string, tx?: Tra
   const done = Number.isFinite(completedAt);
   // A generic review batch is not proof of manual work (CSV uses it too).
   // Preserve an actual manual batch in the pending list until consolidation.
-  const manualPending = !done && !knownOrder?.cancelled && !knownOrder?.productionComplete &&
+  const manualPending = !done && !packed && !knownOrder?.cancelled && !knownOrder?.productionComplete &&
     (manualBatch || Number.isFinite(verified?.completedAt) || (!inBatch && (route ? route === 'manual' : (labelManual ?? !inWorksheet) && !Object.keys(knownOrder?.completed ?? {}).length)));
-  return { inWorksheet, manualPending, ...(route ? { route } : {}),
+  const worksheetProducts = verified?.worksheet?.items?.map((item: { sku: string; variation?: string }) =>
+    ({ sku: item.sku, ...(typeof item.variation === 'string' ? { variation: item.variation } : {}) }));
+  return { inWorksheet, manualPending, ...(route ? { route } : {}), ...(worksheetProducts?.length ? {
+    worksheetProducts: [...new Map<string, { sku: string; variation?: string }>(worksheetProducts.map((item: { sku: string; variation?: string }) => [JSON.stringify(item), item])).values()],
+  } : {}),
     ...(isStaffPdfMarketplace(marketplace) ? { marketplace } : {}),
     done, ...(knownOrder && !knownOrder.cancelled && fulfillmentDay(knownOrder) ? { packedDay: fulfillmentDay(knownOrder) } : {}),
     ...(inBatch ? { inBatch: true } : {}),
     review: Boolean(inWorksheet || inBatch || Object.keys(knownOrder?.completed ?? {}).length),
-    dueDay: verified && 'dueDay' in verified ? validDay(verified.dueDay) ? verified.dueDay : null : validDay(knownOrder?.dueDay) ? knownOrder.dueDay : null,
+    dueDay: validDay(verified?.dueDay) ? verified!.dueDay : !verified?.worksheet && validDay(knownOrder?.dueDay) ? knownOrder!.dueDay : null,
     ...(Number.isFinite(completedAt) ? { completedAt, ...(verified?.batchId ? { batchId: verified.batchId } : {}), ...(verified?.documentId ? { documentId: verified.documentId } : {}) } : {}) };
 }
 export async function checkManualOrder(db: Firestore, barcode: string, tx?: Transaction) {

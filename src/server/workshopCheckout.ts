@@ -1,5 +1,6 @@
 import { windowsSpoolReceipt, sumatraPrintReceipt } from '../lib/workshopPrintReceipt.js';
 import express from 'express';
+import { logEvent } from './observability.js';
 import { WORKSHOP_PRINT_AGENT_PACKAGE } from './workshopPrintAgentPackage.js';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
@@ -163,9 +164,10 @@ export function workshopCheckoutService(deps: Dependencies) {
     let ref = orderRef(productionOrderId(input.code));
     // Independent reads run concurrently; label/lock validation is still repeated in the transaction.
     const exactBarcode = labelBarcode(input.code);
+    const readLabels = new Map<LabelReference, unknown>();
     const [stationDoc, initial, exactMatches] = await Promise.all([
       stationRef(input.stationId).get(), ref.get(),
-      exactBarcode ? matchLabelBarcodes(db(), [exactBarcode]) : Promise.resolve({} as Record<string, LabelReference[]>),
+      exactBarcode ? matchLabelBarcodes(db(), [exactBarcode], false, undefined, readLabels) : Promise.resolve({} as Record<string, LabelReference[]>),
     ]);
     stationReady(stationDoc.data(), input.printer);
     let saved = initial.data();
@@ -177,12 +179,12 @@ export function workshopCheckoutService(deps: Dependencies) {
     }
     if (saved?.cancelled) fail('Este pedido foi cancelado. Confira a etiqueta antes de continuar.', 409);
     const barcode = saved?.barcode || exactBarcode;
-    if (barcode !== exactBarcode) matches = (await matchLabelBarcodes(db(), [barcode]))[barcode];
+    if (barcode !== exactBarcode) matches = (await matchLabelBarcodes(db(), [barcode], false, undefined, readLabels))[barcode];
     if (!matches.length && saved && fulfillmentDay(saved)) fail('Etiqueta já bipada: pedido já embalado e enviado.' + ((saved.imported ? saved.required?.length : saved.labelCheckout?.units?.length) > 1 ? ' Pertence ao pedido composto ' + (saved.reference || saved.barcode) + ' (' + saved.barcode + ').' : '') + ' Atualmente não há etiqueta ativa para reimprimir. Importe o PDF de etiquetas novamente.', 409);
     if (!matches.length) fail('Nenhum pedido com etiqueta ativa ou etiqueta avulsa corresponde a este código. Confira o rastreio completo e as importações.', 404);
     let order = { ...saved } as ProductionOrder;
     if (!saved?.imported) {
-      const manifests = await Promise.all(matches.map(async label => labelCheckoutManifest((await labelRefs(label).page.get()).data()?.label)));
+      const manifests = matches.map(label => labelCheckoutManifest(readLabels.get(label)));
       if (manifests.some(item => item.manifest !== manifests[0].manifest)) fail('Há etiquetas com produtos ou quantidades diferentes para este rastreio. Confira as importações antes de embalar.', 409);
       const parsed = manifests[0];
       const checkout = parsed;
@@ -301,11 +303,13 @@ export function workshopCheckoutService(deps: Dependencies) {
   async function print(actor: WorkActor, input: any) {
     requirePermission(actor, 'checkout.operate');
     if (!validId(input.id) || !uuid.test(input.requestId) || !validLabel(input.label) || (input.grantId !== undefined && !validId(input.grantId))) fail('Solicitação de impressão inválida.');
-    const original = session((await sessionRef(input.id).get()).data(), actor);
+    const started = performance.now();
+    const id = hash(input.id + ':' + input.requestId).slice(0, 32);
+    const [originalDoc, previousDoc] = await Promise.all([sessionRef(input.id).get(), jobRef(id).get()]);
+    const original = session(originalDoc.data(), actor);
     if (!original.labels.some(label => sameLabel(label, input.label))) fail('A etiqueta não pertence a esta conferência.');
-    const id = hash(original.id + ':' + input.requestId).slice(0, 32);
     // A lost acknowledgement retries the same operation without downloading or printing twice.
-    const previousJob = (await jobRef(id).get()).data();
+    const previousJob = previousDoc.data();
     if (previousJob?.sessionId === original.id && previousJob.ownerId === actor.uid) return { jobId: id };
     const refs = labelRefs(input.label);
     const file = deps.bucket().file(`staff-label-imports/${input.label.importId}/${input.label.revision}/${input.label.number}.pdf`);
@@ -314,21 +318,26 @@ export function workshopCheckoutService(deps: Dependencies) {
     if (!original.units.length || original.quantityReview?.length) fail('Confira as quantidades da etiqueta antes de imprimir.', 409);
     if (!input.reprint && !input.grantId && original.units.length !== 1 &&
         original.units.some(unit => !original.confirmed.includes(unit.id))) fail('Confirme cada unidade antes de imprimir. Ainda há itens pendentes.', 409);
-    const [metadata, profile, marker] = await Promise.all([
-      file.getMetadata().catch(() => fail('Não foi possível localizar o PDF da etiqueta no Firebase.', 409)),
+    const [preparedSource, profile, marker] = await Promise.all([
+      (async () => {
+        const [meta] = await file.getMetadata().catch(() => fail('Não foi possível localizar o PDF da etiqueta no Firebase.', 409));
+        const size = Number(meta.size);
+        if (meta.contentType !== 'application/pdf' || !Number.isSafeInteger(size) || size < 8 || size > MAX_PDF || !/^\d+$/.test(String(meta.generation))) fail('O arquivo da etiqueta não é válido para impressão.', 409);
+        const [source] = await deps.bucket().file(file.name, { generation: String(meta.generation) }).download();
+        return { meta, size, source };
+      })(),
       db().collection('_staffProfiles').doc(actor.uid).get(),
       db().collection('_staffPdfSettings').doc(STAFF_PDF_PACKING_MARKER_DOC).get(),
     ]);
-    const [meta] = metadata;
-    const size = Number(meta.size);
-    if (meta.contentType !== 'application/pdf' || !Number.isSafeInteger(size) || size < 8 || size > MAX_PDF || !/^\d+$/.test(String(meta.generation))) fail('O arquivo da etiqueta não é válido para impressão.', 409);
+    const { meta, size, source } = preparedSource;
     const registeredName = profile.data()?.name;
     const packerName = validStaffName(registeredName) ? registeredName.trim() : validStaffName(actor.name) ? actor.name.trim() : fail('Cadastre o nome do funcionário em Equipe antes de imprimir a etiqueta.', 409);
-    const [source] = await deps.bucket().file(file.name, { generation: String(meta.generation) }).download();
     if (source.length !== size || source.subarray(0, 5).toString() !== '%PDF-' ||
         (typeof meta.metadata?.gbPrintSha256 === 'string' && meta.metadata.gbPrintSha256 !== hash(source)))
       fail('O arquivo da etiqueta não corresponde à importação autorizada.', 409);
+    const downloadedAt = performance.now();
     const stamped = await createPackingPrintCopy(deps.bucket(), id, now(), source, packerName, original.units.length, marker.data());
+    const stampedAt = performance.now();
     const enqueue = () => db().runTransaction(async tx => {
       const value = session((await tx.get(sessionRef(input.id))).data(), actor);
       const [orderDoc, station, parent, page, existing, locked, grant, config] = await Promise.all([
@@ -363,6 +372,7 @@ export function workshopCheckoutService(deps: Dependencies) {
     });
     try {
       const result = await enqueue();
+      logEvent("info", "checkout_print_enqueue_timing", { prepareMs: Math.round(downloadedAt - started), stampAndStoreMs: Math.round(stampedAt - downloadedAt), enqueueMs: Math.round(performance.now() - stampedAt), totalMs: Math.round(performance.now() - started) });
       if (!result.createdCopy) await deletePackingPrintCopy(deps.bucket(), stamped.printCopy);
       return { jobId: result.jobId };
     } catch (error) {
@@ -492,7 +502,7 @@ export function workshopCheckoutService(deps: Dependencies) {
       }
       if (job.state !== 'queued') {
         if (job.claimDigest !== hash(input.claimToken)) return { blocked: true, job: null };
-        return { job: { id: target, printer: job.printer, sha256: job.sha256, bytes: job.bytes, state: job.state } };
+        return { job: { id: target, printer: job.printer, sha256: job.sha256, bytes: job.bytes, state: job.state }, source: job };
       }
       if (job.expiresAt <= now()) {
         const value = (await tx.get(sessionRef(job.sessionId))).data();
@@ -509,15 +519,16 @@ export function workshopCheckoutService(deps: Dependencies) {
       tx.update(jobRef(target), { state: 'claimed', claimDigest: hash(input.claimToken), leaseExpiresAt: now() + LEASE, claimedAt: now() });
       tx.update(stationRef(id), { activeJobId: target, lastSeenAt: now() });
       tx.delete(queueRef(id, job.queueKey));
-      return { job: { id: target, printer: job.printer, sha256: job.sha256, bytes: job.bytes, state: 'claimed' } };
+      return { job: { id: target, printer: job.printer, sha256: job.sha256, bytes: job.bytes, state: 'claimed' }, source: { ...job, state: 'claimed' } };
     });
     // Opt-in for newer agents. Sign only after the claim is committed; old agents
     // retain the separate /file endpoint and its existing permission checks.
-    if (input.includeFile === true && result.job && ['claimed', 'printing'].includes(result.job.state)) {
-      try { return { ...result, file: await file(id, { id: result.job.id, claimToken: input.claimToken }) }; }
+    const { source, ...publicResult } = result;
+    if (input.includeFile === true && source && publicResult.job && ['claimed', 'printing'].includes(publicResult.job.state)) {
+      try { return { ...publicResult, file: await fileForJob(source) }; }
       catch { /* The separate /file call retries and reports the actual failure. */ }
     }
-    return { ...result, file: undefined };
+    return { ...publicResult, file: undefined };
   }
   async function ownedJob(id: string, input: any) {
     if (!validId(input.id) || typeof input.claimToken !== 'string') fail('Tarefa inválida.');
@@ -528,13 +539,17 @@ export function workshopCheckoutService(deps: Dependencies) {
   async function file(id: string, input: any) {
     const job = await ownedJob(id, input);
     if (!['claimed', 'printing'].includes(job.state)) fail('A tarefa não está liberada para impressão.', 409);
-    const refs = labelRefs(job.label), [parent, page] = await Promise.all([refs.parent.get(), refs.page.get()]);
-    labelReady(parent.data(), page.data(), job.label, job.barcode);
-    // Download from Storage directly: the serverless API must not proxy large PDF bodies.
+    return fileForJob(job);
+  }
+  async function fileForJob(job: FirebaseFirestore.DocumentData) {
+    const refs = labelRefs(job.label);
+    // Download from Storage directly; sign concurrently with verification, but never return
+    // the URL unless both the authenticated claim and the current archive page are valid.
     const path = job.printCopy?.path ?? `staff-label-imports/${job.label.importId}/${job.label.revision}/${job.label.number}.pdf`;
     const generation = job.printCopy?.generation ?? job.generation;
-    const [url] = await deps.bucket().file(path, { generation })
-      .getSignedUrl({ action: 'read', version: 'v4', expires: now() + 60000, queryParams: { generation } });
+    const [parent, page, [url]] = await Promise.all([refs.parent.get(), refs.page.get(),
+      deps.bucket().file(path, { generation }).getSignedUrl({ action: 'read', version: 'v4', expires: now() + 60000, queryParams: { generation } })]);
+    labelReady(parent.data(), page.data(), job.label, job.barcode);
     return { url, bytes: job.bytes, sha256: job.sha256 };
   }
   async function start(id: string, input: any) {
@@ -591,7 +606,13 @@ export function workshopCheckoutRouter(deps: Dependencies) {
     try { requirePermission(res.locals.user, 'checkout.manage'); res.type('application/zip').attachment('gb-print-agent-windows.zip').send(Buffer.from(WORKSHOP_PRINT_AGENT_PACKAGE, 'base64')); } catch (error) { next(error); }
   });
   for (const name of ['settings', 'password', 'bypass', 'pair', 'revoke', 'scan', 'preview', 'quantities', 'confirm', 'verifyQuantity', 'print', 'refresh', 'cancel', 'resolve'] as const)
-    router.post('/' + name, (req, res, next) => { void service[name](res.locals.user, req.body ?? {}).then(result => res.json(result ?? { ok: true })).catch(next); });
+    router.post('/' + name, (req, res, next) => {
+      const started = performance.now();
+      void service[name](res.locals.user, req.body ?? {}).then(result => {
+        if (name === 'scan') logEvent('info', 'checkout_scan_timing', { totalMs: Math.round(performance.now() - started) });
+        res.json(result ?? { ok: true });
+      }).catch(next);
+    });
   return router;
 }
 export function workshopPrintAgentRouter(deps: Dependencies) {

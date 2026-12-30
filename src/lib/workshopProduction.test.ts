@@ -79,3 +79,18 @@ test('embalagens de hoje contam pedidos únicos com prazo de hoje e excluem emba
   const order = (change: Partial<ProductionOrder> = {}) => ({ imported: true, labels: [{ importId: 'active', revision: 'rev', number: 1 }], excludedLabels: [], dueDay: day, cancelled: false, packedDay: null, shippedDay: null, producedAt: null, ...change } as ProductionOrder);
   assert.equal(productionMetrics([order(), order({ productionComplete: true }), order({ packedDay: '2026-12-26' }), order({ shippedDay: day }), order({ cancelled: true }), order({ dueDay: '2026-12-26' }), order({ dueDay: null })], day).pendingPack, 2);
 });
+
+test('prazo em uma linha do pedido composto não é apagado por células vazias; divergência permanece inválida', () => {
+  const rows = (dates: string[]) => dates.map((date, index) => ({ index, row: ['P', 'A', 'Shopee', date, code] }));
+  assert.equal(readProductionCsv(rows(['', '29/12/2026', '']), cols, row => row[4]).orders[0].dueDay, '2026-12-29');
+  assert.equal(readProductionCsv(rows(['29/12/2026', '30/12/2026', '29/12/2026']), cols, row => row[4]).orders[0].dueDay, null);
+});
+test('etiqueta bipada antiga nunca retorna a designs pendentes, mesmo com metadados históricos incompletos', () => {
+  const day = '2026-12-29';
+  const order = { imported: true, labels: [{ importId: 'active', revision: 'rev', number: 1 }], excludedLabels: [], dueDay: day, cancelled: false, packedDay: day, shippedDay: day, producedAt: null, productionComplete: false } as ProductionOrder;
+  const values = productionMetrics([order], day);
+  assert.equal(values.pendingDesign, 0);
+  assert.equal(values.pendingPack, 0);
+  assert.equal(values.packed, 1);
+  assert.equal(productionMetrics([{...order, packedDay: null, shippedDay: null}], day).pendingDesign, 1);
+});

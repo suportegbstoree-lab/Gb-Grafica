@@ -322,7 +322,7 @@ export const STAFF_SHEET_FIELDS = [
   {
     key: "prazo_envio",
     label: "Prazo de envio",
-    aliases: ["prazo_de_envio", "prazo_envio", "data_limite_para_envio"],
+    aliases: ["prazo_de_envio", "prazo_envio", "data_limite_para_envio", "prazo_de_postagem", "prazo_postagem", "prazo_para_envio", "prazo_para_postagem", "data_limite_envio", "data_limite_postagem", "data_limite_de_envio", "data_limite_de_postagem", "data_limite_para_postagem", "data_maxima_de_envio", "data_maxima_de_postagem", "enviar_ate", "postar_ate", "ship_by_date", "shipping_deadline", "deadline"],
   },
   {
     key: "quantidade_itens",
@@ -374,8 +374,14 @@ const deadlineDay = 86400000;
 const saoPauloDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" });
 export function staffPdfDeadline(value: string) {
   const iso = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s]|$)/.exec(value.trim());
-  const br = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s|$)/.exec(value.trim());
-  if (!iso && !br) return undefined;
+  const br = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?:[T\s]|$)/.exec(value.trim());
+  // Some marketplace workbooks store a date as a raw Excel number without a date style.
+  // Restrict this fallback to realistic order dates; never interpret arbitrary IDs as dates.
+  if (!iso && !br) {
+    const serial = /^\d{5}(?:[.,]\d+)?$/.test(value.trim()) ? Number(value.trim().replace(',', '.')) : NaN;
+    const date = Date.UTC(1899, 11, 30) + Math.floor(serial) * deadlineDay;
+    return date >= Date.UTC(2000, 0, 1) && date < Date.UTC(2100, 0, 1) ? date : undefined;
+  }
   const [year, month, day] = (iso ? iso.slice(1) : [br![3], br![2], br![1]]).map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return undefined;

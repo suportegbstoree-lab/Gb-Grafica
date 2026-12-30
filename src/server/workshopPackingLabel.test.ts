@@ -33,3 +33,28 @@ test('limpeza de cópias usa prefixo isolado e limite temporal, sem tocar nas et
   assert.equal(deleted, 1);
   assert.deepEqual(result, { removed: 1, failed: 1 });
 });
+
+test('metadados retornados pelo upload evitam uma requisição adicional mantendo geração e hash', async () => {
+  const { createPackingPrintCopy } = await import('./workshopPackingLabel.js');
+  const pdf = await PDFDocument.create(); pdf.addPage([280, 420]);
+  const bytes = Buffer.from(await pdf.save());
+  let reads = 0;
+  const file: any = {
+    metadata: {},
+    async save(data: Buffer, options: any) {
+      this.metadata = { ...options.metadata, generation: '99', size: data.length };
+    },
+    async getMetadata() { reads++; return [this.metadata]; },
+    async delete() {},
+  };
+  const result = await createPackingPrintCopy({ file: () => file } as any, '1'.repeat(32), 1800000000000, bytes, 'João Teste', 1);
+  assert.equal(reads, 0);
+  assert.equal(result.printCopy.generation, '99');
+  assert.equal(result.sha256, file.metadata.metadata.gbPrintSha256);
+  // Provider versions which do not expose upload metadata safely fall back.
+  file.save = async function (data: Buffer, options: any) { this.metadata = {}; this.saved = { ...options.metadata, generation: '100', size: data.length }; };
+  file.getMetadata = async function () { reads++; return [this.saved]; };
+  const fallback = await createPackingPrintCopy({ file: () => file } as any, '1'.repeat(32), 1800000000000, bytes, 'João Teste', 1);
+  assert.equal(reads, 1);
+  assert.equal(fallback.printCopy.generation, '100');
+});

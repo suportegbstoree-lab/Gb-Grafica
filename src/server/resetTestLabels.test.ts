@@ -86,7 +86,10 @@ test('prévia não escreve; aplicação remove etiquetas, versões, partes, índ
 });
 
 test('limpeza invalida o cache das etiquetas ativas sem zerar o histórico dos designs feitos', async () => {
+  const packed = fixture();
+  assert.equal((await readManualDesignMetrics(packed.db, '2026-12-04')).pending, 0);
   const f = fixture();
+  f.docs.get('_workshopProductionOrders/' + productionOrderId(barcode))!.packedDay = null;
   assert.equal((await readManualDesignMetrics(f.db, '2026-12-04')).pending, 1);
   await resetLabelData(f, true, quiet);
   assert.equal((await readManualDesignMetrics(f.db, '2026-12-04')).pending, 0);

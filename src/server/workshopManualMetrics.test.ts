@@ -88,3 +88,17 @@ test('detalhes paginados usam exatamente os mesmos rastreios dos indicadores e p
   await assert.rejects(() => readManualDesignDetails(m.db, { day, metric: 'bogus', page: 0, search: '' }), /Filtro/);
   await assert.rejects(() => readManualDesignDetails(m.db, { day, metric: 'pending', page: -1, search: '' }), /Filtro/);
 });
+
+test('etiquetas novas e confirmação de embalagem invalidam indicadores mesmo com dados legados incompletos', async () => {
+  const m = memoryFirestore();
+  label(m, 1, 'PRIMEIRA');
+  await m.db.runTransaction(async tx => { touchManualDesigns(m.db, tx, true); });
+  assert.equal((await readManualDesignMetrics(m.db, day)).pending, 1);
+  label(m, 2, 'SEGUNDA');
+  await m.db.runTransaction(async tx => { touchManualDesigns(m.db, tx, true); });
+  assert.equal((await readManualDesignMetrics(m.db, day)).pending, 2);
+  m.docs.set(PRODUCTION_ORDERS + '/' + productionOrderId('SEGUNDA'), { barcode: 'SEGUNDA', packedDay: day, productionComplete: false });
+  await m.db.runTransaction(async tx => { touchManualDesigns(m.db, tx); });
+  const metrics = await readManualDesignMetrics(m.db, day);
+  assert.equal(metrics.pending, 1);
+});

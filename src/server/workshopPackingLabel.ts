@@ -35,7 +35,9 @@ export async function createPackingPrintCopy(bucket: Bucket, id: string, at: num
     const sha256 = digest(bytes);
     await file.save(bytes, { resumable: false, preconditionOpts: { ifGenerationMatch: 0 },
       metadata: { contentType: 'application/pdf', cacheControl: 'private,no-store', metadata: { gbPrintSha256: sha256 } } });
-    const [meta] = await file.getMetadata();
+    let meta = file.metadata;
+    if (!/^\d+$/.test(String(meta?.generation)) || Number(meta?.size) !== bytes.length || meta?.metadata?.gbPrintSha256 !== sha256)
+      [meta] = await file.getMetadata();
     const generation = String(meta.generation);
     if (!/^\d+$/.test(generation) || Number(meta.size) !== bytes.length) throw new Error('Não foi possível validar a cópia de impressão.');
     return { printCopy: { path, generation }, sha256, bytes: bytes.length };

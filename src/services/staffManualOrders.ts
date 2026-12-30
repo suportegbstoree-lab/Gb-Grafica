@@ -1,13 +1,25 @@
 import type { StaffManualOrdersApi } from '../lib/workshopManualOrders';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../firebase';
 import { MANUAL_DESIGN_SIGNAL } from '../lib/workshopManualMetrics';
-import { PRODUCTION_EVENTS } from '../lib/workshopProduction';
+import { PRODUCTION_EVENTS, PRODUCTION_ORDERS, fulfillmentDay, type ProductionOrder } from '../lib/workshopProduction';
 import { staffPdfRequest } from './staffPdfRequest';
 
 export function manualOrdersClient(request = staffPdfRequest): StaffManualOrdersApi {
   return {
-    ...(request === staffPdfRequest ? { watchWorksheetChanges(refresh: (change?: { labels: boolean; library: boolean }) => void) {
+    ...(request === staffPdfRequest ? { watchPacked(barcodes, next, error) {
+      const codes = [...new Set(barcodes)];
+      const groups = Array.from({length: Math.ceil(codes.length / 30)}, (_, i) => codes.slice(i * 30, i * 30 + 30));
+      if (!groups.length) { next(new Set()); return () => {}; }
+      const parts = new Map<number, string[]>();
+      let live = true;
+      const stops = groups.map((group, i) => onSnapshot(query(collection(db, PRODUCTION_ORDERS), where('barcode', 'in', group)), { includeMetadataChanges: true }, snapshot => {
+        if (!live || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+        parts.set(i, snapshot.docs.flatMap(doc => { const order = doc.data() as ProductionOrder; return !order.cancelled && fulfillmentDay(order) ? [order.barcode] : []; }));
+        if (parts.size === groups.length) next(new Set([...parts.values()].flat()));
+      }, () => { if (live) error(new Error('Não foi possível acompanhar os pedidos embalados.')); }));
+      return () => { live = false; stops.forEach(stop => stop()); };
+    }, watchWorksheetChanges(refresh: (change?: { labels: boolean; library: boolean }) => void) {
       let revision: unknown, labels: unknown, library: unknown, initialized = false;
       return onSnapshot(doc(db, PRODUCTION_EVENTS, MANUAL_DESIGN_SIGNAL), { includeMetadataChanges: true }, snapshot => {
         if (snapshot.metadata.fromCache) return;

@@ -1,7 +1,7 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { OperationsError, validDay } from '../lib/operations.js';
 import { labelBarcode } from '../lib/staffLabelTracking.js';
-import { productionDay, PRODUCTION_EVENTS, PRODUCTION_ORDERS } from '../lib/workshopProduction.js';
+import { productionDay, fulfillmentDay, PRODUCTION_EVENTS, PRODUCTION_ORDERS } from '../lib/workshopProduction.js';
 import { MANUAL_DESIGN_SIGNAL, manualDesignMetricKeys, MANUAL_DETAIL_PAGE_SIZE, type ManualDesignMetric, type ManualDesignDetailPage, type ManualDesignMetrics } from '../lib/workshopManualMetrics.js';
 import { readActiveLabelIndex } from './workshopActiveLabels.js';
 import { readWorksheetLibrary } from './workshopWorksheetLibrary.js';
@@ -12,12 +12,12 @@ import { MANUAL_ORDERS } from '../lib/workshopManualOrders.js';
 /** One order per complete tracking code. Completion history survives label retention. */
 async function collectManualDesignMetrics(db: Firestore, input: unknown) {
   if (!validDay(input)) throw new OperationsError('Data dos indicadores manuais inválida.');
-  const day = input as string, active = await readActiveLabelIndex(db);
+  const day = input as string, activeRequest = readActiveLabelIndex(db);
   const startDay = Date.parse(day + 'T12:00:00Z');
   // São Paulo calendar boundaries, derived without assuming the host timezone.
   let lower = startDay - 12 * 3600000; while (productionDay(lower) < day) lower += 3600000;
   let upper = lower + 86400000; while (productionDay(upper) === day) upper += 3600000;
-  const completed = await db.collection(MANUAL_ORDERS).where('completedAt', '>=', lower).where('completedAt', '<', upper).select('barcode', 'completedAt').get();
+  const [active, completed] = await Promise.all([activeRequest, db.collection(MANUAL_ORDERS).where('completedAt', '>=', lower).where('completedAt', '<', upper).select('barcode', 'completedAt').get()]);
   const doneCodes = new Set(completed.docs.flatMap(doc => {
     const { barcode, completedAt } = doc.data();
     return typeof barcode === 'string' && barcode && labelBarcode(barcode) === barcode && productionDay(completedAt as number) === day ? [barcode] : [];
@@ -25,14 +25,18 @@ async function collectManualDesignMetrics(db: Firestore, input: unknown) {
   const codesByMetric: Record<ManualDesignMetric, string[]> = { pending: [], doneToday: [...doneCodes], overdue: [] };
   let library: Awaited<ReturnType<typeof readWorksheetLibrary>> | undefined;
   let resolve: ReturnType<typeof worksheetResolver> | undefined;
-  for (let start = 0; start < active.codes.length; start += 30) {
-    const codes = active.codes.slice(start, start + 30);
+  const fetchGroup = async (codes: string[]) => {
     const [manuals, orders] = await Promise.all([
       db.collection(MANUAL_ORDERS).where('barcode', 'in', codes).select('barcode', 'worksheetMatch', 'completedAt', 'lotCompletedAt', 'pendingManualBatchId', 'pendingManualExpiresAt', 'dueDay', 'worksheet', 'worksheetReady', 'reviewBatchId', 'reviewBatchExpiresAt').get(),
-      db.collection(PRODUCTION_ORDERS).where('barcode', 'in', codes).select('barcode', 'imported', 'dueDay', 'cancelled', 'shippedDay', 'required', 'completed', 'productionComplete').get(),
+      db.collection(PRODUCTION_ORDERS).where('barcode', 'in', codes).select('barcode', 'imported', 'dueDay', 'cancelled', 'packedDay', 'shippedDay', 'required', 'completed', 'productionComplete').get(),
     ]);
-    const manualByCode = new Map(manuals.docs.map(doc => [doc.data().barcode, doc.data()])), orderByCode = new Map(orders.docs.map(doc => [doc.data().barcode, doc.data()]));
-    for (const code of codes) {
+    return { codes, manualByCode: new Map(manuals.docs.map(doc => [doc.data().barcode, doc.data()])), orderByCode: new Map(orders.docs.map(doc => [doc.data().barcode, doc.data()])) };
+  };
+  // Four groups at once (at most eight database queries); the old loop awaited
+  // every group in sequence even when their documents were independent.
+  for (let start = 0; start < active.codes.length; start += 120) {
+    const groups = await Promise.all(Array.from({ length: Math.min(4, Math.ceil((active.codes.length - start) / 30)) }, (_, i) => fetchGroup(active.codes.slice(start + i * 30, start + (i + 1) * 30))));
+    for (const { codes, manualByCode, orderByCode } of groups) for (const code of codes) {
       const manual = manualByCode.get(code), order = orderByCode.get(code), products = active.products.get(code) ?? [];
       if ((manual?.worksheet || products.length) && !library) { library = await batchLibrary(db); resolve = worksheetResolver(library); }
       const route = manual?.worksheet && resolve ? worksheetRouting(manual as StoredWorksheet, order, resolve, library!.truncated, products).route : undefined;
@@ -40,9 +44,9 @@ async function collectManualDesignMetrics(db: Firestore, input: unknown) {
       const explicitManual = route ? route === 'manual' : (labelManual ?? !(typeof manual?.worksheetMatch === 'boolean' || order?.imported === true)) && !Object.keys(order?.completed ?? {}).length;
       const genericBatch = manual?.reviewBatchId && (!Number.isFinite(manual.reviewBatchExpiresAt) || manual.reviewBatchExpiresAt > Date.now());
       if ((!pendingManualBatch(manual as StoredWorksheet | undefined) && (!explicitManual || genericBatch)) ||
-        Number.isFinite(manual?.completedAt) || order?.productionComplete || (Number.isFinite(manual?.lotCompletedAt) && !(order?.required?.length)) || order?.cancelled) continue;
+        Number.isFinite(manual?.completedAt) || order?.productionComplete || (Number.isFinite(manual?.lotCompletedAt) && !(order?.required?.length)) || order?.cancelled || (order && fulfillmentDay(order))) continue;
       codesByMetric.pending.push(code);
-      const due = manual && 'dueDay' in manual ? manual.dueDay : order?.dueDay;
+      const due = validDay(manual?.dueDay) ? manual!.dueDay : manual?.worksheet ? null : order?.dueDay;
       if (validDay(due) && String(due) < day) codesByMetric.overdue.push(code);
     }
   }

@@ -299,3 +299,14 @@ test("identifica notas do comprador sem confundir com nome e observações inter
   assert.equal(staffPdfBuyerNoteColumn(["Nome", "Observações"]), 1);
   assert.equal(staffPdfBuyerNoteColumn(["Nome", "SKU"]), -1);
 });
+
+test('prazo de postagem reconhece cabeçalho de marketplace, datas brasileiras e seriais Excel', async () => {
+  const { staffPdfDeadline, staffPdfDeadlineColumn } = await import('./staffPdfCsv.js');
+  const expected = Date.UTC(2026, 11, 29);
+  assert.equal(staffPdfDeadlineColumn(['SKU', 'Prazo de postagem']), 1);
+  assert.equal(staffPdfDeadlineColumn(['SKU', 'Data limite para postagem']), 1);
+  for (const value of ['29/12/2026 23:59', '29-12-2026', '29.12.2026', '2026-12-29T00:00:00Z', String((expected - Date.UTC(1899, 11, 30)) / 86400000) + '.75'])
+    assert.equal(staffPdfDeadline(value), expected, value);
+  for (const value of ['31/11/2026', '20261229', '12345', '', 'não informada'])
+    assert.equal(staffPdfDeadline(value), undefined, value);
+});

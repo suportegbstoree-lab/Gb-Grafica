@@ -30,7 +30,7 @@ export function hasActiveProductionLabel(order: ProductionOrder) {
 // In this operation packing and shipping are a single milestone. Prefer the
 // original packing date when reading historical records with divergent dates.
 export const fulfillmentDay = (order: Partial<ProductionOrder>) => order.packedDay || order.shippedDay || null;
-export const productionOpen = (order: Partial<ProductionOrder>) => !order.cancelled && (!fulfillmentDay(order) || Boolean(order.imported && !order.productionComplete));
+export const productionOpen = (order: Partial<ProductionOrder>) => !order.cancelled && !fulfillmentDay(order);
 export type ProductionStage = 'packed' | 'shipped';
 export interface ProductionSnapshot { orders: ProductionOrder[]; pending: boolean; fromCache: boolean }
 export interface WorkshopProductionApi {
@@ -77,7 +77,7 @@ export function readProductionCsv(
     } catch { /* Invalid old keys are rebuilt below. */ }
   }
   const units: Record<number, ProductionUnit> = {}, assigned = new Set<string>();
-  const notes = new Map<string, Set<string>>();
+  const notes = new Map<string, Set<string>>(), dates = new Map<string, Set<string>>(), invalidDates = new Set<string>();
   let missingBarcode = 0, missingDeadline = 0;
   for (const { row, index } of rows) {
     const code = labelBarcode(barcode(row, index));
@@ -96,15 +96,21 @@ export function readProductionCsv(
     keys.add(unitKey); used.set(group, keys);
     assigned.add(JSON.stringify([code, unitKey]));
     units[index] = { barcode: code, unitKey };
-    const deadline = staffPdfDeadline(row[columns.deadline] ?? '');
+    const dateCell = row[columns.deadline] ?? '';
+    const deadline = staffPdfDeadline(dateCell);
+    if (dateCell.trim() && deadline === undefined) invalidDates.add(code);
     const dueDay = deadline === undefined ? null : new Date(deadline).toISOString().slice(0, 10);
     if (!dueDay) missingDeadline++;
     const order = orders.get(code) ?? {
       barcode: code, reference: (row[columns.reference] ?? '').trim().slice(0, 120) || code,
       marketplace: staffPdfMarketplace(row[columns.marketplace] ?? ''), dueDay, units: [],
     };
-    // Conflicting/missing dates must not silently place an order on the wrong day.
-    if (order.dueDay !== dueDay) order.dueDay = null;
+    // A blank repeated item does not erase an identified date. Conflicting valid dates
+    // remain unresolved regardless of row order or subsequent blank cells.
+    const knownDates = dates.get(code) ?? new Set<string>();
+    if (dueDay) knownDates.add(dueDay);
+    dates.set(code, knownDates);
+    order.dueDay = !invalidDates.has(code) && knownDates.size === 1 ? [...knownDates][0] : null;
     if (columns.buyerNote !== undefined && columns.buyerNote >= 0) {
       const note = (row[columns.buyerNote] ?? '').trim().replace(/\r\n?/g, '\n');
       const unique = notes.get(code) ?? new Set<string>();
@@ -126,7 +132,7 @@ export function productionMetricOrders(orders: ProductionOrder[], day: string) {
   const produced = tracked.filter(order => order.imported && order.producedAt !== null && productionDay(order.producedAt) === day);
   return {
     today: due, designed: produced, printed: produced,
-    pendingDesign: due.filter(order => !order.productionComplete),
+    pendingDesign: due.filter(order => !order.productionComplete && !fulfillmentDay(order)),
     pendingPack: due.filter(order => !fulfillmentDay(order)),
     packed: tracked.filter(order => fulfillmentDay(order) === day),
     overdue: active.filter(order => order.dueDay && order.dueDay < day && !fulfillmentDay(order)),

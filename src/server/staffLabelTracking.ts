@@ -26,7 +26,7 @@ export function writeLabelTracking(tx:Transaction, db:Firestore, ref:LabelArchiv
 }
 
 /** Only full, active codes match. Stored references are checked against the current archive. */
-export async function matchLabelBarcodes(db:Firestore, input:unknown, openOnly = false, products?: Map<string, LabelProduct[]>):Promise<LabelMatches> {
+export async function matchLabelBarcodes(db:Firestore, input:unknown, openOnly = false, products?: Map<string, LabelProduct[]>, labels?: Map<LabelReference, unknown>):Promise<LabelMatches> {
   if (!Array.isArray(input) || input.length>30 || input.some(code=>typeof code!=="string" || !labelBarcode(code)))
     throw new OperationsError("Consulta de rastreios inválida.");
   const codes=[...new Set<string>(input.map(labelBarcode))];
@@ -51,7 +51,9 @@ export async function matchLabelBarcodes(db:Firestore, input:unknown, openOnly =
       const items = value.label.products.filter((p: any) => typeof p?.sku === 'string' && typeof p?.description === 'string' && typeof p?.variation === 'string');
       products.set(index.barcode, [...(products.get(index.barcode) ?? []), ...items]);
     }
-    return {barcode:index.barcode,ref:{importId:index.importId,revision:index.revision,number:index.number,name:header.name} as LabelReference};
+    const ref = {importId:index.importId,revision:index.revision,number:index.number,name:header.name} as LabelReference;
+    labels?.set(ref, value.label);
+    return {barcode:index.barcode,ref};
   }));
   for (const item of found) if(item) result[item.barcode].push(item.ref);
   for (const refs of Object.values(result)) refs.sort((a,b)=>a.importId.localeCompare(b.importId)||a.number-b.number);

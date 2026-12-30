@@ -529,3 +529,37 @@ test('ações de seleção marcam toda a categoria sem gerar documentos', async 
   const state = await (await request.get('/__e2e/manual/' + scope + '/inspect')).json();
   expect(state.documents).toHaveLength(0); expect(state.items).toHaveLength(0);
 });
+
+test('observação desaparece com recibo real do checkout, sem recarregar e sem perder outras observações', async ({ page, request }) => {
+  const scope = randomUUID(), root = '/__e2e/manual/' + scope, barcode = '0001234567890000';
+  await page.goto('/__e2e/manual-orders?legacy&scope=' + scope);
+  await page.getByRole('button', { name: 'Planilha e CSV', exact: true }).click();
+  await page.getByLabel('Arquivo CSV').setInputFiles({
+    name: 'pedidos.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('pedido_plataforma,barcode,modelo,nome,prazo_de_postagem\nOBS1,' + barcode + ',Kit de teste,Ana,29/12/2026\nOBS2,0001234567890001,Kit de teste,Maria,29/12/2026'),
+  });
+  await page.getByRole('button', { name: 'Visualizar planilha importada' }).click();
+  const table = page.getByRole('dialog', { name: 'Planilha dos pedidos importados' });
+  for (const reference of ['OBS1', 'OBS2']) {
+    await table.getByTestId('import-review-order').filter({ hasText: reference }).getByRole('button', { name: 'Adicionar observação' }).click();
+    await table.getByLabel('Observação do pedido').fill('Aguardar conferência');
+    await table.getByRole('button', { name: 'Salvar observação' }).click();
+  }
+  await table.getByRole('button', { name: 'Fechar', exact: true }).click();
+  await page.getByRole('button', { name: 'Pedidos em Observação', exact: true }).click();
+  const rows = page.getByRole('row').filter({ has: page.getByRole('rowheader') });
+  await expect(rows).toHaveCount(2);
+  const station = (await (await request.get(root + '/print-stations')).json())[0];
+  const scan = await request.post(root + '/library/checkout/scan', { data: { code: barcode, stationId: station.id, printer: 'Térmica teste', requestId: randomUUID() } });
+  expect(scan.ok()).toBe(true);
+  const session = await scan.json();
+  const queued = await request.post(root + '/library/checkout/print', { data: { id: session.id, requestId: randomUUID(), label: session.labels[0] } });
+  expect(queued.ok()).toBe(true);
+  await expect(rows).toHaveCount(2); // Await receipt, not merely queued.
+  expect((await request.post(root + '/finish-print', { data: { outcome: 'accepted' } })).ok()).toBe(true);
+  await expect(rows).toHaveCount(1);
+  await expect(rows.getByRole('rowheader')).toHaveText('OBS2');
+  await page.reload();
+  await page.getByRole('button', { name: 'Pedidos em Observação', exact: true }).click();
+  await expect(page.getByRole('rowheader')).toHaveText('OBS2');
+});

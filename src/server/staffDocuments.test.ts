@@ -503,10 +503,12 @@ test('pedido manual só é publicado com a etiqueta ativa e preserva o vínculo 
     const headerPath = '_staffLabelImports/' + manualLabel.importId, pagePath = headerPath + '/versions/' + manualLabel.revision + '/pages/1';
     s.memory.docs.set(headerPath, { state: 'ready', revision: manualLabel.revision });
     s.memory.docs.set(pagePath, { state: 'ready', label: { tracking: { version: 1, barcode: manualLabel.barcode } } });
-    const bytes = await pdfBytes(1), size = (await PDFDocument.load(bytes)).getPage(0).getSize();
-    const freePdf = { schemaVersion: 1, outputName: 'Caderno manual', sha256: createHash('sha256').update(bytes).digest('hex'), pages: [size], manualLabel };
+    const bytes = await pdfBytes(2), size = (await PDFDocument.load(bytes)).getPage(0).getSize();
+    const freePdf = { schemaVersion: 1, outputName: 'Caderno manual', sha256: createHash('sha256').update(bytes).digest('hex'), pages: [size, size], manualLabel };
     const requestId = '11111111-1234-4234-8234-123456789012';
     const forged = await s.call('', { requestId, freePdf: { ...freePdf, manualLabel: { ...manualLabel, barcode: 'BR000000000002X' } } }); assert.equal(forged.status, 409);
+    const incomplete = await s.call('', { requestId, freePdf }); assert.equal(incomplete.status, 409); assert.match((await incomplete.json()).error, /Quantidade da etiqueta/);
+    s.memory.docs.set(pagePath, { state: 'ready', label: { tracking: { version: 1, barcode: manualLabel.barcode }, products: [{ sku: 'CADERNO', quantity: 1 }] } });
     const response = await s.call('', { requestId, freePdf }); assert.equal(response.status, 201, await response.clone().text()); const created = await response.json();
     await s.put(created, bytes);
     const page = s.memory.docs.get(pagePath); s.memory.docs.set(pagePath, { ...page, excluded: true });

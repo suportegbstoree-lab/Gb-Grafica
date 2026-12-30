@@ -16,7 +16,7 @@ export async function preparePhysicalCompletion(db: Firestore, tx: Transaction, 
   const orderRef = db.collection(PRODUCTION_ORDERS).doc(productionOrderId(order.barcode));
   const items = products.filter(product => typeof product?.sku === 'string' && typeof product?.description === 'string' && typeof product?.variation === 'string');
   const status = order.productionComplete && Number.isFinite(order.producedAt) ? undefined :
-    await manualOrderStatus(db, order.barcode, tx, () => batchLibrary(db, tx), async () => new Map([[order.barcode, items]]));
+    await manualOrderStatus(db, order.barcode, tx, () => batchLibrary(db, tx), async () => new Map([[order.barcode, items]]), { manual: old, production: order });
   const priorDone = status?.completedAt ?? (order.productionComplete && Number.isFinite(order.producedAt) ? order.producedAt : null);
   const completedAt = priorDone ?? at;
   const completed = { ...order.completed };

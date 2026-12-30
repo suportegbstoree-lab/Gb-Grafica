@@ -15,7 +15,8 @@ test('correspondência usa o rastreio completo; planilha antiga é reconhecida e
   assert.equal((await manualOrderStatus(db, code)).inWorksheet, true);
   await assert.rejects(() => checkManualOrder(db, code), /pedido da planilha/);
   await recordManualWorksheet(db, source, [{ barcode: code, matched: false, dueDay: null }], actor, now);
-  assert.deepEqual(await manualOrderStatus(db, code), { inWorksheet: true, manualPending: false, done: false, review: true, dueDay: null });
+  // Metadados legados em branco não apagam a data válida do pedido de produção.
+  assert.deepEqual(await manualOrderStatus(db, code), { inWorksheet: true, manualPending: false, done: false, review: true, dueDay: '2026-12-03' });
   await assert.rejects(() => checkManualOrder(db, code), /pedido da planilha/);
   assert.equal((await manualOrderStatus(db, code.slice(1))).inWorksheet, false, 'Zeros fazem parte da identidade');
 });
