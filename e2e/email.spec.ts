@@ -42,6 +42,10 @@ test('campaign permission is independent and the customer settings fit on mobile
   await expect(page.getByRole('button', { name: 'Pedidos', exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/__e2e/store');
+  await expect(page.getByRole('search')).toBeVisible();
+  const account = page.locator('header summary').filter({ hasText: /^Conta$/ });
+  await expect(account).toBeVisible();
+  await account.click();
   await page.getByRole('button', { name: 'Preferências de e-mail', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Preferências de e-mail', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);

@@ -277,7 +277,7 @@ test('importação centralizada separa etiquetas por base e produz somente os pr
   const done = page.getByRole('region', { name: 'Etiquetas de Cadernos com foto' });
   await expect(done.getByText('Caderno 10', { exact: true })).toBeVisible();
   await expect(done.getByText('Caderno 2', { exact: true })).toHaveCount(0);
-  await expect(done.getByText(/Pedido Feito/)).toHaveCount(1);
+  await expect(done.locator('ol li > button').getByText(/^Pedido Feito(?: · .+)?$/)).toHaveCount(1);
 });
 
 test('Fazer planilha exporta pedidos sem etiqueta por prazo e limpa pendências selecionadas', async ({ page }) => {

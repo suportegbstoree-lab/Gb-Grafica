@@ -26,6 +26,7 @@ test('administrator creates a named role, assigns an employee name, and edits it
   await page.goto('/admin/staff');
   await page.getByLabel('Nome do novo cargo', { exact: true }).fill('Atendimento');
   await page.getByRole('button', { name: 'Criar cargo', exact: true }).click();
+  await page.getByRole('button', { name: 'Atendimento', exact: true }).click();
   const permission = page.getByRole('checkbox', { name: 'Atendimento: Gerenciar categorias', exact: true });
   await expect(permission).toBeVisible(); await permission.check();
   await page.getByRole('button', { name: 'Salvar permissões de Atendimento', exact: true }).click();

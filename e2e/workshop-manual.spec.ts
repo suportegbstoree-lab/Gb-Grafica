@@ -39,7 +39,7 @@ test('categorias recolhem, filtram, ordenam por quantidade e nome; etiquetas abr
   await expect(categories.getByRole('button', { name: /etiqueta\(s\)$/ })).toHaveCount(3);
   await page.getByRole('button', { name: /Cadernos com foto.*[12] etiqueta/ }).click();
   const labels = page.getByRole('region', { name: 'Etiquetas de Cadernos com foto' });
-  expect((await labels.locator('ol li > button').allTextContents()).map(text => text.slice(0, 10))).toEqual(['Caderno 20', 'Caderno 10']);
+  await expect(labels.locator('ol li > button > span:first-child')).toHaveText(['Caderno 2', 'Caderno 10']);
   await labels.getByLabel('Buscar etiquetas').fill('SKU1'); await expect(labels.locator('ol li > button')).toHaveCount(1);
   await labels.locator('ol li > button').click(); const preview = page.getByRole('dialog', { name: 'Prévia da etiqueta' });
   await expect(preview.locator('canvas')).toBeVisible(); await expect(page.getByTestId('free-pdf-canvas')).toHaveCount(0);
@@ -575,7 +575,7 @@ test('observações do mesmo rastreio abrem uma edição composta e geram um ite
   await page.getByRole('button',{name:'Visualizar planilha importada'}).click();
   const table = page.getByRole('dialog',{name:'Planilha dos pedidos importados'});
   for(const name of ['Ana','Maria']){
-    await table.getByTestId('import-review-order').filter({hasText:name}).getByRole('button',{name:'Adicionar observação'}).click();
+    await table.getByTestId('import-review-order').filter({has:page.getByRole('cell',{name,exact:true})}).getByRole('button',{name:'Adicionar observação'}).click();
     await table.getByLabel('Observação do pedido').fill('Frase extra '+name);
     await table.getByRole('button',{name:'Salvar observação'}).click();
   }
