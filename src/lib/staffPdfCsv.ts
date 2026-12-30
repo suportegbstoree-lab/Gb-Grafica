@@ -99,8 +99,9 @@ export function parseStaffPdfCsv(input: string, separator?: string) {
   return readStaffPdfCsv(input, separator).rows;
 }
 
-function key(value: string) {
-  return value
+// XLSX cells that are absent from the XML leave holes in a row.
+function key(value: string | undefined) {
+  return (value ?? "")
     .trim()
     .normalize("NFD")
     .replace(/\p{M}/gu, "")

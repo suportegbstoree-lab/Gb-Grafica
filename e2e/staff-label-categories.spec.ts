@@ -722,7 +722,12 @@ test("recupera rastreios das etiquetas antigas sem novo upload nem sobrescrever 
     await route.continue({postData:JSON.stringify(body)});
   });
   // Preserve the intentionally outdated fixture until manual identification is recorded.
-  await page.route("**/__e2e/uploads/*",route=>route.fulfill({status:503,body:""}));
+  let pdfReads=0, notifyDuringRecovery=false;
+  await page.route("**/__e2e/uploads/*",async route=>{
+    pdfReads++;
+    if(notifyDuringRecovery) await page.evaluate(()=>window.dispatchEvent(new Event("gb:workshop-label-matches-refresh")));
+    await route.fulfill({status:503,body:""});
+  });
   await page.goto("/__e2e/imported-labels?resume&label-store="+store);
   await expect(page.getByLabel("PDFs de etiquetas",{exact:true})).toBeEnabled();
   await page.getByLabel("PDFs de etiquetas",{exact:true}).setInputFiles({
@@ -732,10 +737,16 @@ test("recupera rastreios das etiquetas antigas sem novo upload nem sobrescrever 
   const [header]=await (await page.request.post(prefix+"/archive/list",{data:{}})).json();
   const ref={id:header.id,revision:header.revision};
   expect((await page.request.post(prefix+"/archive/identify",{data:{...ref,number:1,products:[{sku:"MANUAL",description:"Correção preservada",variation:"Rosa"}]}})).ok()).toBe(true);
+  const readsBeforeCsv=pdfReads;
   await page.goto("/__e2e/staff-pdf?resume&label-store="+store);
   await page.getByRole("button",{name:"Planilha e CSV",exact:true}).click();
   await page.getByLabel("Arquivo CSV",{exact:true}).setInputFiles({name:"pedidos.csv",mimeType:"text/csv",buffer:Buffer.from(`modelo,nome,barcode\nKit de teste,Ana,${code}`)});
   const matches=page.getByRole("region",{name:"Correspondência de etiquetas",exact:true});
+  await expect(matches).toContainText("0 de 1 pedido(s) com etiqueta localizada");
+  await expect(page.getByText("Nenhuma etiqueta localizada",{exact:true})).toBeVisible();
+  expect(pdfReads).toBe(readsBeforeCsv);
+  notifyDuringRecovery=true;
+  await matches.getByRole("button",{name:"Atualizar vínculos com etiquetas",exact:true}).click();
   await expect(matches.getByRole("alert")).toContainText("1 etiqueta(s) não puderam ser consultadas");
   await expect(page.getByText("Consulta de etiquetas incompleta",{exact:true})).toBeVisible();
   await page.unroute("**/__e2e/uploads/*");
@@ -743,6 +754,8 @@ test("recupera rastreios das etiquetas antigas sem novo upload nem sobrescrever 
   await expect(matches).toContainText("1 de 1 pedido(s) com etiqueta localizada");
   const {pages}=await (await page.request.post(prefix+"/archive/read",{data:{...ref,after:0}})).json();
   expect(pages[0].products[0].sku).toBe("MANUAL");
+  expect(pages[0].products[0].description).toBe("Correção preservada");
+  expect(pages[0].products[0].variation).toBe("Rosa");
   expect(pages[0].tracking.barcode).toBe(code);
 });
 

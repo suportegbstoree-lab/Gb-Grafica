@@ -10,6 +10,10 @@ import {
   staffSheetColumn,
   staffPdfQuantityColumn,
   staffPdfMarketplaceColumn,
+  staffPdfBarcodeColumn,
+  staffPdfVariationColumn,
+  staffPdfDeadlineColumn,
+  staffPdfObservationColumn,
   parseStaffPdfCsv,
   readStaffPdfCsv,
   resolveStaffPdfCsvModel,
@@ -260,6 +264,29 @@ test("UpSeller marketplaces use Plataformas and discard a previously selected fi
   assert.equal(staffPdfMarketplaceColumn(["Nome", "Origem*"]), -1);
   assert.equal(staffPdfMarketplaceColumn(["origem", "Plataformas"], 0), 1);
   assert.equal(staffPdfMarketplaceColumn(["nome", "origem"]), 1);
+});
+
+
+test("XLSX mapping tolerates absent cells without shifting columns or treating fiscal origin as marketplace", () => {
+  const headers = new Array<string>(11);
+  headers[0] = "Nome";
+  headers[1] = "Nº de Pedido da Plataforma";
+  headers[2] = "Modelo do SKU";
+  headers[4] = "Prazo de Envio";
+  headers[5] = "Qtd. do Produto";
+  headers[6] = "Conta da loja";
+  headers[7] = "Plataformas";
+  headers[8] = "Origem*";
+  headers[10] = "Variação";
+  assert.equal(staffPdfMarketplaceColumn(headers), 7);
+  assert.equal(staffPdfVariationColumn(headers), 10);
+  assert.equal(staffPdfBarcodeColumn(headers), -1);
+  assert.equal(staffPdfDeadlineColumn(headers), 4);
+  assert.equal(staffPdfObservationColumn(headers), -1);
+  assert.equal(staffPdfQuantityColumn(headers), 5);
+  assert.equal(staffSheetColumn("Modelo do SKU", headers.length, headers), 2);
+  assert.equal(staffSheetColumn("Conta da loja", headers.length, headers), 6);
+  assert.equal(staffSheetColumn("D", headers.length, headers), 3);
 });
 
 
