@@ -354,3 +354,18 @@ test('impressão em lote nunca reutiliza conferência aberta pelo scanner na mes
   assert.equal(f.current(previous.id).confirmed.length, 0);
   assert.equal(f.order().packedDay, null);
 });
+
+test('impressora removida após enfileirar falha a tarefa sem travar a estação nem marcar pedido enviado', async () => {
+  const f = await checkoutFixture(), task = await f.queued(), id = f.paired.stationId;
+  await f.service.heartbeat(id, { printers: ['Outra térmica'] });
+  assert.equal((await f.service.next(id, { claimToken })).job, null);
+  assert.equal(f.current(task.value.id).status, 'failed');
+  assert.match(f.current(task.value.id).error!, /impressora selecionada não está disponível/);
+  assert.equal(f.order().packedDay, null);
+  assert.equal(f.order().shippedDay, null);
+  // The next label uses a printer still installed on the same workstation.
+  const other = await f.service.scan(actor, { code: labelOnlyBarcode, stationId: id, printer: 'Outra térmica', requestId: randomUUID() });
+  for (const unit of other.units) await f.service.confirm(actor, { id: other.id, unitId: unit.id });
+  const printed = await f.service.print(actor, { id: other.id, requestId: randomUUID(), label: other.labels[0] });
+  assert.equal((await f.service.next(id, { claimToken })).job?.id, printed.jobId);
+});

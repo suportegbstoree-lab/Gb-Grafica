@@ -1,9 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import type { Auth, UserRecord } from 'firebase-admin/auth';
-import { validCorporateLocalPart, type CorporateStaffInput, type CorporateStaffInvite, type CorporateStaffStage } from '../lib/corporateStaff.js';
-import { validFullName } from '../lib/customerProfile.js';
-import { isValidAccountPassword } from '../lib/passwordPolicy.js';
+import { validCorporateLocalPart, validCorporateStaffName, validCorporateMailboxPassword, type CorporateStaffInput, type CorporateStaffInvite, type CorporateStaffStage } from '../lib/corporateStaff.js';
 import { isStaffRoleId } from '../lib/staffAccess.js';
 import { StaffAccessError } from './staffAccess.js';
 import { CLOSED_CUSTOMER_ACCOUNTS } from './customerAccountDeletion.js';
@@ -55,10 +53,10 @@ export function parseCorporateStaffInput(input: unknown): CorporateStaffInput {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new StaffAccessError(422, 'Informe os dados do funcionário.');
   const { localPart, name, role, mailboxPassword } = input as Partial<CorporateStaffInput>;
   if (Object.keys(input).some(key => !['localPart', 'name', 'role', 'mailboxPassword'].includes(key)) ||
-      !validFullName(name) || name.length > 120 || !validCorporateLocalPart(localPart) ||
+      !validCorporateStaffName(name) || !validCorporateLocalPart(localPart) ||
       !(role === 'administrator' || role === 'none' || isStaffRoleId(role)) ||
-      typeof mailboxPassword !== 'string' || mailboxPassword.length > 128 || !/^[!-~]+$/.test(mailboxPassword) || !isValidAccountPassword(mailboxPassword)) {
-    throw new StaffAccessError(422, 'Informe nome completo, endereço corporativo válido, cargo e senha de e-mail forte (12 a 128 caracteres ASCII).');
+      !validCorporateMailboxPassword(mailboxPassword)) {
+    throw new StaffAccessError(422, 'Informe nome do funcionário, endereço corporativo válido, cargo e senha de e-mail forte (12 a 128 caracteres ASCII).');
   }
   return { localPart, name: name.trim().replace(/\s+/g, ' '), role, mailboxPassword };
 }

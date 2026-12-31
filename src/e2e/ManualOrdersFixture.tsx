@@ -44,7 +44,7 @@ export default function ManualOrdersFixture() {
       watch: (id, next, error) => poll('/checkout-state/' + id, next, error),
       scan: (code, stationId, printer, requestId, fresh) => checkoutRequest('scan', { code, stationId, printer, requestId, fresh }),
       confirm: (id, unitId) => checkoutRequest('confirm', { id, unitId }),
-      print: (id, requestId, label) => checkoutRequest('print', { id, requestId, label }),
+      print: (id, requestId, label, grantId, reprint) => checkoutRequest('print', { id, requestId, label, grantId, reprint }),
       refresh: id => checkoutRequest('refresh', { id }),
       cancel: id => checkoutRequest('cancel', { id }),
     } as CheckoutApi;

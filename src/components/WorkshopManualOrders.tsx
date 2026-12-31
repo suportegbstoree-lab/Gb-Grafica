@@ -1,7 +1,7 @@
 import React from 'react';
 import { Printer } from 'lucide-react';
 import type { ManualWorkstationJob } from './FreePdfEditor';
-import ManualLabelBulkPrint from './ManualLabelBulkPrint';
+import ManualLabelBulkPrint, { type ManualPrintTarget } from './ManualLabelBulkPrint';
 import type { PersonalizationFont } from '../lib/textCustomization';
 import { staffPdfOutputName } from '../lib/staffPdf';
 import type { StaffPdfApi } from '../services/staffPdfService';
@@ -74,7 +74,7 @@ export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queue
   const [entries, setEntries] = React.useState<ManualLabelEntry[]>([]), [directory, setDirectory] = React.useState<LabelCategoryDirectory>({ categories: [], assignments: {} });
   const [marking, setMarking] = React.useState<{ entries: ManualLabelEntry[]; stage: 'done' | 'packed' }>();
   const [selection, setSelection] = React.useState<Set<string>>(new Set());
-  const [printing, setPrinting] = React.useState<ManualLabelEntry[]>();
+  const [printing, setPrinting] = React.useState<ManualPrintTarget[]>();
   const [message, setMessage] = React.useState('');
   const [editorBusy, setEditorBusy] = React.useState(false);
   const [busy, setBusy] = React.useState(false), [error, setError] = React.useState(''), [progress, setProgress] = React.useState(''), [revision, setRevision] = React.useState(0);
@@ -139,6 +139,14 @@ export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queue
   const actionable = (entry: ManualLabelEntry, stage: 'done' | 'packed') => {
     const status = statuses[entry.label.tracking?.barcode ?? ''];
     return Boolean(status && (isManualPending(status) || status.done) && (stage === 'done' ? !status.done : status.canMarkPacked !== false && !status.packedDay));
+  };
+  const isReprint = (entry: ManualLabelEntry) => Boolean(statuses[entry.label.tracking?.barcode ?? '']?.packedDay);
+  const printProblem = (entry: ManualLabelEntry) => {
+    if (!entry.label.tracking?.barcode) return 'Rastreio não identificado.';
+    if (isReprint(entry)) return ''; // Checkout revalidates the active label, manifest and existing fulfillment.
+    if (!actionable(entry, 'packed')) return 'O pedido não está disponível para embalagem.';
+    if (manualLabelUnitCount(entry.label) === null) return 'Quantidade não confirmada. Releia a quantidade do PDF ou confira no checkout.';
+    return '';
   };
   const linkFor = (entry: ManualLabelEntry): ManualLabelLink => ({
     importId: entry.header.id, revision: entry.header.revision, number: entry.label.number!, barcode: entry.label.tracking!.barcode,
@@ -212,6 +220,9 @@ export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queue
   const labels = filterManualLabels(selected?.entries ?? [], deadlines, query, '', deadlineError ? 'name-asc' : labelSort, statuses);
   const selectedLabels = labels.filter(entry => selection.has(entry.key));
   const listBusy = busy || routingBusy || Boolean(routingError);
+  const printIssues = selectedLabels.map(entry => ({ entry, reason: printProblem(entry) })).filter(item => item.reason);
+  const repeatedTracking = new Set(selectedLabels.map(entry => entry.label.tracking?.barcode)).size !== selectedLabels.length;
+  const editIssues = selectedLabels.map(entry => ({ entry, reason: !canEdit(entry) ? 'Não é um pedido manual pendente disponível para edição.' : quantityProblem(entry) })).filter(item => item.reason);
   const allSelected = labels.length > 0 && selectedLabels.length === labels.length;
   const selectionRef = React.useRef<HTMLInputElement>(null);
   React.useEffect(() => { if (selectionRef.current) selectionRef.current.indeterminate = selectedLabels.length > 0 && !allSelected; }, [selectedLabels.length, allSelected]);
@@ -241,11 +252,14 @@ export default function WorkshopManualOrders({ api, fonts, owner, onQueue, queue
           <div className="flex flex-wrap items-center gap-2">
             <button className={button + ' ui-button--primary'} disabled={listBusy || !selectedLabels.length || selectedLabels.some(entry => !canEdit(entry) || Boolean(quantityProblem(entry)))} title="Abrir uma estação por unidade das etiquetas selecionadas" onClick={() => void edit(selectedLabels)}>Editar selecionados</button>
             {api.manualOrders?.mark && <><button className={button} disabled={listBusy || !selectedLabels.length || selectedLabels.some(entry => !actionable(entry, 'done'))} onClick={() => setMarking({ entries: selectedLabels, stage: 'done' })}>Pedido Feito</button><button className={button} disabled={listBusy || !selectedLabels.length || selectedLabels.some(entry => !actionable(entry, 'packed'))} onClick={() => setMarking({ entries: selectedLabels, stage: 'packed' })}>Pedido Embalado</button></>}
-            <button className="admin-icon-action" aria-label="Imprimir etiquetas selecionadas" title="Imprimir etiquetas selecionadas e registrar embalagem e envio após o retorno da impressora" disabled={listBusy || !canOperateCheckout || !api.checkout || !selectedLabels.length || selectedLabels.some(entry => !actionable(entry, 'packed') || manualLabelUnitCount(entry.label) === null)} onClick={() => setPrinting(selectedLabels)}><Printer size={19} /></button>
+            <button className="admin-icon-action" aria-label="Imprimir etiquetas selecionadas" title="Imprimir ou reimprimir etiquetas selecionadas" disabled={listBusy || !canOperateCheckout || !api.checkout || !selectedLabels.length || printIssues.length > 0 || repeatedTracking} onClick={() => setPrinting(selectedLabels.map(entry => ({ ...entry, reprint: isReprint(entry) })))}><Printer size={19} /></button>
           </div>
         </div>
         <label className="flex items-center gap-2 text-sm"><input ref={selectionRef} type="checkbox" checked={allSelected} disabled={listBusy || !labels.length} onChange={() => setSelection(allSelected ? new Set() : new Set(labels.map(entry => entry.key)))} />Selecionar todas as etiquetas{query ? ' da busca' : ' da categoria'} · {selectedLabels.length} selecionada(s)</label>
-        {selectedLabels.length > 0 && selectedLabels.some(entry => Boolean(quantityProblem(entry)) || !canEdit(entry)) && <p className="text-xs text-gray-400">Para editar, selecione apenas pedidos manuais pendentes com quantidade confirmada.</p>}
+        {editIssues.length > 0 && <div className="space-y-1 text-xs text-gray-400"><p>Para editar, selecione apenas pedidos manuais pendentes com quantidade confirmada.</p>{editIssues.map(({ entry, reason }) => <p key={entry.key}>{entry.label.tracking?.barcode || entry.title} · {reason}</p>)}</div>}
+        {selectedLabels.length > 0 && (!canOperateCheckout || !api.checkout) && <p className="text-xs text-gray-400">Impressão indisponível: requer acesso ao checkout e uma estação de impressão.</p>}
+        {printIssues.map(({ entry, reason }) => <p className="text-xs text-amber-200" key={entry.key}>Impressão · {entry.label.tracking?.barcode || entry.title} · {reason}</p>)}
+        {repeatedTracking && <p className="text-xs text-amber-200">Selecione apenas uma etiqueta por rastreio para evitar impressão duplicada.</p>}
         {loadingDates ? <p role="status" className="text-sm text-gray-400">Consultando prazos de postagem…</p> : deadlineError ? <p role="alert" className="text-sm text-amber-200">{deadlineError} Use Atualizar pedidos manuais para tentar novamente.</p> : !shippingRange && labelSort !== 'name-asc' ? <p className="text-xs text-gray-400">Etiquetas sem prazo aparecem no fim da lista.</p> : null}
         <ol className="max-h-[60dvh] space-y-2 overflow-y-auto">{labels.map(entry => { return <li key={entry.key} className="flex items-start gap-2 rounded-lg border border-gray-700 p-1"><input className="mt-3 ml-2 shrink-0" type="checkbox" aria-label={'Selecionar ' + entry.title + ' · ' + entry.label.tracking?.barcode} checked={selection.has(entry.key)} disabled={listBusy} onChange={event => setSelection(previous => { const next = new Set(previous); if (event.target.checked) next.add(entry.key); else next.delete(entry.key); return next; })} /><button className={button + ' w-full text-left' + (manualOrderStage(entry, statuses, queued) === 'done' ? ' border-emerald-400! hover:border-emerald-300!' : manualOrderStage(entry, statuses, queued) === 'review' ? ' border-amber-400! hover:border-amber-300!' : '')} disabled={busy || routingBusy || Boolean(routingError)} onClick={() => setPreview(entry)}><span className="block break-words">{entry.title}</span><ProductMetadata entry={entry} status={statuses[entry.label.tracking?.barcode ?? '']} /><CompositionBadge entry={entry} />{manualOrderStage(entry, statuses, queued) === 'review' && <span className="mt-1 block text-xs font-semibold text-amber-300">Em revisão · aguardando conclusão do lote{queued.has(entry.label.tracking?.barcode ?? '') ? ' · Na fila principal' : ''}</span>}{statuses[entry.label.tracking?.barcode ?? '']?.packedDay && <span className="mt-1 block text-xs font-semibold text-pink-200">Pedido Embalado · {statuses[entry.label.tracking?.barcode ?? '']!.packedDay!.split('-').reverse().join('/')}</span>}{statuses[entry.label.tracking?.barcode ?? '']?.done && <span className="mt-1 block text-xs font-semibold text-emerald-300">Pedido Feito{statuses[entry.label.tracking?.barcode ?? '']?.completedAt ? ' · ' + new Date(statuses[entry.label.tracking?.barcode ?? '']!.completedAt!).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : ''}</span>}<span className="mt-1 block break-all text-xs text-pink-200">{entry.label.tracking?.barcode || 'Rastreio não identificado'}</span><span className="mt-1 block text-xs text-gray-300">{loadingDates ? 'Consultando prazo…' : deadlineError ? 'Prazo indisponível' : deadlines[entry.label.tracking?.barcode ?? ''] ? 'Postar até ' + deadlines[entry.label.tracking?.barcode ?? '']!.split('-').reverse().join('/') : 'Prazo de postagem não identificado'}</span><span className="mt-1 block break-words text-xs text-gray-400">{entry.header.name} · Página {entry.label.number} · Importada em {new Date(entry.header.importedAt).toLocaleDateString('pt-BR')}</span></button></li>; })}</ol>{!labels.length && <p className="text-sm text-gray-400">Nenhuma etiqueta encontrada nesta categoria.</p>}
       </section>}

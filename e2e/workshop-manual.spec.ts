@@ -509,6 +509,27 @@ test('imprimir seleção envia uma etiqueta por rastreio e só conclui com recib
   await expect(page.getByRole('region', { name: 'Impressões de etiquetas' })).toContainText('Falha de impressão');
   await page.getByLabel('Situação do pedido').selectOption('packed');
   await expect(category.locator('ol li')).toHaveCount(1);
+  const before = state.orders.find(order => order.packedDay);
+  await category.getByRole('checkbox', { name: /Selecionar todas as etiquetas/ }).check();
+  await expect(category.getByRole('button', { name: 'Editar selecionados' })).toBeDisabled();
+  await expect(category.getByRole('button', { name: 'Pedido Embalado', exact: true })).toBeDisabled();
+  await category.getByRole('button', { name: 'Imprimir etiquetas selecionadas' }).click();
+  await expect(dialog.getByText(/reimpressão\(ões\) de pedido/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Imprimir 1 etiqueta(s)' })).toBeDisabled();
+  await dialog.getByRole('checkbox', { name: /Confirmo a reimpressão/ }).check();
+  await dialog.getByRole('button', { name: 'Imprimir 1 etiqueta(s)' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Impressões de etiquetas' })).toContainText('Aguardando impressão');
+  state = await (await request.get(root + '/print-state')).json();
+  expect(state.jobs).toHaveLength(3);
+  expect(state.jobs.filter(job => job.reprint)).toHaveLength(1);
+  expect((await request.post(root + '/finish-print', { data: { outcome: 'accepted' } })).ok()).toBe(true);
+  state = await (await request.get(root + '/print-state')).json();
+  const after = state.orders.find(order => order.barcode === before.barcode);
+  expect(after.packedDay).toEqual(before.packedDay);
+  expect(after.shippedDay).toEqual(before.shippedDay);
+  expect(after.producedAt).toEqual(before.producedAt);
+  await expect(page.getByRole('region', { name: 'Impressões de etiquetas' })).not.toContainText('Aguardando impressão');
 });
 
 test('ações de seleção marcam toda a categoria sem gerar documentos', async ({ page, request }) => {
@@ -611,4 +632,44 @@ test('limpar CSV remove somente os dados de produção da importação e mantém
   await page.reload();
   await page.getByRole('button',{name:'Planilha e CSV',exact:true}).click();
   await expect(page.getByRole('button',{name:'Visualizar planilha importada'})).toHaveCount(0);
+});
+
+
+test('pedidos feitos permitem seleção mista de primeira impressão e reimpressão com confirmação explícita', async ({ page, request }) => {
+  const scope = await open(page), root = '/__e2e/manual/' + scope;
+  expect((await request.post(root + '/seed-label-products', { data: { number: 2, quantities: [2] } })).ok()).toBe(true);
+  await page.getByRole('button', { name: 'Atualizar pedidos manuais' }).click();
+  await page.getByRole('button', { name: /^Cadernos com foto/ }).click();
+  const category = page.getByRole('region', { name: 'Etiquetas de Cadernos com foto' });
+  await category.getByRole('checkbox', { name: /Selecionar todas as etiquetas/ }).check();
+  await category.getByRole('button', { name: 'Pedido Feito', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect(category.locator('ol li')).toHaveCount(0);
+  await page.getByLabel('Situação do pedido').selectOption('done');
+  await expect(category.locator('ol li')).toHaveCount(2);
+  await category.locator('ol li').getByRole('checkbox').first().check();
+  await category.getByRole('button', { name: 'Pedido Embalado', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect(category.locator('ol li').filter({ hasText: 'Pedido Embalado ·' })).toHaveCount(1);
+  await category.getByRole('checkbox', { name: /Selecionar todas as etiquetas/ }).check();
+  await expect(category.getByRole('button', { name: 'Editar selecionados' })).toBeDisabled();
+  await expect(category.getByRole('button', { name: 'Imprimir etiquetas selecionadas' })).toBeEnabled();
+  await category.getByRole('button', { name: 'Imprimir etiquetas selecionadas' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Imprimir etiquetas selecionadas' });
+  await expect(dialog.getByText(/1 nova\(s\) impressão/)).toBeVisible();
+  await expect(dialog.getByText(/1 reimpressão/)).toBeVisible();
+  await dialog.getByLabel('Estação de impressão').selectOption({ label: 'Embalagem teste' });
+  await dialog.getByLabel('Impressora de etiquetas').selectOption({ label: 'Térmica teste' });
+  await dialog.getByRole('checkbox', { name: /Confirmo a reimpressão/ }).check();
+  await dialog.getByRole('button', { name: 'Imprimir 2 etiqueta(s)' }).click();
+  await expect(dialog).toHaveCount(0);
+  let state = await (await request.get(root + '/print-state')).json();
+  expect(state.jobs).toHaveLength(2);
+  expect(state.jobs.map(job => job.reprint).sort()).toEqual([false, true]);
+  expect(state.jobs.map(job => job.itemCount).sort()).toEqual([1, 2]);
+  const before = state.orders.find(order => order.packedDay);
+  for (let index = 0; index < 2; index++) expect((await request.post(root + '/finish-print', { data: { outcome: 'accepted' } })).ok()).toBe(true);
+  state = await (await request.get(root + '/print-state')).json();
+  expect(state.orders.filter(order => order.packedDay)).toHaveLength(2);
+  expect(state.orders.find(order => order.barcode === before.barcode).producedAt).toEqual(before.producedAt);
 });

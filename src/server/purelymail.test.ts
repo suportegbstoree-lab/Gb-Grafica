@@ -61,3 +61,10 @@ test('read endpoints check exact mailbox, owned domain and list; delete uses ful
     return Response.json({ result: {} });
   });
 });
+
+test('invalidUserName identifies the mailbox address and does not blame the manually chosen password', async () => {
+  await assert.rejects(createPurelymailMailbox('token','gblgrafica.com.br','teste','SenhaManual1#Teste', async () =>
+    Response.json({ type: 'error', code: 'invalidUserName', message: 'private detail' })),
+    (error: unknown) => error instanceof PurelymailError && !error.uncertain &&
+      error.message.includes('nome de usuário da caixa') && !error.message.includes('senha') && !error.message.includes('private detail'));
+});

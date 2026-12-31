@@ -46,8 +46,12 @@ function fixture() {
   return { deps, docs, calls, accounts, identity };
 }
 test('corporate input refuses other domains, aliases, invalid role and weak password', () => {
-  for (const change of [{ localPart: 'ana@evil.com' }, { localPart: 'ana+alias' }, { localPart: '../ana' }, { role: 'root' }, { mailboxPassword: 'weak' }, { name: 'Ana' }, { domain: 'another.com' }]) assert.throws(() => parseCorporateStaffInput({ ...input, ...change }));
+  for (const change of [{ localPart: 'ana@evil.com' }, { localPart: 'ana+alias' }, { localPart: '../ana' }, { role: 'root' }, { mailboxPassword: 'weak' }, { name: ' ' }, { name: '123' }, { name: 'Ana\nSilva' }, { domain: 'another.com' }]) assert.throws(() => parseCorporateStaffInput({ ...input, ...change }));
   assert.equal(parseCorporateStaffInput(input).localPart, 'ana');
+  const manual = 'SenhaManual1#Teste';
+  assert.deepEqual(parseCorporateStaffInput({ ...input, name: ' Eduardo ', mailboxPassword: manual }),
+    { ...input, name: 'Eduardo', mailboxPassword: manual });
+  assert.equal(parseCorporateStaffInput({ ...input, name: 'Érica' }).name, 'Érica');
 });
 test('creates mailbox and unverified Firebase user once, never persists credentials, then grants only to verified reserved UID', async () => {
   const { deps, docs, calls, identity } = fixture();
@@ -137,4 +141,16 @@ test('manual resubmission of an ambiguous attempt requires complete provider lis
   deps.listMailboxes = async () => [];
   assert.equal((await provisionCorporateStaff(deps, 'creator', input)).stage, 'awaiting-activation');
   assert.equal(calls.mail, 1);
+});
+
+test('a single name and typed mailbox password reach the provider unchanged; credentials are not persisted', async () => {
+  const { deps, docs } = fixture();
+  const password = 'SenhaManual1#Teste';
+  deps.createMailbox = async (localPart, received) => {
+    assert.equal(localPart, input.localPart); assert.equal(received, password);
+  };
+  const result = await provisionCorporateStaff(deps, 'creator', { ...input, name: 'Eduardo', mailboxPassword: password });
+  assert.equal(result.name, 'Eduardo');
+  assert.ok(!JSON.stringify([...docs]).includes(password));
+  assert.ok(!JSON.stringify(result).includes(password));
 });

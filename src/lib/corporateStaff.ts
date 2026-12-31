@@ -1,3 +1,6 @@
+import { validStaffName } from './staffAccess.js';
+import { isValidAccountPassword } from './passwordPolicy.js';
+
 export const CORPORATE_DOMAIN = 'gblgrafica.com.br';
 
 export type CorporateStaffStage = 'mailbox-creating' | 'mailbox-uncertain' | 'mailbox-ready' | 'awaiting-activation' | 'active' | 'cancelled';
@@ -16,6 +19,13 @@ export interface CorporateStaffInput { localPart: string; name: string; role: st
 // Avoid '+' aliases and ambiguous leading/trailing or repeated punctuation.
 export const validCorporateLocalPart = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= 64 && /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(value);
+
+// Corporate staff profiles may have a single name; customer billing names are unchanged.
+export const validCorporateStaffName = (value: unknown): value is string =>
+  validStaffName(value) && value.length <= 120 && /\p{L}/u.test(value);
+
+export const validCorporateMailboxPassword = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= 128 && /^[!-~]+$/.test(value) && isValidAccountPassword(value);
 
 export interface CorporateStaffDeletion {
   uid: string;

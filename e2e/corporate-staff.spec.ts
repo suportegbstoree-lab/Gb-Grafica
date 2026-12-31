@@ -6,16 +6,17 @@ test('administrator creates an independent corporate mailbox and sees pending ac
   await page.getByRole('button', { name: 'Criar e-mail corporativo', exact: true }).click();
   await page.getByRole('button', { name: 'Testar conexão com Purelymail' }).click();
   await expect(page.getByText('Purelymail conectado. 2 caixa(s) encontrada(s) em @gblgrafica.com.br.')).toBeVisible();
-  await page.getByLabel('Nome completo', { exact: true }).fill('Funcionária Teste');
+  await page.getByLabel('Nome do funcionário (sobrenome opcional)', { exact: true }).fill('Funcionária Teste');
   await page.getByLabel('Nome do e-mail corporativo').fill('funcionaria');
   await page.getByLabel('Cargo do novo funcionário').selectOption('designer');
   const create = page.getByRole('button', { name: 'Criar e-mail e conta' });
   await expect(create).toBeDisabled();
   await page.getByRole('button', { name: 'Gerar senha', exact: true }).click();
-  await expect(page.getByLabel('Senha da caixa de e-mail')).toHaveValue(/^Aa1![a-f0-9]{48}$/);
+  await expect(page.getByLabel('Senha da caixa de e-mail')).toHaveValue(/^Aa1![A-Za-z0-9+/]{16}$/);
   await create.click();
   await expect(page.getByText('Funcionária Teste · funcionaria@gblgrafica.com.br')).toBeVisible();
   await expect(page.getByText('Aguardando ativação · Designer')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Acessar Purelymail' })).toHaveAttribute('href', 'https://purelymail.com/user/login');
   await expect(page.getByLabel('Função de funcionaria@gblgrafica.com.br')).toHaveCount(0);
   await page.getByRole('button', { name: 'Concluir e limpar senha' }).click();
   await expect(page.getByLabel('Senha da caixa de e-mail')).toHaveValue('');
@@ -65,4 +66,22 @@ test('corporate removal schedules a 30-day deletion and can be cancelled', async
   await dialog.getByRole('button', { name: 'Cancelar exclusão', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Exclusões programadas/ })).toHaveCount(0);
   await expect(page.getByText('Exclusão cancelada. Atribua um cargo pelo e-mail cadastrado.')).toBeVisible();
+});
+
+test('corporate mailbox accepts a single name and a valid manually entered password', async ({ page }) => {
+  await page.goto('/__e2e/admin?corporate-email');
+  await page.getByRole('button', { name: 'Funcionários', exact: true }).click();
+  await page.getByRole('button', { name: 'Criar e-mail corporativo', exact: true }).click();
+  await page.getByLabel('Nome do funcionário (sobrenome opcional)', { exact: true }).fill('Eduardo');
+  await page.getByLabel('Nome do e-mail corporativo').fill('eduardo');
+  const password = page.getByLabel('Senha da caixa de e-mail');
+  const create = page.getByRole('button', { name: 'Criar e-mail e conta' });
+  await password.fill('123');
+  await expect(create).toBeDisabled();
+  await password.fill('SenhaManual1#Teste');
+  await expect(create).toBeEnabled();
+  await create.click();
+  await expect(page.getByText('Eduardo · eduardo@gblgrafica.com.br')).toBeVisible();
+  await expect(password).toHaveValue('SenhaManual1#Teste');
+  await expect(page.getByRole('link', { name: 'Acessar Purelymail' })).toHaveAttribute('target', '_blank');
 });

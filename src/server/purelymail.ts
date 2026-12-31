@@ -15,7 +15,10 @@ export class PurelymailError extends Error {
     const prefix = uncertain ? 'O Purelymail não confirmou a operação.' : 'O Purelymail recusou a operação.';
     const diagnostic = detail ? ` [${detail.endpoint}${detail.status ? `, HTTP ${detail.status}` : ''}${detail.code ? `, código ${detail.code}` : ''}]` : '';
     super(prefix + diagnostic + (detail?.code === 'invalidToken' ? ' Confira PURELYMAIL_API_KEY no ambiente do backend e faça novo deploy.' :
-      uncertain ? ' Verifique o provedor antes de repetir a criação.' : ' Confira a chave, domínio, senha e disponibilidade do endereço.'));
+      uncertain ? ' Verifique o provedor antes de repetir a criação.' :
+      detail?.code === 'invalidUserName' ? ' O provedor recusou o nome de usuário da caixa. Confira as regras do domínio e a disponibilidade do endereço corporativo.' :
+      detail?.code === 'invalidPassword' ? ' O provedor recusou a senha da caixa. Confira os requisitos da senha.' :
+      ' Confira a chave, domínio, senha e disponibilidade do endereço.'));
   }
 }
 

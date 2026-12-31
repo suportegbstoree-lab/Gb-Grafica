@@ -504,18 +504,21 @@ export function workshopCheckoutService(deps: Dependencies) {
         if (job.claimDigest !== hash(input.claimToken)) return { blocked: true, job: null };
         return { job: { id: target, printer: job.printer, sha256: job.sha256, bytes: job.bytes, state: job.state }, source: job };
       }
-      if (job.expiresAt <= now()) {
+      if (device.activeJobId && device.activeJobId !== target) return { job: null };
+      const missingPrinter = !device.printers?.includes(job.printer);
+      // A printer can disappear after enqueue (USB disconnect, renamed queue).
+      // An unclaimed job has never reached the spooler; fail just that job
+      // instead of throwing on every poll and blocking all following labels.
+      if (job.expiresAt <= now() || missingPrinter) {
         const value = (await tx.get(sessionRef(job.sessionId))).data();
         const locked = (await tx.get(lockRef(job.orderId))).data();
-        const error = 'A estação não recebeu a tarefa a tempo. Confira o agente e tente novamente.';
+        const error = missingPrinter ? 'A impressora selecionada não está disponível na estação. Confira o agente e a impressora antes de tentar novamente.' : 'A estação não recebeu a tarefa a tempo. Confira o agente e tente novamente.';
         tx.update(jobRef(target), { state: 'failed', error });
         tx.delete(queueRef(id, job.queueKey));
         if (value?.jobId === target) tx.update(sessionRef(job.sessionId), { status: 'failed', error, expiresAt: now() + SESSION_TTL, version: value.version + 1 });
         if (locked?.jobId === target) tx.update(lockRef(job.orderId), { jobId: null, expiresAt: now() + SESSION_TTL });
         return { job: null };
       }
-      if (device.activeJobId && device.activeJobId !== target) return { job: null };
-      if (!device.printers?.includes(job.printer)) fail('Impressora não encontrada na estação.', 409);
       tx.update(jobRef(target), { state: 'claimed', claimDigest: hash(input.claimToken), leaseExpiresAt: now() + LEASE, claimedAt: now() });
       tx.update(stationRef(id), { activeJobId: target, lastSeenAt: now() });
       tx.delete(queueRef(id, job.queueKey));

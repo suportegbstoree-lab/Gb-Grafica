@@ -1,18 +1,15 @@
 import React from 'react';
-import { ChevronDown, Copy, Eye, EyeOff, MailPlus, RefreshCw, X } from 'lucide-react';
+import { ChevronDown, Copy, Eye, EyeOff, ExternalLink, MailPlus, RefreshCw, X } from 'lucide-react';
 import AdminActionButton from './AdminActionButton';
 import ConfirmDialog from './ConfirmDialog';
-import { validCorporateLocalPart, type CorporateStaffConfiguration, type CorporateStaffInvite } from '../lib/corporateStaff';
-import { validFullName } from '../lib/customerProfile';
-import { isValidAccountPassword } from '../lib/passwordPolicy';
+import { validCorporateLocalPart, validCorporateStaffName, validCorporateMailboxPassword, type CorporateStaffConfiguration, type CorporateStaffInvite } from '../lib/corporateStaff';
 import { staffRoleName, type StaffRoleView } from '../lib/staffAccess';
 import type { StaffAdministrationApi } from '../services/staffService';
 
 const field = 'ui-field mt-1 h-10 w-full min-w-0 border border-gray-700 bg-black text-white';
-const validPassword = (value: string) => value.length <= 128 && /^[!-~]+$/.test(value) && isValidAccountPassword(value);
 function generatePassword() {
-  const bytes = crypto.getRandomValues(new Uint8Array(24));
-  return 'Aa1!' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return 'Aa1!' + btoa(String.fromCharCode(...bytes));
 }
 const stageText: Record<CorporateStaffInvite['stage'], string> = {
   'mailbox-creating': 'Criação não confirmada',
@@ -57,7 +54,7 @@ export default function CorporateStaffManagement({ configuration, roles, api, on
     catch { setShowPassword(true); setNotice('Copie a senha manualmente.'); }
   }
   const canCreate = configuration.enabled && Boolean(api.createCorporate) && !disabled;
-  const ready = validFullName(name) && name.length <= 120 && validCorporateLocalPart(localPart) && validPassword(password);
+  const ready = validCorporateStaffName(name) && validCorporateLocalPart(localPart) && validCorporateMailboxPassword(password);
   return <section className="min-w-0 rounded-xl border border-gray-800 bg-[#111111]">
     <button type="button" aria-expanded={expanded} aria-controls={panelId} disabled={busy}
       onClick={() => { if (expanded) clear(); setExpanded(value => !value); }}
@@ -83,10 +80,10 @@ export default function CorporateStaffManagement({ configuration, roles, api, on
           setNotice(result.invitation === 'accepted' ? 'Caixa criada. Convite aceito para envio.' : 'Caixa criada. Convite pendente de envio.');
         });
       }}>
-        <label className="block min-w-0 text-xs text-gray-400">Nome completo<input required maxLength={120} disabled={!canCreate || busy || !!created} value={name} onChange={event => setName(event.target.value)} autoComplete="off" className={field} /></label>
+        <label className="block min-w-0 text-xs text-gray-400">Nome do funcionário (sobrenome opcional)<input required maxLength={120} disabled={!canCreate || busy || !!created} value={name} onChange={event => setName(event.target.value)} autoComplete="off" className={field} /></label>
         <label className="block min-w-0 text-xs text-gray-400">Endereço corporativo
           <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
-            <input aria-label="Nome do e-mail corporativo" required maxLength={64} autoCapitalize="none" autoComplete="off" spellCheck={false} disabled={!canCreate || busy || !!created} value={localPart} onChange={event => setLocalPart(event.target.value.toLowerCase().trim())} placeholder="nomesobrenome" className="ui-field h-10 min-w-[7rem] flex-1 border border-gray-700 bg-black text-white" />
+            <input aria-label="Nome do e-mail corporativo" required maxLength={64} autoCapitalize="none" autoComplete="off" spellCheck={false} disabled={!canCreate || busy || !!created} value={localPart} onChange={event => setLocalPart(event.target.value.toLowerCase().trim())} placeholder="nome" className="ui-field h-10 min-w-[7rem] flex-1 border border-gray-700 bg-black text-white" />
             <span className="break-all text-xs text-gray-300">@{configuration.domain}</span>
           </div>
         </label>
@@ -100,10 +97,11 @@ export default function CorporateStaffManagement({ configuration, roles, api, on
             <AdminActionButton icon={showPassword ? EyeOff : Eye} label={showPassword ? 'Ocultar senha da caixa' : 'Mostrar senha da caixa'} onClick={() => setShowPassword(value => !value)} disabled={busy} />
             <AdminActionButton icon={Copy} label="Copiar senha da caixa" onClick={() => void copyPassword()} disabled={!password || busy} />
           </div>
-          {!created && <p className="text-xs text-gray-400">12 a 128 caracteres ASCII, maiúscula, minúscula, número e símbolo.</p>}
+          {!created && <p className="text-xs text-gray-400">Digite uma senha ou gere uma automaticamente. 12 a 128 caracteres ASCII, sem espaços, com maiúscula, minúscula, número e símbolo.</p>}
         </div>
         <p className="text-xs text-gray-400 sm:col-span-2">Entregue a senha da caixa ao funcionário de forma segura. Ele definirá outra senha para o site pelo convite. O cargo só será liberado após confirmar o e-mail e entrar.</p>
-        {created ? <button type="button" onClick={clear} className="ui-button ui-button--secondary sm:col-span-2 sm:justify-self-end">Concluir e limpar senha</button> : <button type="submit" disabled={!canCreate || !ready || busy} className="admin-primary-action sm:col-span-2 sm:justify-self-end">{busy ? 'Criando...' : 'Criar e-mail e conta'}</button>}
+        {created && <a href="https://purelymail.com/user/login" target="_blank" rel="noopener noreferrer" className="ui-button ui-button--secondary sm:justify-self-start"><ExternalLink size={16} aria-hidden="true" /> Acessar Purelymail</a>}
+        {created ? <button type="button" onClick={clear} className="ui-button ui-button--secondary sm:justify-self-end">Concluir e limpar senha</button> : <button type="submit" disabled={!canCreate || !ready || busy} className="admin-primary-action sm:col-span-2 sm:justify-self-end">{busy ? 'Criando...' : 'Criar e-mail e conta'}</button>}
       </form>
     </div>
     {!!configuration.invites.length && <div className="space-y-2 border-t border-gray-800 p-4">
