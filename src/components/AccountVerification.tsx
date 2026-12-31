@@ -1,4 +1,5 @@
 import React from 'react';
+import AccountAccessLayout from './AccountAccessLayout';
 import { MailCheck } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { logout } from '../firebase';
@@ -16,8 +17,8 @@ export default function AccountVerification({ user, onVerified }: { user: User; 
     try { await action(); } catch (err) { setError(authenticationError(err)); }
     finally { lock.current = false; setBusy(false); }
   }
-  return <main className="flex min-h-screen items-center justify-center bg-gray-50 p-4">
-    <section className="w-full max-w-md space-y-4 rounded-2xl border border-gray-200 bg-white p-6 text-gray-900 shadow-sm">
+  return <AccountAccessLayout>
+    <div className="space-y-4">
       <MailCheck className="text-pink-600" size={28} />
       <h1 className="text-xl font-bold">Confirme seu e-mail</h1>
       <p className="break-words text-sm text-gray-600">Confirme o endereço <strong>{user.email}</strong> pelo link de verificação. Depois, volte aqui para continuar.</p>
@@ -32,6 +33,6 @@ export default function AccountVerification({ user, onVerified }: { user: User; 
         await resendAccountVerification(user); setMessage('Link de confirmação enviado.');
       })}>Reenviar link de confirmação</button>
       <button type="button" disabled={busy} className="ui-button ui-button--secondary w-full" onClick={() => void run(logout)}>Sair / trocar conta</button>
-    </section>
-  </main>;
+    </div>
+  </AccountAccessLayout>;
 }

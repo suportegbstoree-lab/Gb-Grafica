@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { UserRecord } from 'firebase-admin/auth';
 import { memoryFirestore } from '../../test/helpers/memoryFirestore.js';
-import { activateCorporateStaff, cancelCorporateStaffInvite, cancelCorporateStaffInviteForEmail, corporateStaffActivationPending, corporateInviteId, corporateStaffOverview, finishCorporateStaff, parseCorporateStaffInput, provisionCorporateStaff, type CorporateStaffDeps } from './corporateStaff.js';
+import { activateCorporateStaff, cancelCorporateStaffInvite, cancelCorporateStaffInviteForEmail, corporateStaffActivationPending, corporateInviteId, corporateStaffOverview, finishCorporateStaff, parseCorporateStaffInput, provisionCorporateStaff, sendCorporateStaffInvitation, type CorporateStaffDeps } from './corporateStaff.js';
 import { PurelymailError } from './purelymail.js';
 
 const input = { localPart: 'ana', name: 'Ana Teste', role: 'designer', mailboxPassword: 'MailboxLong1!234' };
@@ -153,4 +153,47 @@ test('a single name and typed mailbox password reach the provider unchanged; cre
   assert.equal(result.name, 'Eduardo');
   assert.ok(!JSON.stringify([...docs]).includes(password));
   assert.ok(!JSON.stringify(result).includes(password));
+});
+
+test('corporate invitation reuses the GB email banner and sends only a first-party activation URL with the opaque code', async () => {
+  const keys = ['APP_URL', 'RESEND_API_KEY', 'STAFF_EMAIL_FROM', 'EMAIL_REPLY_TO', 'EMAIL_BANNER_URL', 'RESEND_USE_HOSTED_TEMPLATES'] as const;
+  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  Object.assign(process.env, { APP_URL: 'https://loja.example.test/', RESEND_API_KEY: 'fictional-token', STAFF_EMAIL_FROM: 'not-reply@example.test', EMAIL_REPLY_TO: 'suporte@example.test', EMAIL_BANNER_URL: '', RESEND_USE_HOSTED_TEMPLATES: 'true' });
+  try {
+    const { deps } = fixture();
+    const code = 'fixture-code_123';
+    deps.auth.generatePasswordResetLink = async recipient => {
+      assert.equal(recipient, email);
+      return 'https://project.firebaseapp.com/__/auth/action?mode=resetPassword&oobCode=' + code + '&apiKey=fixture-api-key&continueUrl=https%3A%2F%2Fevil.example.test';
+    };
+    let calls = 0;
+    const accepted = await sendCorporateStaffInvitation(deps.auth, email, async (url, options) => {
+      calls++;
+      assert.equal(url, 'https://api.resend.com/emails');
+      const body = JSON.parse(String(options?.body));
+      assert.deepEqual(body.to, [email]);
+      assert.equal(body.from, 'not-reply@example.test');
+      assert.equal(body.reply_to, 'suporte@example.test');
+      const href = new URL('https://loja.example.test/ativar-conta#mode=resetPassword&oobCode=' + code);
+      assert.ok(body.text.includes(href.href));
+      assert.ok(body.html.includes(href.href.replace('&', '&amp;')));
+      assert.match(body.html, /https:\/\/loja\.example\.test\/email\/gb-grafica-banner\.png/);
+      assert.match(body.html, /Definir minha senha/);
+      assert.match(body.html, /Precisa de ajuda/);
+      assert.equal(body.template, undefined);
+      assert.ok(!JSON.stringify(body).includes('firebaseapp.com'));
+      assert.ok(!JSON.stringify(body).includes('fixture-api-key'));
+      assert.ok(!JSON.stringify(body).includes('evil.example.test'));
+      assert.ok(!body.html.match(/mso-hide:all[^>]*>[^<]*fixture-code/));
+      return Response.json({ id: 'fictional-message' });
+    });
+    assert.equal(accepted, true);
+    assert.equal(calls, 1);
+    for (const invalid of ['https://project.firebaseapp.com/__/auth/action?mode=verifyEmail&oobCode=abc', 'https://project.firebaseapp.com/__/auth/action?mode=resetPassword', 'https://project.firebaseapp.com/__/auth/action?mode=resetPassword&oobCode=abc&oobCode=def', 'javascript:alert(1)']) {
+      deps.auth.generatePasswordResetLink = async () => invalid;
+      assert.equal(await sendCorporateStaffInvitation(deps.auth, email, async () => { throw new Error('Invalid action must not be emailed'); }), false);
+    }
+  } finally {
+    for (const key of keys) previous[key] === undefined ? delete process.env[key] : process.env[key] = previous[key];
+  }
 });

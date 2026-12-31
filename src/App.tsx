@@ -3,6 +3,7 @@ import { activateCorporateStaffSession } from './services/staffService';
 import AccountNameSetup from './components/AccountNameSetup';
 import { needsAccountName } from './lib/firebaseEmailAuthentication';
 import AccountVerification from './components/AccountVerification';
+import { ACCOUNT_ACTIVATION_PATH } from './lib/accountActivation';
 import { prepareEmailSession } from './services/emailService';
 import { catalogPersistence } from './services/catalogManagementService';
 import { mayEnterPanel } from './lib/panelAccess';
@@ -29,6 +30,7 @@ import { DEFAULT_LOGO_URL, resolvePublicImage } from './lib/seo';
 import { normalizeTextCustomization } from './lib/textCustomization';
 import PersonalizationFontLoader from './components/PersonalizationFontLoader';
 
+const AccountActivation = lazy(() => import('./pages/AccountActivation'));
 const Admin = lazy(() => import('./pages/Admin'));
 const LegalPage = lazy(() => import('./pages/LegalPage'));
 const NotFound = lazy(() => import('./pages/NotFound'));
@@ -315,6 +317,7 @@ export default function App() {
       <StoreThemeProvider>
       <PersonalizationFontLoader fonts={config.fontes_personalizacao || []} />
       <Routes>
+        <Route path={ACCOUNT_ACTIVATION_PATH} element={<Suspense fallback={<LoadingScreen />}><AccountActivation /></Suspense>} />
         <Route path="/" element={storefront} />
         <Route path="/categoria/:categoryId" element={storefront} />
         <Route path="/destaques" element={storefront} />

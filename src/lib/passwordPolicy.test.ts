@@ -25,3 +25,11 @@ test('verified email/password accounts without full names require onboarding; Go
   assert.equal(needsAccountName({ ...user, emailVerified: false }), false);
   assert.equal(needsAccountName({ ...user, providerData: [{ providerId: 'google.com' }] as User['providerData'] }), false);
 });
+
+test('a provisioned corporate employee keeps a single name after activation without relaxing customer name rules', () => {
+  const user = { uid: 'corp-12345678-1234-1234-1234-123456789abc', email: 'eduardo@gblgrafica.com.br', providerData: [{ providerId: 'password' }], emailVerified: true, displayName: 'Eduardo' } as User;
+  assert.equal(needsAccountName(user), false);
+  assert.equal(needsAccountName({ ...user, uid: 'customer-id' }), true);
+  assert.equal(needsAccountName({ ...user, email: 'eduardo@example.test' }), true);
+  assert.equal(needsAccountName({ ...user, displayName: null }), true);
+});

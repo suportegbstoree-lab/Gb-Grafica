@@ -1,5 +1,6 @@
 import { assertAccountPassword } from './passwordPolicy';
 import { validFullName } from './customerProfile';
+import { CORPORATE_DOMAIN, validCorporateStaffName } from './corporateStaff';
 import {
   createUserWithEmailAndPassword, signInWithEmailAndPassword,
   sendEmailVerification, sendPasswordResetEmail, updatePassword,
@@ -55,8 +56,14 @@ export async function defineAccountPassword(auth: Auth, user: User, password: st
 export type Reauthentication = { method: 'password'; password: string } | { method: 'google' };
 export const hasPasswordProvider = (user: Pick<User, 'providerData'>) => user.providerData?.some(provider => provider.providerId === 'password') ?? false;
 export const hasGoogleProvider = (user: Pick<User, 'providerData'>) => user.providerData?.some(provider => provider.providerId === 'google.com') ?? false;
-export const needsAccountName = (user: Pick<User, 'emailVerified' | 'providerData' | 'displayName'>) =>
-  user.emailVerified && hasPasswordProvider(user) && !hasGoogleProvider(user) && !validFullName(user.displayName);
+export const needsAccountName = (user: Pick<User, 'emailVerified' | 'providerData' | 'displayName'> & Partial<Pick<User, 'uid' | 'email'>>) => {
+  // A server-provisioned corporate account already has an administrator-chosen
+  // staff name. Do not force a surname after an otherwise successful activation.
+  // This is only a profile UI check, never an authorization or role grant.
+  const corporate = /^corp-[a-f0-9-]{36}$/.test(user.uid ?? '') && user.email?.toLowerCase().endsWith('@' + CORPORATE_DOMAIN);
+  return user.emailVerified && hasPasswordProvider(user) && !hasGoogleProvider(user) &&
+    !(corporate ? validCorporateStaffName(user.displayName) : validFullName(user.displayName));
+};
 
 function assertCurrentUser(auth: Auth, user: User) {
   if (auth.currentUser?.uid !== user.uid || !user.emailVerified || !user.email) throw Object.assign(new Error('Invalid session'), { code: 'auth/requires-recent-login' });

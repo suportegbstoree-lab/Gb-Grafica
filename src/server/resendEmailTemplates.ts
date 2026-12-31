@@ -80,13 +80,13 @@ export function plainEmailBlocks(text: string): string[] {
     });
 }
 function frame(
-  kind: EmailTemplateKind,
+  title: string,
   body: string,
   branding: ReturnType<typeof emailBranding>,
   preheader: string,
 ) {
   return `<!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${emailTemplateTitles[kind]}</title>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${escapeEmailHtml(title)}</title>
 <style>@media only screen and (max-width:480px){.gb-pad{padding:24px 18px!important}.gb-column{display:block!important;width:100%!important;box-sizing:border-box!important}.gb-button{display:block!important;text-align:center!important}.gb-title{font-size:24px!important}}</style></head>
 <body style="margin:0;padding:0;background:#f3f3f5;color:#25232a;font-family:Arial,Helvetica,sans-serif;-webkit-text-size-adjust:100%">
 <div style="display:none;font-size:1px;color:#f3f3f5;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all">${preheader}</div>
@@ -96,7 +96,7 @@ function frame(
 <tr><td style="padding:0;background:#000000"><a href="${branding.storeUrl}" style="text-decoration:none"><img src="${branding.bannerUrl}" width="640" alt="GB Gráfica — personalizados feitos com cuidado" style="display:block;width:100%;max-width:640px;height:auto;border:0;color:#ffffff;font-size:22px"></a></td></tr>
 <tr><td class="gb-pad" style="padding:32px 30px 24px;color:#25232a;font-size:14px;line-height:1.6;overflow-wrap:anywhere;word-break:break-word">
 <p style="margin:0 0 8px;color:#b92f71;font-size:11px;font-weight:bold;letter-spacing:1.8px;text-transform:uppercase">GB GRÁFICA · PERSONALIZADOS</p>
-<h1 class="gb-title" style="margin:0 0 22px;color:#1d1c22;font-size:28px;line-height:1.25">${emailTemplateTitles[kind]}</h1>
+<h1 class="gb-title" style="margin:0 0 22px;color:#1d1c22;font-size:28px;line-height:1.25">${escapeEmailHtml(title)}</h1>
 ${body}
 </td></tr>
 <tr><td class="gb-pad" style="padding:22px 30px;background:#fbf1f6;border-top:1px solid #f0dfe8;color:#655963;font-size:12px;line-height:1.7">
@@ -120,7 +120,7 @@ function definition(kind: EmailTemplateKind): ResendTemplateDefinition {
   const content = {
     name: `GB Gráfica · ${emailTemplateTitles[kind]}`,
     html: frame(
-      kind,
+      emailTemplateTitles[kind],
       placeholders(htmlKeys),
       {
         storeUrl: "{{{GB_STORE_URL}}}",
@@ -176,9 +176,15 @@ export function renderEmailPreview(
   kind: EmailTemplateKind,
   content: EmailMessage,
 ): string {
+  return renderBrandedEmail(emailTemplateTitles[kind], content);
+}
+
+/** Direct transactional messages use the exact same frame without requiring
+ * a new hosted Resend template or changing existing template aliases. */
+export function renderBrandedEmail(title: string, content: EmailMessage): string {
   const brand = emailBranding();
   return frame(
-    kind,
+    title,
     content.blocks?.join("") ??
       content.html ??
       plainEmailBlocks(content.text).join(""),

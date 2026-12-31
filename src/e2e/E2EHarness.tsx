@@ -1,5 +1,7 @@
 import type { CorporateStaffInvite, CorporateStaffDeletion } from '../lib/corporateStaff';
 import AccountNameSetup from '../components/AccountNameSetup';
+import AccountActivation from '../pages/AccountActivation';
+import { ACCOUNT_ACTIVATION_PATH } from '../lib/accountActivation';
 import ManualOrdersFixture from './ManualOrdersFixture';
 import { fixtureNfeAdminApi } from './nfeFixture';
 import { createSalesAdminApi } from '../services/salesService';
@@ -599,6 +601,7 @@ export default function E2EHarness() {
     <PersonalizationFontLoader fonts={config.fontes_personalizacao || []} />
     <BrowserRouter>
       <StoreThemeProvider><Routes>
+        <Route path={ACCOUNT_ACTIVATION_PATH} element={<AccountActivation />} />
         <Route path="/__e2e/imported-labels" element={<StaffLabelFixture />} />
         <Route path="/__e2e/checkout" element={<CheckoutFixture />} />
         <Route path="/__e2e/production" element={<ProductionFixture />} />

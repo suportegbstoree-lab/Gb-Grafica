@@ -7,6 +7,10 @@ import { StaffAccessError } from './staffAccess.js';
 import { CLOSED_CUSTOMER_ACCOUNTS } from './customerAccountDeletion.js';
 import { PurelymailError, purelymailConfiguration, createPurelymailMailbox, verifyPurelymailMailbox, listPurelymailUsers, checkPurelymailDomain, deletePurelymailMailbox } from './purelymail.js';
 import { staffEmailConfigured } from './staffEmail.js';
+import { ACCOUNT_ACTIVATION_PATH, readPasswordResetCode } from '../lib/accountActivation.js';
+import { emailBranding, renderBrandedEmail, safeEmailUrl } from './resendEmailTemplates.js';
+import { staffInvitationEmailMessage } from './emailMessages.js';
+import { emailAddress } from './emailPreferences.js';
 
 const COLLECTION = '_corporateStaffInvites';
 const PENDING: CorporateStaffStage[] = ['mailbox-creating', 'mailbox-uncertain', 'mailbox-ready', 'awaiting-activation'];
@@ -189,17 +193,26 @@ export async function corporateStaffOverview(db: Firestore) {
 
 export async function sendCorporateStaffInvitation(auth: AuthApi, email: string, fetcher: typeof fetch = fetch): Promise<boolean> {
   if (!staffEmailConfigured()) return false;
-  // Generate an action link but never persist it. Firebase hosts the reset page;
-  // its password policy and address-verification gate remain authoritative.
-  const link = await auth.generatePasswordResetLink(email);
+  // Keep Firebase's one-time code and discard its default handler URL, API key
+  // and any continueUrl. The fragment avoids sending the secret in HTTP URLs.
+  // Neither this code nor the rendered invitation is persisted in Firestore.
+  const firebaseLink = safeEmailUrl(await auth.generatePasswordResetLink(email));
+  if (!firebaseLink) return false;
+  const code = readPasswordResetCode(new URL(firebaseLink).searchParams);
+  if (!code) return false;
+  const url = new URL(ACCOUNT_ACTIVATION_PATH, emailBranding().storeUrl);
+  url.hash = new URLSearchParams({ mode: 'resetPassword', oobCode: code }).toString();
+  const message = staffInvitationEmailMessage(email, url.href);
+  const subject = 'Seu acesso à GB Gráfica';
+  const replyTo = emailAddress(process.env.EMAIL_REPLY_TO?.trim());
   const response = await fetcher('https://api.resend.com/emails', {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8_000),
     headers: { Authorization: 'Bearer ' + process.env.RESEND_API_KEY!.trim(), 'Content-Type': 'application/json' },
     body: JSON.stringify({
       from: (process.env.STAFF_EMAIL_FROM || process.env.EMAIL_FROM)!.trim(), to: [email],
-      subject: 'Seu acesso à GB Gráfica',
-      text: 'Sua conta corporativa está pronta. Defina uma senha exclusiva para o site: ' + link +
-        '\n\nDepois entre em https://www.gblgrafica.com.br/ com seu novo endereço e confirme o e-mail se solicitado. Sua função será liberada após a ativação. Se necessário, saia e entre novamente. Se o link expirar, use Esqueci minha senha na loja.',
+      ...(replyTo ? { reply_to: replyTo } : {}),
+      subject, text: message.text,
+      html: renderBrandedEmail(subject, message),
     }),
   });
   const body = await response.json().catch(() => null);

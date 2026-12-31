@@ -247,6 +247,22 @@ export function orderStatusEmailMessage(
     ],
   };
 }
+export function staffInvitationEmailMessage(email: string, link: string): EmailMessage {
+  const intro = 'Sua conta na GB Gráfica está pronta. Para começar, defina uma senha exclusiva para acessar o site. Ela deve ser diferente da senha que você utiliza na caixa de e-mail.';
+  const next = 'Depois de definir a senha, entre na loja com seu endereço corporativo. Se solicitado, confirme seu e-mail para liberar as permissões atribuídas pela administração. Se necessário, saia e entre novamente.';
+  const expired = 'O link é de uso único. Se não funcionar, peça um novo convite à administração ou use “Esqueci minha senha” no login da loja. Se você não esperava este convite, ignore esta mensagem.';
+  return {
+    text: `${intro}\n\nE-mail corporativo: ${email}\n\nDefinir minha senha: ${link}\n\n${next}\n\n${expired}`,
+    blocks: [
+      p(intro),
+      ...rows([['E-mail corporativo', email]]),
+      button('Definir minha senha', link),
+      p(next),
+      p(expired),
+    ],
+  };
+}
+
 export function staffRoleEmailMessage(
   roleName: string,
   removed: boolean,
